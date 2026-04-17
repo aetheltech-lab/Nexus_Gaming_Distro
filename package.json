@@ -1,0 +1,82 @@
+{
+  "name": "nexus-ai",
+  "author": "Aetheltech Laboratories",
+  "version": "1.0.0",
+  "description": "Nexus Holographic HUD",
+  "main": "electron.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "dist": "npm run build && electron-builder",
+    "lint": "eslint .",
+    "preview": "vite preview",
+    "electron": "electron --expose-gc .",
+    "start": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron\""
+  },
+  "build": {
+    "appId": "com.jarvis.pc",
+    "productName": "Nexus AI",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      "ears.py",
+      "model/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
+  },
+  "dependencies": {
+    "@capacitor-community/text-to-speech": "^5.0.0",
+    "@capacitor/browser": "^5.0.0",
+    "@capacitor/core": "^5.0.0",
+    "@capacitor/device": "^5.0.0",
+    "@capacitor/network": "^5.0.0",
+    "@nut-tree-fork/nut-js": "^4.2.6",
+    "clsx": "^2.1.1",
+    "exceljs": "^4.4.0",
+    "face-api.js": "^0.22.2",
+    "firebase": "^10.14.1",
+    "framer-motion": "^12.24.7",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.0.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.562.0",
+    "nodemailer": "^6.9.7",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-leaflet": "^4.2.1",
+    "react-speech-recognition": "^3.10.0",
+    "regenerator-runtime": "^0.14.1",
+    "tailwind-merge": "^2.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.43",
+    "@types/react-dom": "^18.2.17",
+    "@vitejs/plugin-react": "^4.2.1",
+    "autoprefixer": "^10.4.16",
+    "concurrently": "^8.2.2",
+    "electron": "^28.1.0",
+    "electron-builder": "^24.13.3",
+    "eslint": "^8.55.0",
+    "eslint-plugin-react": "^7.33.2",
+    "eslint-plugin-react-hooks": "^4.6.0",
+    "eslint-plugin-react-refresh": "^0.4.5",
+    "postcss": "^8.4.32",
+    "tailwindcss": "^3.4.0",
+    "vite": "^5.0.8",
+    "wait-on": "^7.2.0"
+  }
+}
