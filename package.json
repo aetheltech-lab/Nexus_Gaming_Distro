@@ -1,7 +1,7 @@
 {
   "name": "nexus-ai",
   "author": "Aetheltech Laboratories",
-  "version": "8.0.1",
+  "version": "8.0.2",
   "description": "Nexus Holographic HUD",
   "main": "electron.cjs",
   "scripts": {
