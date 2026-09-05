@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { X, Zap, Activity } from 'lucide-react';
+import { X, Zap, Activity, Camera } from 'lucide-react'; // ⚡ NEW: Added Camera icon for UI
 import * as faceapi from 'face-api.js';
 
 const VisionModule = () => {
@@ -10,9 +10,14 @@ const VisionModule = () => {
   const [statusText, setStatusText] = useState("LOADING NEURAL WEIGHTS...");
   const [currentFaceCount, setCurrentFaceCount] = useState(0);
   
+  // ⚡ NEW: Multi-Camera State
+  const [availableCameras, setAvailableCameras] = useState([]);
+  const [activeCameraIndex, setActiveCameraIndex] = useState(0);
+  
   const stableFaceCount = useRef(0);
   const frameCounter = useRef(0);
   const faceMatcherRef = useRef(null); 
+  const detectionIntervalRef = useRef(null); // ⚡ NEW: Prevents memory leaks when swapping cameras
 
   const ipcRenderer = window.require ? window.require('electron').ipcRenderer : null;
 
@@ -20,7 +25,6 @@ const VisionModule = () => {
       if (ipcRenderer) ipcRenderer.send('vision-speak', text);
   };
 
-  // ⚡ DYNAMIC DATABASE COMPILER
   const loadBiometrics = async () => {
       setStatusText("COMPILING BIOMETRIC DATABASE...");
       const dbString = localStorage.getItem('nexus_personnel_db');
@@ -31,21 +35,40 @@ const VisionModule = () => {
 
       for (const person of personnel) {
           if (person.biometricHash) {
-              // Convert the saved standard array back to the mathematical Float32Array
               const descriptor = new Float32Array(person.biometricHash);
-              // Store both the Name and Title in the label, separated by a double colon
               const label = `${person.name}::${person.title}`;
               labeledDescriptors.push(new faceapi.LabeledFaceDescriptors(label, [descriptor]));
-              console.log(`[BIOMETRICS] Loaded hash for: ${person.name}`);
           }
       }
 
       if (labeledDescriptors.length > 0) {
-          // 0.55 makes it slightly stricter so it doesn't falsely ID people
           faceMatcherRef.current = new faceapi.FaceMatcher(labeledDescriptors, 0.55);
           setStatusText("BIOMETRICS COMPILED. AWAITING UPLINK.");
       } else {
           setStatusText("NO BIO-HASHES FOUND IN DATABASE.");
+      }
+  };
+
+  // ⚡ NEW: Modularized stream starter so we can change cameras on the fly
+  const startOpticalStream = async (deviceId = null) => {
+      try {
+          if (videoRef.current && videoRef.current.srcObject) {
+              videoRef.current.srcObject.getTracks().forEach(track => track.stop());
+          }
+
+          const constraints = {
+              video: deviceId ? { deviceId: { exact: deviceId }, width: 1280, height: 720 } 
+                              : { facingMode: "user", width: 1280, height: 720 }
+          };
+
+          const stream = await navigator.mediaDevices.getUserMedia(constraints);
+          
+          if (videoRef.current) {
+              videoRef.current.srcObject = stream;
+          }
+      } catch (error) {
+          console.error("Optical System Failure:", error);
+          setStatusText("UPLINK FAILED. CHECK LOGS.");
       }
   };
 
@@ -71,34 +94,73 @@ const VisionModule = () => {
 
         setStatusText("SECURING OPTICAL UPLINK...");
 
-        const stream = await navigator.mediaDevices.getUserMedia({ 
-            video: { facingMode: "user", width: 1280, height: 720 } 
-        });
+        // ⚡ NEW: Enumerate physical hardware
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const videoDevices = devices.filter(d => d.kind === 'videoinput');
+        setAvailableCameras(videoDevices);
         
-        if (videoRef.current) {
-            videoRef.current.srcObject = stream;
+        console.log(`[OPTICAL_GRID] Found ${videoDevices.length} camera(s).`);
+
+        // Start with the primary camera
+        if (videoDevices.length > 0) {
+            await startOpticalStream(videoDevices[0].deviceId);
+        } else {
+            await startOpticalStream(); // Fallback
         }
+
       } catch (error) {
-        console.error("Optical System Failure:", error);
-        setStatusText("UPLINK FAILED. CHECK LOGS.");
+        console.error("Optical Boot Failure:", error);
       }
     };
 
     igniteVision();
 
     return () => {
+      if (detectionIntervalRef.current) clearInterval(detectionIntervalRef.current);
       if (videoRef.current && videoRef.current.srcObject) {
         videoRef.current.srcObject.getTracks().forEach(track => track.stop());
       }
     };
   }, []);
 
+  // ⚡ NEW: Camera Swap UI Handler
+  const cycleCameraFeed = () => {
+      if (availableCameras.length <= 1) return;
+      
+      setStatusText("SWAPPING OPTICAL FEED...");
+      setIsInitializing(true);
+      
+      const nextIndex = (activeCameraIndex + 1) % availableCameras.length;
+      setActiveCameraIndex(nextIndex);
+      
+      const nextDeviceId = availableCameras[nextIndex].deviceId;
+      startOpticalStream(nextDeviceId);
+  };
+
+  // ⚡ NEW: Listens for Autonomous AI Commands to swap cameras
+  useEffect(() => {
+      if (!ipcRenderer) return;
+      
+      const handleRemoteCommand = (event, cmd) => {
+          if (cmd === 'SWAP_CAMERA') {
+              console.log("[OPTICAL_GRID] Remote swap command received from Mainframe.");
+              cycleCameraFeed();
+          }
+      };
+
+      ipcRenderer.on('vision-command', handleRemoteCommand);
+      return () => ipcRenderer.removeListener('vision-command', handleRemoteCommand);
+  }, [availableCameras, activeCameraIndex]); // Dependencies ensure it always knows the current camera array
+
   const handleVideoPlay = () => {
     setTimeout(async () => {
       if (!videoRef.current || !canvasRef.current) return;
 
       setIsInitializing(false);
-      setStatusText("OPTICAL UPLINK STABLE. SCANNING...");
+      
+      // Look up current camera name for the UI
+      const camName = availableCameras[activeCameraIndex]?.label || "DEFAULT OPTIC";
+      setStatusText(`UPLINK STABLE: ${camName.toUpperCase()}`);
 
       const camWidth = videoRef.current.videoWidth;
       const camHeight = videoRef.current.videoHeight;
@@ -108,7 +170,10 @@ const VisionModule = () => {
       const displaySize = { width: camWidth, height: camHeight };
       faceapi.matchDimensions(canvasRef.current, displaySize);
 
-      const interval = setInterval(async () => {
+      // ⚡ FIX: Clear existing interval before starting a new one to prevent memory leaks during camera swap
+      if (detectionIntervalRef.current) clearInterval(detectionIntervalRef.current);
+
+      detectionIntervalRef.current = setInterval(async () => {
         if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) return;
 
         const detections = await faceapi.detectAllFaces(
@@ -129,7 +194,6 @@ const VisionModule = () => {
 
         results.forEach((result, i) => {
             const box = resizedDetections[i].detection.box;
-            // Extract name from our custom label string
             const displayName = result.label === 'unknown' ? 'Unknown Entity' : result.label.split('::')[0];
             const drawBox = new faceapi.draw.DrawBox(box, { 
                 label: displayName,
@@ -145,7 +209,6 @@ const VisionModule = () => {
             if (stableFaceCount.current === 0 && currentCount === 1) {
                 const primaryIdentity = results[0]?.label;
                 
-                // ⚡ DYNAMIC GREETING LOGIC
                 if (primaryIdentity && primaryIdentity !== 'unknown') {
                     const [name, title] = primaryIdentity.split('::');
                     requestSpeech(`Visual contact established. Welcome back, ${title} ${name}.`);
@@ -183,9 +246,23 @@ const VisionModule = () => {
             Sentinel_Optical_Grid
           </span>
         </div>
-        <button onClick={() => { if (ipcRenderer) ipcRenderer.send('toggle-vision'); }} className="text-gray-400 hover:text-red-400 transition-colors" style={{ WebkitAppRegion: 'no-drag' }}>
-          <X size={16} />
-        </button>
+        
+        <div className="flex items-center gap-4" style={{ WebkitAppRegion: 'no-drag' }}>
+          {/* ⚡ NEW: Camera Swap Button */}
+          {availableCameras.length > 1 && (
+              <button 
+                onClick={cycleCameraFeed} 
+                className="flex items-center gap-1 text-[9px] font-bold tracking-widest uppercase text-cyan-400 hover:text-white hover:bg-cyan-500/20 px-2 py-1 rounded transition-colors"
+              >
+                <Camera size={12} />
+                <span>Swap Feed</span>
+              </button>
+          )}
+
+          <button onClick={() => { if (ipcRenderer) ipcRenderer.send('toggle-vision'); }} className="text-gray-400 hover:text-red-400 transition-colors">
+            <X size={16} />
+          </button>
+        </div>
       </div>
 
       <div className="relative flex-1 bg-black overflow-hidden group">
@@ -199,7 +276,7 @@ const VisionModule = () => {
       </div>
 
       <div className="px-4 py-2 text-[9px] flex justify-between items-center uppercase font-mono border-t border-cyan-500/10 bg-cyan-950/20 text-cyan-400">
-        <span className="animate-pulse">{statusText}</span>
+        <span className={isInitializing ? "animate-pulse" : ""}>{statusText}</span>
         <div className="flex items-center gap-2">
             <Activity size={12} />
             <span>Entities Detected: {currentFaceCount}</span>

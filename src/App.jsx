@@ -1,35 +1,85 @@
 import 'regenerator-runtime/runtime';
-import React, { useEffect, useCallback, useState } from 'react';
+import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { useNexus } from './context/NexusContext'; 
-import { AnimatePresence, motion } from 'framer-motion'; 
+import { AnimatePresence, motion } from 'framer-motion';
 
 import Reactor from './components/Reactor'; 
 import NexusHUD from './components/NexusHUD'; 
-import SectorWindow from './components/SectorWindow'; 
-import NeuralCommandLine from './components/NeuralCommandLine'; 
+import SectorWindow from './components/SectorWindow';  
 import SettingsModule from './components/SettingsModule'; 
 import VisionModule from './components/VisionModule'; 
 import DictionaryModule from './components/DictionaryModule';
-import { NexusTerminal } from './components/NexusTerminal';
-import OnboardingTour from './components/OnboardingTour'; // ⚡ NEW: Import the Tour
+import NexusTerminal from './components/NexusTerminal';
+import OnboardingTour from './components/OnboardingTour'; 
+import CommLinkWindow from './components/CommLinkWindow'; 
+import VaultExplorer from './components/VaultExplorer';
+import ChatModule from './components/ChatModule';
+import ErrorBoundary from './components/ErrorBoundary';
+import ApprovalAirlock from './components/ApprovalAirlock';
+import DesignerModule from './components/DesignerModule';
+import TelemetryWindow from './components/TelemetryWindow'; // ⚡ NEW: Import the Telemetry UI
 import './index.css';
 
 const NexusInterface = () => {
   const { 
     activeMode, setActiveMode, playSound, speak, 
-    userProfile, updateUserProfile, processVoiceInput, botName, toggleVision 
+    userProfile, updateUserProfile, processVoiceInput, botName, toggleVision,
+    userEmail, appPassword,
+    isProUser, geminiKey,
+    transmitTextToLiveBridge, 
+    connectLiveBridge, disconnectLiveBridge, isLiveConnected,
+    usagePercentage // ⚡ ADDED: Internal Telemetry Tracker state
   } = useNexus();
 
-  // ⚡ BOOT SEQUENCE STATES
-  const [bootPhase, setBootPhase] = useState('LOADING'); // LOADING -> VIDEO -> READY
-  const [isTourActive, setIsTourActive] = useState(false); // ⚡ NEW: Tour State
+  const [bootPhase, setBootPhase] = useState('LOADING'); 
+  const [isTourActive, setIsTourActive] = useState(false); 
+  
+  const [commLinkDraft, setCommLinkDraft] = useState(null);
+  const videoRef = useRef(null);
 
-  // ⚡ TOUR SCRIPT & TARGETS
+  // ⚡ INTERNAL TELEMETRY TRACKER (ITT) LOGIC
+  let alertGlowClass = '';
+  if (usagePercentage >= 90) {
+      alertGlowClass = 'shadow-[inset_0_0_120px_rgba(255,0,0,0.8)] animate-pulse'; // Pulsing Red
+  } else if (usagePercentage >= 80) {
+      alertGlowClass = 'shadow-[inset_0_0_120px_rgba(168,85,247,0.8)] animate-pulse'; // Pulsing Purple
+  }
+
+  // ⚡ NEW PROACTIVE VOICE LISTENER: Wires Sentinel directly to Gemini Live
+  useEffect(() => {
+    if (window.require && transmitTextToLiveBridge) {
+        const { ipcRenderer } = window.require('electron');
+        
+        const handleProactiveVoice = (event, prompt) => {
+            console.log("[PROACTIVE_VOICE_DAEMON] Waking Live Bridge for critical system alert...");
+            transmitTextToLiveBridge(prompt);
+        };
+
+        ipcRenderer.on('dispatch-proactive-voice', handleProactiveVoice);
+        return () => ipcRenderer.removeListener('dispatch-proactive-voice', handleProactiveVoice);
+    }
+  }, [transmitTextToLiveBridge]);
+
+  useEffect(() => {
+      const handleCommLink = (e) => {
+          setCommLinkDraft(prevDraft => {
+              const newDraft = { ...e.detail };
+              if (!newDraft.attachmentPath && prevDraft && prevDraft.attachmentPath) {
+                  newDraft.attachmentPath = prevDraft.attachmentPath;
+                  newDraft.attachmentName = prevDraft.attachmentName;
+              }
+              return newDraft;
+          });
+      };
+      window.addEventListener('OPEN_COMM_LINK', handleCommLink);
+      return () => window.removeEventListener('OPEN_COMM_LINK', handleCommLink);
+  }, []);
+
   const introSteps = [
     {
       title: "Welcome to Nexus",
       description: "This is your advanced holographic command interface. I am your neural assistant, standing by.",
-      targetId: "" // Empty targets center the tooltip perfectly
+      targetId: "" 
     },
     {
       title: "The Reactor Core",
@@ -49,24 +99,11 @@ const NexusInterface = () => {
       speak("Introduction sequence complete. Awaiting your command, Gatekeeper.");
   };
 
+  const handleReplayTour = useCallback(() => {
+      setIsTourActive(true);
+  }, []);
+
   useEffect(() => {
-    const runBootSequence = async () => {
-        try { 
-          await playSound('startup'); 
-          
-          speak("Initial checks completed. Backing up the configuration. Initializing databases. Establishing connection. Loading intro.");
-          
-          setTimeout(() => {
-              setBootPhase('VIDEO');
-          }, 7000);
-
-        } catch (e) { 
-          console.log("Boot sequence interrupted:", e); 
-          setBootPhase('READY');
-        }
-    };
-    runBootSequence();
-
     if (window.require) {
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('set-ignore-mouse-events', true, { forward: true });
@@ -84,17 +121,52 @@ const NexusInterface = () => {
     }
   }, []); 
 
+  useEffect(() => {
+      if (bootPhase === 'VIDEO') {
+          if (videoRef.current) {
+              videoRef.current.play().catch(err => {
+                  console.error("[BOOT] Programmatic video play failed:", err);
+                  setBootPhase('READY');
+                  if (!userProfile.onboardingComplete) setIsTourActive(true);
+              });
+          }
+
+          const fallbackTimer = setTimeout(() => {
+              console.log("[BOOT] Video playback timeout fallback triggered.");
+              setBootPhase('READY');
+              if (!userProfile.onboardingComplete) {
+                  setIsTourActive(true);
+              }
+          }, 8000); 
+          return () => clearTimeout(fallbackTimer);
+      }
+  }, [bootPhase, userProfile.onboardingComplete]); 
+
+  useEffect(() => {
+      if (window.require) {
+          const { ipcRenderer } = window.require('electron');
+          const handleVaultToggle = () => setActiveMode('VAULT_EXPLORER');
+          ipcRenderer.on('toggle-vault-ui', handleVaultToggle);
+          return () => ipcRenderer.removeListener('toggle-vault-ui', handleVaultToggle);
+      }
+  }, [setActiveMode]);
+
   const isModalOpen = activeMode.startsWith('SETTINGS_') || 
                       activeMode.startsWith('DICTIONARY_') || 
-                      activeMode === 'SENTINEL_CAM';
+                      activeMode === 'SENTINEL_CAM' ||
+                      activeMode === 'VAULT_EXPLORER' ||
+                      commLinkDraft !== null;
 
   useEffect(() => {
     const handleEscape = (e) => {
-      if (e.key === 'Escape' && isModalOpen) setActiveMode('HOME');
+      if (e.key === 'Escape') {
+          if (commLinkDraft) setCommLinkDraft(null);
+          else if (isModalOpen) setActiveMode('HOME');
+      }
     };
     if (isModalOpen) document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [isModalOpen, setActiveMode]);
+  }, [isModalOpen, setActiveMode, commLinkDraft]);
 
   const handleCommandLineCommand = useCallback((type, payload) => {
     processVoiceInput(payload);
@@ -103,8 +175,24 @@ const NexusInterface = () => {
   const handleHudCommand = useCallback((cmd) => {
     console.log(`[EXECUTING_CMD]: ${cmd}`);
     
+    // ⚡ NEW: Voice Command Intercept for the Live Bridge
+    if (cmd === 'SYS_LIVE_TOGGLE') {
+        if (isLiveConnected) {
+            console.log("[SYSTEM] Voice command severing Live Bridge.");
+            if (disconnectLiveBridge) disconnectLiveBridge();
+        } else {
+            console.log("[SYSTEM] Voice command igniting Live Bridge.");
+            if (connectLiveBridge) connectLiveBridge();
+        }
+        return; 
+    }
+    
     if (cmd === 'OPEN_SETTINGS') setActiveMode('SETTINGS_IDENTITY');
-    else if (cmd === 'OPEN_DICTIONARY') setActiveMode('DICTIONARY_SHELL'); 
+    else if (cmd === 'OPEN_DICTIONARY') setActiveMode('DICTIONARY_SHELL');
+    else if (cmd === 'OPEN_VAULT') setActiveMode('VAULT_EXPLORER');
+    else if (cmd === 'OPEN_FACTORY') setActiveMode('DESIGNER_MODULE');
+    else if (cmd === 'OPEN_WAR_ROOM') setActiveMode('WAR_ROOM');
+    else if (cmd === 'OPEN_SUPPORT') setActiveMode('SETTINGS_SUPPORT');
     else if (cmd === 'OPEN_VISION') {
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('toggle-vision');
@@ -112,6 +200,14 @@ const NexusInterface = () => {
     else if (cmd === 'OPEN_TERMINAL') {
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('toggle-terminal');
+    }
+    else if (cmd === 'OPEN_AIRLOCK') {
+        const { ipcRenderer } = window.require('electron');
+        ipcRenderer.send('toggle-airlock');
+    }
+    else if (cmd === 'OPEN_TELEMETRY') { // ⚡ Opens the new ITT Window
+        const { ipcRenderer } = window.require('electron');
+        ipcRenderer.send('toggle-telemetry');
     }
     else if (cmd === 'SECURITY') setActiveMode('SENTINEL_CAM');
 
@@ -125,18 +221,14 @@ const NexusInterface = () => {
     if (cmd === 'OPEN_EMAIL') shell.openExternal(userProfile.emailProvider || 'https://gmail.com');
     if (cmd === 'OPEN_WEB') shell.openExternal('https://google.com'); 
     
-    // ⚡ NEW: Dynamic YouTube Search Protocol
     if (cmd.startsWith('PLAY_YOUTUBE:')) {
         const query = cmd.split(':')[1];
-        speak(`Accessing YouTube for ${query}.`);
         shell.openExternal(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`);
     }
     if (cmd === 'TOGGLE_WIFI') {
-        speak("Opening network configuration panel.");
         shell.openExternal('ms-settings:network-wifi');
     }
     if (cmd === 'OPEN_BLUETOOTH') {
-        speak("Accessing Bluetooth telemetry.");
         shell.openExternal('ms-settings:bluetooth');
     }
 
@@ -145,21 +237,89 @@ const NexusInterface = () => {
     }
     
     if (cmd === 'SYS_BOOST') {
-        speak("Initiating system optimization protocols. Elevating core priority.");
         window.require('electron').ipcRenderer.send('pc-control', 'BOOST');
         setActiveMode('VISUALIZER_BOOST');
         setTimeout(() => setActiveMode('HOME'), 4000);
     }
     if (cmd === 'SYS_CLEAN') {
-        speak("Purging temporary cache and system recycle bin.");
         window.require('electron').ipcRenderer.send('pc-control', 'CLEAN');
         setActiveMode('VISUALIZER_CLEAN');
         setTimeout(() => setActiveMode('HOME'), 4000);
     }
 
-  }, [setActiveMode, toggleVision, userProfile, speak]);
+  }, [setActiveMode, toggleVision, userProfile, isLiveConnected, connectLiveBridge, disconnectLiveBridge]);
 
-  if (bootPhase === 'LOADING') {
+  useEffect(() => {
+      if (window.require) {
+          const { ipcRenderer } = window.require('electron');
+          const handleRelay = (e, cmd) => handleHudCommand(cmd);
+          
+          ipcRenderer.on('execute-hud-command', handleRelay);
+          return () => ipcRenderer.removeListener('execute-hud-command', handleRelay);
+      }
+  }, [handleHudCommand]);
+
+  useEffect(() => {
+      if (window.require && geminiKey) {
+          const { ipcRenderer } = window.require('electron');
+
+          const handleHeartbeat = async (e, sysStats) => {
+              try {
+                  const currentTime = new Date().toLocaleString('en-US', { 
+                      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', 
+                      hour: '2-digit', minute: '2-digit', timeZoneName: 'short' 
+                  });
+
+                  const backgroundPrompt = `
+                  You are Nexus AI. This is an autonomous heartbeat wakeup. 
+                  The user has not spoken to you; you are initiating contact.
+                  
+                  [SYSTEM CLOCK]: ${currentTime}
+                  
+                  ${sysStats.memory}
+                  
+                  System Stats: ${sysStats.freemem}MB RAM available.
+                  Task: Write a highly proactive voice greeting based STRICTLY on the Core Identity Directive and current time. 
+                  CRITICAL RULE: Keep your response EXTREMELY short and military-concise. Maximum 1 or 2 sentences. Acknowledge the time of day, report system status, and suggest one brief action. 
+                  Return ONLY the spoken text. No markdown. No quotes.
+                  `;
+                  
+                  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ contents: [{ parts: [{ text: backgroundPrompt }] }] })
+                  });
+                  
+                  const data = await response.json();
+                  
+                  if (data.candidates && data.candidates[0].content) {
+                      const aiThought = data.candidates[0].content.parts[0].text.trim();
+                      console.log("[HEARTBEAT_THOUGHT]", aiThought);
+                      speak(aiThought);
+                  } else {
+                      console.error("[HEARTBEAT_FRACTURE] Google rejected the prompt. See response above.");
+                  }
+              } catch (err) {
+                  console.error("[HEARTBEAT_FRACTURE] Network error:", err);
+              }
+          };
+
+          ipcRenderer.on('autonomous-heartbeat', handleHeartbeat);
+          return () => ipcRenderer.removeListener('autonomous-heartbeat', handleHeartbeat);
+      }
+  }, [geminiKey, speak]);
+
+const handleSystemIgnition = async () => {
+      try {
+          playSound('startup');
+          setBootPhase('VIDEO');
+      } catch (e) {
+          console.error("[BOOT] Ignition failed, forcing video:", e);
+          setBootPhase('VIDEO');
+      }
+  };
+
+if (bootPhase === 'LOADING') {
       return (
           <div className="w-screen h-screen flex flex-col items-center justify-center bg-black/80 backdrop-blur-md pointer-events-auto" data-solid="true">
               <div className="w-[500px] h-1 bg-cyan-950 rounded-full overflow-hidden mb-8 border border-cyan-500/20">
@@ -173,9 +333,18 @@ const NexusInterface = () => {
               <motion.div animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1, repeat: Infinity }} className="text-4xl font-black tracking-[0.5em] uppercase text-cyan-400 mb-2">
                   AETHELTECH
               </motion.div>
-              <div className="text-[10px] text-cyan-600 tracking-widest uppercase font-bold">
-                  Initializing Core Subsystems...
+              <div className="text-[10px] text-cyan-600 tracking-widest uppercase font-bold mb-12">
+                  System Architecture Locked. Awaiting Commander.
               </div>
+              
+              <motion.button 
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={handleSystemIgnition}
+                  className="px-12 py-4 bg-cyan-950/40 border border-cyan-500/50 text-cyan-400 font-bold uppercase tracking-[0.3em] rounded-sm shadow-[0_0_20px_rgba(6,182,212,0.3)] hover:bg-cyan-500/20 hover:shadow-[0_0_30px_rgba(6,182,212,0.6)] transition-all"
+              >
+                  Initialize System
+              </motion.button>
           </div>
       );
   }
@@ -184,20 +353,20 @@ const NexusInterface = () => {
       return (
           <div className="w-screen h-screen bg-black pointer-events-auto" data-solid="true">
               <video 
+                  ref={videoRef}
                   src="./intro.mp4" 
                   autoPlay 
-                  muted={false} 
+                  playsInline
+                  preload="auto"
                   className="w-full h-full object-cover"
                   onEnded={() => {
                       setBootPhase('READY');
-                      // ⚡ THE LAUNCH LOGIC: Trigger tour if new user, otherwise greet normally
                       if (!userProfile.onboardingComplete) {
                           setIsTourActive(true);
-                      } else {
-                          speak(`${botName} online. Welcome back, ${userProfile.title || 'Sir'}.`);
                       }
                   }}
-                  onError={() => {
+                  onError={(e) => {
+                      console.error("[BOOT] Video element onError triggered:", e);
                       setBootPhase('READY');
                       if (!userProfile.onboardingComplete) setIsTourActive(true);
                   }} 
@@ -209,9 +378,8 @@ const NexusInterface = () => {
   return (
     <div className="w-screen h-screen bg-transparent relative overflow-hidden font-mono text-cyan-500">
         
-        <div className="absolute bottom-0 left-0 w-full z-[200] pointer-events-auto" data-solid="true">
-             <NeuralCommandLine onCommand={handleCommandLineCommand} />
-        </div>
+        {/* 🚨 THE EARLY WARNING HUD OVERLAY 🚨 */}
+        <div className={`fixed inset-0 pointer-events-none z-50 transition-shadow duration-1000 ${alertGlowClass}`} />
 
         <motion.div className="absolute inset-0 z-10"
             animate={{ 
@@ -220,10 +388,28 @@ const NexusInterface = () => {
               filter: isModalOpen ? "blur(15px)" : "blur(0px)" 
             }}
             transition={{ duration: 0.5 }}
-            style={{ pointerEvents: activeMode === 'HOME' ? 'auto' : 'none' }}>
-            <div className="w-full h-full flex items-center justify-center">
-                {/* ⚡ NEW: Pass the replay function down to the HUD */}
-                <NexusHUD onCommand={handleHudCommand} onReplayTour={() => setIsTourActive(true)} />
+            style={{ pointerEvents: activeMode === 'HOME' && !commLinkDraft ? 'auto' : 'none' }}>
+            
+            <div className="w-full h-full relative pointer-events-none">
+                <motion.div 
+                    drag 
+                    dragMomentum={false} 
+                    data-solid="true" 
+                    className="absolute pointer-events-auto cursor-grab active:cursor-grabbing"
+                    style={{
+                        top: "50%",
+                        left: "50%",
+                        marginTop: "-160px",
+                        marginLeft: "-160px",
+                        width: "750px",
+                        height: "600px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center"
+                    }}
+                >
+                    <NexusHUD onCommand={handleHudCommand} onReplayTour={handleReplayTour} />
+                </motion.div>
             </div>
         </motion.div>
 
@@ -244,6 +430,26 @@ const NexusInterface = () => {
                 </div>
             )}
 
+            {activeMode === 'VAULT_EXPLORER' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[150] flex items-center justify-center">
+                    <SectorWindow title={`CORE // SECURE VAULT`} onClose={() => setActiveMode('HOME')}>
+                        <VaultExplorer />
+                    </SectorWindow>
+                </div>
+            )}
+
+            {activeMode === 'DESIGNER_MODULE' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center">
+                    <DesignerModule onClose={() => setActiveMode('HOME')} />
+                </div>
+            )}
+
+            {activeMode === 'CHAT' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[150] flex items-center justify-center">
+                    <ChatModule onClose={() => setActiveMode('HOME')} />
+                </div>
+            )}
+
             {activeMode === 'SENTINEL_CAM' && (
                 <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[150] flex items-center justify-center">
                     <SectorWindow title="SENTINEL // SURVEILLANCE GRID" onClose={() => setActiveMode('HOME')}>
@@ -252,6 +458,21 @@ const NexusInterface = () => {
                             <p className="text-[10px] uppercase tracking-[0.3em]">Encrypted RTSP Tunnel Establishing</p>
                         </div>
                     </SectorWindow>
+                </div>
+            )}
+
+            {commLinkDraft && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[300]">
+                    <CommLinkWindow 
+                        draft={commLinkDraft}
+                        userEmail={userEmail}
+                        appPassword={appPassword}
+                        onCancel={() => setCommLinkDraft(null)}
+                        onSuccess={() => {
+                            setCommLinkDraft(null);
+                            speak("Transmission authorized. The email has been securely dispatched.");
+                        }}
+                    />
                 </div>
             )}
         </AnimatePresence>
@@ -287,7 +508,6 @@ const NexusInterface = () => {
             )}
         </AnimatePresence>
 
-        {/* ⚡ THE HOLOGRAPHIC TOUR OVERLAY */}
         {isTourActive && (
             <div data-solid="true" className="absolute inset-0 pointer-events-auto z-[500]">
                  <OnboardingTour steps={introSteps} onComplete={completeTour} />
@@ -298,12 +518,10 @@ const NexusInterface = () => {
 };
 
 const App = () => {
-    if (window.location.href.includes('vision')) {
-        return <VisionModule />;
-    }
-    if (window.location.href.includes('terminal')) {
-        return <NexusTerminal />;
-    }
+    if (window.location.href.includes('vision')) return <VisionModule />;
+    if (window.location.href.includes('terminal')) return <NexusTerminal />;
+    if (window.location.hash === '#airlock' || window.location.href.includes('airlock')) return <ApprovalAirlock />;
+    if (window.location.hash === '#telemetry' || window.location.href.includes('telemetry')) return <TelemetryWindow />; // ⚡ NEW: Independent ITT Route
     return <NexusInterface />;
 };
 

@@ -3,8 +3,8 @@ import { Terminal, Send, Zap, Heart } from 'lucide-react';
 import { useNexus } from '../context/NexusContext'; 
 
 const NeuralCommandLine = ({ onCommand }) => {
-  // ⚡ THE FIX: Added 'speak' to the destructuring so Nexus can thank the user
-  const { playSound, botName, isLiveConnected, dictionary, speak } = useNexus(); 
+  // ⚡ THE FIX: We pull the actual hard-disconnect and connect functions straight from the system engine
+  const { playSound, botName, isLiveConnected, dictionary, speak, connectLiveBridge, disconnectLiveBridge } = useNexus(); 
   const [input, setInput] = useState('');
   const [isFocused, setIsFocused] = useState(false);
   const inputRef = useRef(null);
@@ -55,23 +55,23 @@ const NeuralCommandLine = ({ onCommand }) => {
     console.log(`[${botName}_OS] EXEC_CMD: ${result.type} >> ${result.msg}`);
   };
 
+  // ⚡ THE FIX: The UI button is now a physical hardware override switch. It bypasses the AI completely.
   const handleLiveToggle = () => {
       playSound('click');
-      const liveCmd = dictionary?.shell?.find(cmd => cmd.path === 'SYS_LIVE_TOGGLE');
-      if (liveCmd) {
-          onCommand('CHAT', liveCmd.command); 
+      if (isLiveConnected) {
+          console.log("[SYSTEM_OVERRIDE] Manually severing Live Bridge connection.");
+          if (disconnectLiveBridge) disconnectLiveBridge();
       } else {
-          console.warn("[SYSTEM] Live toggle command missing from dictionary.");
+          console.log("[SYSTEM_OVERRIDE] Manually igniting Live Bridge connection.");
+          if (connectLiveBridge) connectLiveBridge();
       }
   };
 
-  // ⚡ NEW: FLOATING DONATE HANDLER
   const handleDonate = () => {
       playSound('success');
       if (speak) speak("Thank you for your support. Your generosity fuels our future.");
-      // ⚡ ACTION REQUIRED: Update this link before you distribute!
       if (window.require) {
-          window.require('electron').shell.openExternal('https://paypal.me/aetheltech');
+          window.require('electron').shell.openExternal('https://revolut.me/aetheltech');
       }
   };
 
@@ -139,14 +139,12 @@ const NeuralCommandLine = ({ onCommand }) => {
             COMM_LINK ACTIVE // {botName.toUpperCase()} NEURAL INTERFACE
         </div>
 
-        {/* ⚡ NEW: FLOATING DONATE BUTTON */}
         <button 
             onClick={handleDonate}
             className="absolute bottom-5 -right-16 flex items-center justify-center w-12 h-12 bg-green-500/10 border border-green-500/50 rounded-full hover:bg-green-500 hover:text-black text-green-400 transition-all shadow-[0_0_15px_rgba(34,197,94,0.2)] hover:shadow-[0_0_30px_rgba(34,197,94,0.6)] group"
         >
             <Heart size={20} className="group-hover:animate-pulse" />
             
-            {/* Hover Tooltip */}
             <div className="absolute bottom-full mb-3 right-1/2 translate-x-1/2 w-max px-3 py-1.5 bg-black/90 border border-green-500/50 rounded text-[9px] font-black text-green-400 tracking-widest uppercase opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none shadow-xl">
                 Support Aetheltech
             </div>

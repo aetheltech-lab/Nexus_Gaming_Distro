@@ -1,119 +1,264 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useNexus } from '../context/NexusContext';
-import { useGeminiText } from '../hooks/useGeminiText';
+import React, { useState, useEffect, useRef } from 'react'; 
+import { Send, Cpu, Zap, X } from 'lucide-react';
+import { useNexus } from '../context/NexusContext'; 
+import { sendToBrain } from '../services/nexusBrain';
+import { parseIntent } from '../utils/SemanticParser'; // ⚡ NEW IMPORT
 
-export const NexusTerminal = () => {
-  const { userProfile, botName } = useNexus();
-const apiKey = userProfile?.geminiKey || localStorage.getItem('nexus_gemini_key') || '';  // Notice we pull the new agentStatus variable here
-  const { sendTextCommand, isProcessing, agentStatus } = useGeminiText(apiKey);
-  
-  const [input, setInput] = useState('');
-  const [messages, setMessages] = useState([
-    { role: 'system', content: `[${botName ? botName.toUpperCase() : 'NEXUS'} TERMINAL ONLINE] // TEXT ENGINE STANDING BY.` }
-  ]);
-  
-  const chatEndRef = useRef(null);
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isProcessing, agentStatus]);
-
-  const handleClose = () => {
-    if (window.require) {
-      window.require('electron').ipcRenderer.send('toggle-terminal');
-    }
-  };
-
-  const executeCommand = async () => {
-    if (!input.trim() || isProcessing) return;
-
-    const userText = input.trim();
-    setInput(''); 
+const NexusTerminal = ({ onCommand }) => {
+    const { botName, userProfile, modelName, playSound, speak, userEmail, appPassword, calendarLink } = useNexus();
     
-    // ⚡ WE NOW SAVE THE HISTORY AND SEND IT TO THE AI
-    const updatedMessages = [...messages, { role: 'user', content: userText }];
-    setMessages(updatedMessages);
+    const adminName = userProfile?.name || 'Sir';
 
-    // ⚡ PASS THE ENTIRE HISTORY TO THE AGENT
-    const responseText = await sendTextCommand(updatedMessages, botName);
+    const [input, setInput] = useState("");
+    const [logs, setLogs] = useState([
+        { role: 'system', content: `[${botName ? botName.toUpperCase() : 'NEXUS'} TERMINAL ONLINE] // STABLE OFFLINE MODE` },
+        { role: 'bot', content: `Systems synchronized. Awaiting input, ${adminName}.` }
+    ]);
     
-    setMessages(prev => [...prev, { role: 'assistant', content: responseText }]);
-  };
+    const [isThinking, setIsThinking] = useState(false);
+    const endRef = useRef(null);
 
-  return (
-    <div className="w-screen h-screen flex flex-col bg-black/40 backdrop-blur-md border border-cyan-500/30 text-cyan-400 font-mono overflow-hidden shadow-[0_0_15px_rgba(0,255,255,0.1)]">
-      
-      <div 
-        className="h-10 border-b border-cyan-500/30 flex items-center justify-between px-4 bg-gradient-to-r from-cyan-900/20 to-transparent" 
-        style={{ WebkitAppRegion: 'drag' }}
-      >
-        <div className="flex items-center gap-2">
-            <div className={`w-2 h-2 rounded-full ${isProcessing ? 'bg-orange-500 animate-bounce' : 'bg-cyan-400 animate-pulse'}`}></div>
-            <span className="text-xs font-bold tracking-widest text-cyan-300">
-                {botName ? botName.toUpperCase() : 'NEXUS'} // DEV_TERMINAL
-            </span>
-        </div>
-        <button 
-            onClick={handleClose} 
-            className="text-cyan-600 hover:text-red-500 transition-colors z-50 text-xl leading-none" 
-            style={{ WebkitAppRegion: 'no-drag' }}
-        >
-          ×
-        </button>
-      </div>
+    useEffect(() => {
+        endRef.current?.scrollIntoView({ behavior: "smooth" });
+    }, [logs]);
 
-      <div className="flex-1 p-4 overflow-y-auto space-y-4 select-text" style={{ WebkitAppRegion: 'no-drag' }}>
-        {messages.map((msg, idx) => (
-          <div key={idx} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div 
-                className={`max-w-[85%] p-3 rounded-lg text-sm whitespace-pre-wrap ${
-                    msg.role === 'user' 
-                    ? 'bg-cyan-900/40 border border-cyan-500/30 text-cyan-100' 
-                    : msg.role === 'system'
-                    ? 'bg-transparent text-cyan-600 border-none font-bold text-xs tracking-widest'
-                    : 'bg-black/50 border border-cyan-700/30 text-cyan-300'
-                }`}
-            >
-              {msg.content}
-            </div>
-          </div>
-        ))}
+    useEffect(() => {
+        if (window.require) {
+            const { ipcRenderer } = window.require('electron');
+            const handleIncomingData = (event, newText) => {
+                setLogs(prev => [...prev, { role: 'system', content: newText.trim() }]);
+            };
+            ipcRenderer.on('terminal-incoming-data', handleIncomingData);
+            return () => ipcRenderer.removeListener('terminal-incoming-data', handleIncomingData);
+        }
+    }, []);
+
+    const handleClose = () => {
+        if (window.require) {
+            window.require('electron').ipcRenderer.send('toggle-terminal');
+        }
+    };
+
+    const handleSend = async () => {
+        if (!input.trim()) return;
+
+        const userMsg = input.trim();
+        setLogs(prev => [...prev, { role: 'user', content: userMsg }]);
+        setInput("");
+        setIsThinking(true);
+        playSound('click');
+
+        const lowerMsg = userMsg.toLowerCase();
+
+        // ⚡ GATE 1: ZERO-TOKEN COMMS INTERCEPTOR (Upgraded to Read-Only)
+        const isReadRequest = lowerMsg.includes("check") || lowerMsg.includes("read") || lowerMsg.includes("what is") || lowerMsg.includes("scan");
+        const isCommsTarget = lowerMsg.includes("schedule") || lowerMsg.includes("calendar") || lowerMsg.includes("email") || lowerMsg.includes("inbox");
         
-        {/* ⚡ REAL-TIME AGENT STATUS DISPLAY */}
-        {isProcessing && (
-            <div className="flex justify-start">
-                <div className="bg-black/80 border border-orange-500/50 text-orange-400 p-3 rounded-lg text-xs font-bold tracking-widest uppercase animate-pulse shadow-[0_0_10px_rgba(249,115,22,0.3)]">
-                    {agentStatus || 'Compiling logic...'}
-                </div>
-            </div>
-        )}
-        <div ref={chatEndRef} />
-      </div>
+        // Only intercept if the user specifically asks to CHECK or READ their data
+        if (isReadRequest && isCommsTarget) {
+            
+            if (!window.require) {
+                setIsThinking(false);
+                const msg = "Comms Interceptor is only accessible from the compiled native Desktop Application, Sir.";
+                speak(msg);
+                setLogs(prev => [...prev, { role: 'bot', content: msg }]);
+                return; 
+            }
 
-      <div className="h-16 border-t border-cyan-500/30 p-2 flex gap-2 bg-black/50" style={{ WebkitAppRegion: 'no-drag' }}>
-        <input 
-          type="text" 
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Enter prompt or code request..."
-          className="flex-1 bg-transparent border-none outline-none text-cyan-100 placeholder-cyan-800 px-3 font-mono text-sm"
-          onKeyDown={(e) => {
-              if (e.key === 'Enter') executeCommand();
-          }}
-          disabled={isProcessing}
-        />
-        <button 
-            onClick={executeCommand}
-            disabled={isProcessing || !input.trim()}
-            className={`px-6 uppercase tracking-widest text-xs font-bold border rounded transition-all ${
-                isProcessing || !input.trim() 
-                ? 'border-cyan-900 text-cyan-900 bg-transparent cursor-not-allowed'
-                : 'text-cyan-400 border-cyan-500/50 hover:bg-cyan-900/50 hover:text-cyan-100'
-            }`}
-        >
-          Execute
-        </button>
-      </div>
-    </div>
-  );
+            const { ipcRenderer, shell } = window.require('electron');
+            const target = (lowerMsg.includes("email") || lowerMsg.includes("inbox") || lowerMsg.includes("emails")) ? 'emails' : 'calendar';
+            
+            if (target === 'emails') {
+                shell.openExternal('https://mail.google.com/mail/u/0/#inbox');
+            } else {
+                shell.openExternal('https://calendar.google.com/calendar/r/day');
+            }
+
+            try {
+                const scanResults = await ipcRenderer.invoke('scan-comms', {
+                    target: target,
+                    email: userEmail,
+                    password: appPassword,
+                    calendarUrl: calendarLink
+                });
+
+                setIsThinking(false);
+                const finalResponse = scanResults || `I could not retrieve data for ${target}.`;
+                speak(finalResponse);
+                setLogs(prev => [...prev, { role: 'bot', content: finalResponse }]);
+            } catch (err) {
+                console.error("🛑 [GATE 1 ERROR]:", err);
+                setIsThinking(false);
+                const msg = "A local backend fracture occurred while trying to read your comms.";
+                speak(msg);
+                setLogs(prev => [...prev, { role: 'bot', content: msg }]);
+            }
+            
+            return; 
+        }
+
+// ⚡ GATE 2: THE SEMANTIC PARSER (Offline Natural Language)
+        const semanticMatch = parseIntent(userMsg);
+        if (semanticMatch.success) {
+            setIsThinking(false);
+            
+            if (window.require) {
+                const { ipcRenderer } = window.require('electron');
+                
+                if (semanticMatch.command === 'HOME') {
+                    // Close the terminal UI
+                    ipcRenderer.send('toggle-terminal');
+                } else {
+                    // ⚡ Fire the command through the relay tunnel to the Main Window
+                    ipcRenderer.send('relay-hud-command', semanticMatch.command); 
+                }
+            }
+
+            speak(semanticMatch.reply);
+            setLogs(prev => [...prev, { role: 'bot', content: semanticMatch.reply }]);
+            return;
+        }
+
+        // ⚡ GATE 3: ZERO-TOKEN OSINT WIKIPEDIA INTERCEPTOR
+        if (lowerMsg.startsWith("who is") || lowerMsg.startsWith("what is") || lowerMsg.startsWith("tell me about")) {
+             
+             if (!window.require) {
+                 setIsThinking(false);
+                 const msg = "OSINT Scraper requires the compiled native Desktop Application.";
+                 speak(msg);
+                 setLogs(prev => [...prev, { role: 'bot', content: msg }]);
+                 return; 
+             }
+
+             let query = userMsg.replace(/^(who is|what is|tell me about)\s+/i, '').replace(/\?$/, '').trim();
+             const { ipcRenderer } = window.require('electron');
+             
+             try {
+                 const extract = await ipcRenderer.invoke('scrape-knowledge', query);
+                 setIsThinking(false);
+                 if (extract) {
+                     const finalResponse = `According to the database: ${extract}`;
+                     speak(finalResponse);
+                     setLogs(prev => [...prev, { role: 'bot', content: finalResponse }]);
+                 } else {
+                     const failMsg = `I could not locate local intelligence files for "${query}".`;
+                     speak(failMsg);
+                     setLogs(prev => [...prev, { role: 'bot', content: failMsg }]);
+                 }
+             } catch (err) {
+                 console.error("🛑 [GATE 2 ERROR]:", err);
+                 setIsThinking(false);
+                 const msg = "A local backend fracture occurred while querying the OSINT database.";
+                 speak(msg);
+                 setLogs(prev => [...prev, { role: 'bot', content: msg }]);
+             }
+             
+             return; 
+        }
+
+        // ⚡ GATE 4: FALLBACK TO THE STABLE REST API
+        const geminiKey = localStorage.getItem('nexus_gemini_key') || '';
+        
+        try {
+            const rawResponse = await sendToBrain(userMsg, geminiKey, botName, adminName, modelName);
+            
+            let cleanResponse = rawResponse;
+            try {
+                const jsonMatch = rawResponse.match(/\{ "action":.* \}/);
+                if (jsonMatch) {
+                    const command = JSON.parse(jsonMatch[0]);
+                    cleanResponse = rawResponse.replace(jsonMatch[0], "");
+                    
+                    // ⚡ THE FIX: Send the tool execution command to the Electron Backend
+                    if (window.require) {
+                        window.require('electron').ipcRenderer.send('execute-agent-tool', {
+                            tool: command.action,
+                            parameters: command.parameters || {}
+                        });
+                    }
+                }
+            } catch (e) { console.warn("Agent command parse failed", e); }
+
+            setIsThinking(false);
+            speak(cleanResponse.trim()); 
+            setLogs(prev => [...prev, { role: 'bot', content: cleanResponse.trim() }]);
+        } catch (error) {
+            setIsThinking(false);
+            const errorMsg = "The Stable Neural API is currently unreachable. Please check your network.";
+            speak(errorMsg);
+            setLogs(prev => [...prev, { role: 'system', content: errorMsg }]);
+        }
+    };
+
+    const handleKeyDown = (e) => {
+        if (e.key === 'Enter') handleSend();
+    };
+
+    return (
+        <div className="w-full h-screen bg-black/95 flex flex-col font-mono relative overflow-hidden border border-cyan-500/30">
+            
+            <div 
+                className="w-full h-12 flex items-center justify-between px-6 bg-cyan-950/20 border-b border-cyan-900/50" 
+                style={{ WebkitAppRegion: 'drag' }}
+            >
+                <div className="flex items-center gap-2 text-cyan-700/80">
+                    <Zap size={14} className="animate-pulse" />
+                    <span className="text-[10px] tracking-[0.2em] uppercase">OFFLINE INTERCEPTOR :: ACTIVE</span>
+                </div>
+                
+                <button 
+                    onClick={handleClose} 
+                    style={{ WebkitAppRegion: 'no-drag' }}
+                    className="text-cyan-600 hover:text-red-500 transition-colors p-2 rounded-full hover:bg-red-500/10"
+                >
+                    <X size={18} />
+                </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 mb-2 space-y-4 pr-4 custom-scrollbar">
+                {logs.map((log, i) => (
+                    <div key={i} className={`flex ${log.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                        <div className={`max-w-[80%] p-3 rounded transition-all ${
+                            log.role === 'user' 
+                                ? 'bg-cyan-950/40 text-cyan-100 border-r-2 border-cyan-500 shadow-[0_0_15px_rgba(6,182,212,0.1)]' 
+                                : log.role === 'system'
+                                    ? 'text-cyan-600/50 text-[10px] italic border-l border-cyan-900/30 pl-2'
+                                    : 'bg-gray-950/80 border-l-2 border-cyan-400 text-cyan-300 shadow-[inset_0_0_10px_rgba(0,0,0,0.5)]'
+                        }`}>
+                            {log.role === 'bot' && (
+                                <span className="text-[9px] font-black text-cyan-500 block mb-1 tracking-widest uppercase">
+                                    {botName}
+                                </span>
+                            )}
+                            <div className="text-xs leading-relaxed whitespace-pre-wrap">{log.content}</div>
+                        </div>
+                    </div>
+                ))}
+                {isThinking && (
+                    <div className="flex items-center gap-2 text-cyan-600 text-[10px] animate-pulse">
+                        <Cpu size={12} className="animate-spin-slow" />
+                        <span>&gt; ROUTING THROUGH NEURAL MESH...</span>
+                    </div>
+                )}
+                <div ref={endRef} />
+            </div>
+
+            <div className="flex items-center gap-3 border-t border-cyan-900/30 p-4 bg-black">
+                <span className="text-cyan-500 font-bold">&gt;_</span>
+                <input 
+                    className="flex-1 bg-transparent text-cyan-100 focus:outline-none placeholder-cyan-900 text-sm uppercase tracking-tighter"
+                    placeholder={`Transmit to ${botName}...`}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    autoFocus
+                />
+                <button onClick={handleSend} className="text-cyan-600 hover:text-cyan-400 transition-colors p-2 hover:bg-cyan-500/10 rounded-full">
+                    <Send size={18} />
+                </button>
+            </div>
+        </div>
+    );
 };
+
+export default NexusTerminal;

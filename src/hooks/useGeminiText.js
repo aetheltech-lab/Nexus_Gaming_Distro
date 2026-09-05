@@ -20,12 +20,12 @@ export const useGeminiText = (apiKey) => {
         const path = window.require('path');
         const os = window.require('os');
         
-        // Gatekeeper Check: Does Jim's developer laboratory exist?
-        const devPath = 'C:\\Projects\\Nexus_AI'; // Update if your folder is Jarvis_AI
+        // ⚡ PORTABLE GATEKEEPER: Checks if the app is packaged (.exe) or running locally
+        const isPackaged = cwd.includes('app.asar') || cwd.includes('Program Files') || cwd.includes('AppData');
         
-        if (fs.existsSync(devPath)) {
-            // YOU: Full access to the Nexus source code
-            cwd = devPath;
+        if (!isPackaged) {
+            // YOU: Full access to the Nexus source code natively
+            // cwd remains the project root
         } else {
             // PUBLIC USER: Route to a safe Sandbox in their Documents
             const sandboxPath = path.join(os.homedir(), 'Documents', 'Nexus_Workspace');

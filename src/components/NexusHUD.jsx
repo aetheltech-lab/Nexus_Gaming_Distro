@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronsUp, Power, RefreshCw, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle } from 'lucide-react';
+import { ChevronsUp, Power, RefreshCw, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, ShoppingBag, Heart } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNexus } from '../context/NexusContext';
 
-const NexusHUD = ({ onCommand, onReplayTour }) => { // ⚡ NEW: Accepts the replay prop
+const NexusHUD = ({ onCommand, onReplayTour }) => { 
   const nexus = useNexus();
   
   const { 
@@ -15,7 +15,10 @@ const NexusHUD = ({ onCommand, onReplayTour }) => { // ⚡ NEW: Accepts the repl
     audioLevels = new Array(6).fill(0.1),
     networkStats, 
     dictionary,
-    isLiveConnected
+    isLiveConnected,
+    toggleMicMute,
+    connectLiveBridge,
+    disconnectLiveBridge
   } = nexus || {};
 
   const [isOpen, setIsOpen] = useState(false);
@@ -24,51 +27,80 @@ const NexusHUD = ({ onCommand, onReplayTour }) => { // ⚡ NEW: Accepts the repl
   const [selectedSector, setSelectedSector] = useState(null); 
   
   const [showHelpPanel, setShowHelpPanel] = useState(false);
-  const [hintText, setHintText] = useState('');
+  
+  // ⚡ QUOTA BATTERY TRACKER
+  const [quotaPercent, setQuotaPercent] = useState(100);
+
+  // ⚡ REAL-TIME DIGITAL CLOCK
+  const [time, setTime] = useState(new Date().toLocaleTimeString());
 
   const containerRef = useRef(null);
 
+  // ⚡ CLOCK ENGINE: Ticks every 1 second
   useEffect(() => {
-    if (!dictionary || isLiveConnected) return;
+      const timer = setInterval(() => {
+          setTime(new Date().toLocaleTimeString());
+      }, 1000);
+      return () => clearInterval(timer);
+  }, []);
 
-    const allCommands = [
-      ...(dictionary.shell || []),
-      ...(dictionary.web || [])
-    ].map(item => item.command).filter(cmd => cmd);
+  // ⚡ QUOTA ENGINE: Tracks usage and resets at midnight
+  useEffect(() => {
+      const MAX_SECONDS = 3600; // 1 Hour of free Live Bridge per day
+      
+      const updateQuota = () => {
+          const today = new Date().toDateString();
+          const savedDate = localStorage.getItem('nexus_quota_date');
+          let used = parseInt(localStorage.getItem('nexus_quota_used') || '0', 10);
 
-    if (allCommands.length === 0) return;
+          // Reset if it's a new day
+          if (savedDate !== today) {
+              used = 0;
+              localStorage.setItem('nexus_quota_date', today);
+          }
 
-    const hintInterval = setInterval(() => {
-      const randomCmd = allCommands[Math.floor(Math.random() * allCommands.length)];
-      setHintText(`Try saying: "${randomCmd.toUpperCase()}"`);
-    }, 6000);
+          // Drain battery if Live Bridge is active
+          if (isLiveConnected) {
+              used += 1;
+              localStorage.setItem('nexus_quota_used', used.toString());
+          }
 
-    setHintText(`Try saying: "${allCommands[0].toUpperCase()}"`);
+          const remaining = Math.max(0, 100 - (used / MAX_SECONDS) * 100);
+          setQuotaPercent(remaining);
+      };
 
-    return () => clearInterval(hintInterval);
-  }, [dictionary, isLiveConnected]);
+      updateQuota(); 
+      let interval = null;
+      if (isLiveConnected) {
+          interval = setInterval(updateQuota, 1000); // Tick every second
+      }
+      return () => { if (interval) clearInterval(interval); };
+  }, [isLiveConnected]);
 
-  const CENTER = 350; 
+  const CENTER = 400; 
   const INNER_RADIUS = 160; 
   const OUTER_RADIUS = 205; 
   const TICK_RADIUS = (INNER_RADIUS + OUTER_RADIUS) / 2.3;
   const SUB_INNER_RADIUS = 260; 
   const SUB_OUTER_RADIUS = 310; 
 
-const SECTORS = [
+  const SECTORS = [
     { id: 'SYSTEM', label: 'SYSTEM', subItems: [{ label: 'REBOOT', icon: RefreshCw, action: 'SYS_REBOOT' }, { label: 'OFF', icon: Power, action: 'SYS_OFF' }] },    
     { id: 'UTILITY', label: 'UTILITY', subItems: [{ label: 'EMAIL', icon: Mail, action: 'OPEN_EMAIL' }, { label: 'WEB', icon: Globe, action: 'OPEN_WEB' }] },   
     { id: 'MEDIA', label: 'MEDIA', subItems: [{ label: 'PLAY', icon: Play, action: 'MEDIA_PLAY' }, { label: 'PAUSE', icon: Pause, action: 'MEDIA_PAUSE' }] },      
     { id: 'NETWORK', label: 'NETWORK', subItems: [{ label: 'WIFI', icon: Wifi, action: 'TOGGLE_WIFI' }, { label: 'BT', icon: Bluetooth, action: 'OPEN_BLUETOOTH' }] },    
     { id: 'SECURITY', label: 'SECURITY', subItems: [{ label: 'LOCK', icon: Lock, action: 'SYS_LOCK' }, { label: 'VISION', icon: Eye, action: 'OPEN_VISION' }] },    
-    
     { id: 'DATABASE', label: 'DATABASE', subItems: [
-        { label: 'DEBUG', icon: Sliders, action: 'SYS_DEBUG' }, 
+        { label: 'VAULT', icon: Folder, action: 'OPEN_VAULT' }, 
+        { label: 'FACTORY', icon: ShoppingBag, action: 'OPEN_FACTORY' },
         { label: 'TERM', icon: Terminal, action: 'OPEN_TERMINAL' }, 
         { label: 'CLEAN', icon: Trash2, action: 'SYS_CLEAN' }
     ]},    
-    
-    { id: 'SETTINGS', label: 'SETTINGS', subItems: [{ label: 'DICT', icon: Book, action: 'OPEN_DICTIONARY' }, { label: 'CONFIG', icon: Settings, action: 'OPEN_SETTINGS' }] },    
+    { id: 'SETTINGS', label: 'SETTINGS', subItems: [
+        { label: 'DICT', icon: Book, action: 'OPEN_DICTIONARY' }, 
+        { label: 'CONFIG', icon: Settings, action: 'OPEN_SETTINGS' },
+        { label: 'HELP', icon: HelpCircle, action: 'TOGGLE_HELP' }
+    ]},    
     { id: 'POWER', label: 'POWER', subItems: [{ label: 'SLEEP', icon: Moon, action: 'SYS_SLEEP' }, { label: 'BOOST', icon: Zap, action: 'SYS_BOOST' }] }
   ];
 
@@ -129,6 +161,7 @@ const SECTORS = [
     return () => clearInterval(interval);
   }, []);
 
+  // ⚡ THE MILITARY-GRADE IGNITION SWITCH (Menu Only)
   const toggleSystem = () => {
     setIsOpen(!isOpen);
     if (isOpen) {
@@ -138,9 +171,9 @@ const SECTORS = [
   };
 
   return (
-<div 
-    ref={containerRef}
-    className="relative flex items-center justify-center w-full h-screen bg-transparent overflow-hidden select-none font-mono"
+    <div 
+        ref={containerRef}
+        className="relative flex items-center justify-center w-full h-full bg-transparent overflow-visible select-none font-mono"
         onMouseMove={handleMouseMove}
         onClick={() => { 
           if(selectedSector !== null) setSelectedSector(null);
@@ -149,7 +182,7 @@ const SECTORS = [
     >
       
       <div className="absolute z-0 opacity-100 scale-100 pointer-events-none">
-        <svg width="800" height="800" viewBox="0 0 700 700" className="overflow-visible">
+        <svg width="800" height="800" viewBox="0 0 800 800" className="overflow-visible">
            <circle cx={CENTER} cy={CENTER} r={TICK_RADIUS + 4} className="fill-none stroke-cyan-400/40 stroke-[1px]" />
            <circle cx={CENTER} cy={CENTER} r={TICK_RADIUS - 4} className="fill-none stroke-cyan-400/40 stroke-[5px]" />
 
@@ -191,6 +224,11 @@ const SECTORS = [
                 if (setIsListening) {
                     const newState = !isListening;
                     setIsListening(newState);
+                    
+                    if (isLiveConnected && toggleMicMute) {
+                        toggleMicMute();
+                    }
+
                     playSound('click');
                     if (newState && speak) speak("Acoustic sensors reactivated. I am listening.");
                     else if (!newState && speak) speak("Acoustic sensors muted.");
@@ -230,7 +268,7 @@ const SECTORS = [
       </div>
 
       <div className={`absolute z-0 transition-all duration-500 ease-out origin-center ${isOpen ? 'scale-100' : 'scale-95 pointer-events-none'}`}>
-        <svg width="800" height="800" viewBox="0 0 700 700" className="overflow-visible">
+        <svg width="800" height="800" viewBox="0 0 800 800" className="overflow-visible">
           {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, i) => {
              const start = polarToCartesian(CENTER, CENTER, TICK_RADIUS - 2, deg);
              const end = polarToCartesian(CENTER, CENTER, TICK_RADIUS + 4, deg);
@@ -301,7 +339,11 @@ const SECTORS = [
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.95 }}
                             transition={{ duration: 0.3, delay: i * 0.05 }}
-                            onClick={(e) => { e.stopPropagation(); onCommand(item.action); }}
+                            onClick={(e) => { 
+                                e.stopPropagation(); 
+                                if (item.action === 'TOGGLE_HELP') setShowHelpPanel(prev => !prev);
+                                else onCommand(item.action); 
+                            }}
                             className="cursor-pointer group"
                         >
                             <path 
@@ -330,27 +372,53 @@ const SECTORS = [
         </svg>
       </div>
 
-      {/* ⚡ NEW: ADDED ID="reactor-core" FOR THE TOUR TO TARGET */}
+      {/* ⚡ CENTRAL REACTOR CORE */}
       <div id="reactor-core" data-solid="true" className="relative z-10 cursor-pointer group" onClick={toggleSystem}>
+        
+        {/* ⚡ UPDATED: The Spinning Outer Ring (Now Supercharged Cyan) */}
         <div 
-          className={`absolute inset-0 border-[8px] border-r-transparent border-l-transparent rounded-full w-72 h-72 -m-12 transition-colors duration-500
+          className={`absolute inset-0 border-[8px] border-r-transparent border-l-transparent rounded-full w-72 h-72 -m-12 transition-all duration-500
             ${isLiveConnected 
-              ? 'border-t-orange-500 border-b-orange-500/50 shadow-[0_0_40px_rgba(249,115,22,0.5)]' 
-              : 'border-t-cyan-400 border-b-cyan-500/50 shadow-[0_0_20px_rgba(6,182,212,0.4)]'}`} 
+              ? 'border-t-cyan-300 border-b-cyan-300/50 shadow-[0_0_40px_rgba(34,211,238,0.6)] animate-pulse' 
+              : 'border-t-cyan-500 border-b-cyan-600/50 shadow-[0_0_20px_rgba(6,182,212,0.4)]'}`} 
           style={{ transform: `rotate(${rotation}deg)` }}
         ></div>
+
+        {/* ⚡ UPDATED: The Segmented Quota Battery (Now Cyan) */}
+        <div className="absolute inset-0 -m-12 w-72 h-72 pointer-events-none z-0">
+            <svg width="288" height="288" className="overflow-visible">
+                {[...Array(10)].map((_, i) => {
+                    const startDeg = i * 36;
+                    const endDeg = startDeg + 36;
+                    
+                    const isActive = (i * 10) < quotaPercent;
+
+                    const colorClass = isLiveConnected
+                        ? (isActive ? 'fill-cyan-300 drop-shadow-[0_0_10px_cyan]' : 'fill-cyan-900/40')
+                        : (isActive ? 'fill-cyan-500 drop-shadow-[0_0_5px_cyan]' : 'fill-cyan-900/20');
+
+                    return (
+                        <path
+                            key={`quota-seg-${i}`}
+                            d={describeArc(144, 144, 125, 133, startDeg + 2, endDeg - 2)}
+                            className={`transition-all duration-1000 ${colorClass}`}
+                        />
+                    );
+                })}
+            </svg>
+        </div>
         
         <div className={`relative w-48 h-48 bg-black/80 border-4 rounded-full flex flex-col items-center justify-center transition-all duration-500 backdrop-blur-md overflow-hidden
           ${isLiveConnected 
-            ? 'border-orange-500/80 shadow-[0_0_70px_rgba(249,115,22,0.7)] group-hover:shadow-[0_0_100px_rgba(249,115,22,1)]' 
-            : 'border-cyan-400/80 shadow-[0_0_60px_rgba(6,182,212,0.6)] group-hover:shadow-[0_0_90px_rgba(6,182,212,0.9)]'}
+            ? 'border-cyan-300/80 shadow-[0_0_70px_rgba(34,211,238,0.7)] group-hover:shadow-[0_0_100px_rgba(34,211,238,1)]' 
+            : 'border-cyan-500/80 shadow-[0_0_60px_rgba(6,182,212,0.6)] group-hover:shadow-[0_0_90px_rgba(6,182,212,0.9)]'}
         `}>
             <motion.div 
               className="absolute inset-0 flex items-center justify-center z-0" 
               animate={{ scale: [1, 1.2, 1], opacity: [0.4, 0.8, 0.4] }} 
               transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
             >
-               <div className={`w-28 h-28 rounded-full blur-2xl transition-colors duration-500 ${isLiveConnected ? 'bg-orange-500' : 'bg-cyan-400'}`}></div>
+               <div className={`w-28 h-28 rounded-full blur-2xl transition-colors duration-500 ${isLiveConnected ? 'bg-cyan-300/80' : 'bg-cyan-500/50'}`}></div>
             </motion.div>
 
             <div className="absolute inset-0 w-full h-full pointer-events-none z-10">
@@ -361,62 +429,66 @@ const SECTORS = [
                         return (
                           <line 
                             key={i} x1={x1} y1={y1} x2={x2} y2={y2} 
-                            className={`transition-colors duration-500 stroke-[6px] ${isLiveConnected ? 'stroke-orange-400/60' : 'stroke-cyan-400/60'}`} 
+                            className={`transition-colors duration-500 stroke-[6px] ${isLiveConnected ? 'stroke-cyan-300/80' : 'stroke-cyan-500/50'}`} 
                           />
                         );
                     })}
                 </svg>
             </div>
 
-<h1 className={`relative z-20 text-5xl font-black tracking-tighter transition-colors duration-500 font-sans transform scale-y-90 uppercase
-              ${isLiveConnected ? 'text-orange-50 drop-shadow-[0_0_15px_rgba(249,115,22,1)]' : 'text-white drop-shadow-[0_0_15px_rgba(6,182,212,1)]'}
+            {/* ⚡ THE GREEN SUPPORT HEART */}
+            <Heart 
+                size={14} 
+                className="relative z-20 mb-1 text-green-400 drop-shadow-[0_0_8px_green] cursor-pointer pointer-events-auto hover:scale-125 transition-transform" 
+                onClick={(e) => { e.stopPropagation(); onCommand('OPEN_SUPPORT'); }}
+            />
+
+            <h1 className={`relative z-20 text-5xl font-black tracking-tighter transition-colors duration-500 font-sans transform scale-y-90 uppercase mt-1
+              ${isLiveConnected ? 'text-white drop-shadow-[0_0_15px_rgba(34,211,238,1)]' : 'text-cyan-100 drop-shadow-[0_0_10px_rgba(6,182,212,0.8)]'}
             `}>{botName}</h1>
             
             <div className={`relative z-20 mt-1 text-[11px] font-black tracking-[0.2em] transition-colors duration-300 drop-shadow-[0_0_5px_rgba(0,0,0,1)]
-              ${isLiveConnected ? 'text-orange-400' : (isOpen ? 'text-cyan-300' : 'text-red-400')}`}>
-              {isLiveConnected ? 'LIVE BRIDGE' : (isOpen ? 'HUD ON' : 'HUD OFF')}
+              ${isLiveConnected ? 'text-cyan-200 drop-shadow-[0_0_8px_cyan]' : 'text-cyan-400'}`}>
+              {time}
             </div>
+
+            {/* ⚡ UPDATED: LIVE BRIDGE TOGGLE BUTTON */}
+            <button 
+                onClick={(e) => {
+                    e.stopPropagation();
+                    if (isLiveConnected && disconnectLiveBridge) disconnectLiveBridge();
+                    else if (!isLiveConnected && connectLiveBridge) connectLiveBridge();
+                }}
+                className={`relative z-20 mt-2 px-4 py-1 rounded-full text-[9px] font-black tracking-widest border transition-all duration-300 pointer-events-auto
+                ${isLiveConnected 
+                    ? 'bg-cyan-400/20 text-cyan-200 border-cyan-300/80 shadow-[0_0_15px_cyan] hover:bg-cyan-400/40' 
+                    : 'bg-cyan-900/40 text-cyan-400 border-cyan-500/50 shadow-[0_0_10px_cyan] hover:bg-cyan-500/20'}`}
+            >
+                {isLiveConnected ? 'LIVE: ON' : 'LIVE: OFF'}
+            </button>
         </div>
+
+        {/* ⚡ RELOCATED TELEMETRY */}
+        <AnimatePresence>
+          {isLiveConnected && (
+            <motion.div 
+              initial={{ opacity: 0, y: -10 }} 
+              animate={{ opacity: 1, y: 0 }} 
+              exit={{ opacity: 0, y: -10 }}
+              className="absolute top-full left-1/2 -translate-x-1/2 mt-28 -ml-24 flex flex-col items-center whitespace-nowrap pointer-events-none z-50 font-mono"
+            >
+              <div className="flex items-center space-x-2 text-cyan-300 font-black text-[11px] tracking-widest uppercase drop-shadow-[0_0_8px_cyan]">
+                <span className="w-2.5 h-2.5 bg-cyan-300 rounded-full animate-pulse shadow-[0_0_10px_cyan]" />
+                <span>Neural Link Active</span>
+              </div>
+              <div className="text-cyan-100/90 text-[10px] mt-1 tracking-wider font-bold drop-shadow-[0_0_5px_rgba(6,182,212,0.5)]">
+                BANDWIDTH: {networkStats?.bandwidth || '0.0'} MB/S | LATENCY: {networkStats?.latency || '---'}MS
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
       </div>
-
-      <div data-solid="true" className="absolute bottom-10 right-10 flex flex-col items-end space-y-2 pointer-events-none z-30 font-mono">
-        {isLiveConnected && (
-          <motion.div 
-            initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} 
-            className="flex flex-col items-end"
-          >
-            <div className="flex items-center space-x-2 text-orange-400 font-black text-[11px] tracking-widest uppercase drop-shadow-[0_0_8px_rgba(249,115,22,1)]">
-              <span className="w-2.5 h-2.5 bg-orange-500 rounded-full animate-pulse shadow-[0_0_10px_rgba(249,115,22,1)]" />
-              <span>Neural Link Active</span>
-            </div>
-            <div className="text-orange-200/90 text-[10px] mt-1 tracking-wider font-bold drop-shadow-[0_0_5px_rgba(249,115,22,0.5)]">
-              BANDWIDTH: {networkStats?.bandwidth || '0.0'} MB/S | LATENCY: {networkStats?.latency || '---'}MS
-            </div>
-          </motion.div>
-        )}
-
-        <div className="w-56 h-[3px] bg-cyan-950/80 rounded-full overflow-hidden mt-4 shadow-[0_0_5px_cyan]">
-          <motion.div 
-            className="h-full bg-cyan-400 shadow-[0_0_15px_cyan]"
-            initial={{ width: "100%" }} animate={{ width: "75%" }} 
-          />
-        </div>
-        <div className="flex justify-between w-56 text-[9px] font-black text-cyan-400 tracking-tighter uppercase mt-1 drop-shadow-[0_0_5px_cyan]">
-          <span>Nexus Quota</span>
-          <span>75% Remaining</span>
-        </div>
-      </div>
-
-      {/* ⚡ NEW: ADDED ID="help-button" */}
-      <button data-solid="true" id="help-button"
-        onClick={(e) => { e.stopPropagation(); setShowHelpPanel(!showHelpPanel); }}
-        className={`absolute top-10 right-10 p-3 rounded-full border-2 transition-all duration-300 z-50
-          ${showHelpPanel 
-            ? 'bg-cyan-400 text-black border-cyan-300 shadow-[0_0_20px_cyan]' 
-            : 'bg-black/60 text-cyan-400 border-cyan-400/50 hover:border-cyan-300 hover:bg-cyan-900/60 backdrop-blur-xl shadow-[0_0_10px_cyan]'}`}
-      >
-        <HelpCircle size={22} />
-      </button>
 
       <AnimatePresence>
         {showHelpPanel && (
@@ -426,7 +498,6 @@ const SECTORS = [
             className="absolute top-24 right-10 w-80 max-h-[70vh] bg-black/90 border-2 border-cyan-500/60 rounded-xl shadow-[0_0_40px_rgba(6,182,212,0.3)] backdrop-blur-2xl flex flex-col overflow-hidden z-40 pointer-events-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* ⚡ NEW: Added the ! Replay Button here */}
             <div className="bg-cyan-950/70 border-b-2 border-cyan-500/50 p-4 flex justify-between items-start">
               <div>
                 <h2 className="text-cyan-100 font-black tracking-widest uppercase text-xs drop-shadow-[0_0_5px_cyan]">Nexus Command Protocol</h2>
@@ -447,7 +518,7 @@ const SECTORS = [
             
             <div className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar">
               <div>
-                <h3 className="text-[11px] font-black text-orange-400 border-b-2 border-orange-500/40 pb-1 mb-2 tracking-widest uppercase drop-shadow-[0_0_5px_orange]">System & Bridge</h3>
+                <h3 className="text-[11px] font-black text-cyan-300 border-b-2 border-cyan-400/40 pb-1 mb-2 tracking-widest uppercase drop-shadow-[0_0_5px_cyan]">System & Bridge</h3>
                 <ul className="space-y-3">
                   {dictionary?.shell?.map((cmd, i) => (
                     <li key={i} className="flex flex-col">
@@ -479,21 +550,12 @@ const SECTORS = [
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {!isLiveConnected && !isOpen && hintText && (
-          <motion.div 
-            key={hintText}
-            initial={{ opacity: 0, y: 5 }} animate={{ opacity: 0.8, y: 0 }} exit={{ opacity: 0, y: -5 }}
-            transition={{ duration: 1.5 }}
-            className="absolute bottom-28 left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] font-black tracking-widest text-cyan-300 uppercase pointer-events-none z-40 drop-shadow-[0_0_8px_cyan]"
-          >
-            {hintText}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
     </div>
   );
 };
 
-export default NexusHUD;
+const areEqual = (prevProps, nextProps) => {
+    return prevProps.onCommand === nextProps.onCommand && prevProps.onReplayTour === nextProps.onReplayTour;
+};
+
+export default React.memo(NexusHUD, areEqual);

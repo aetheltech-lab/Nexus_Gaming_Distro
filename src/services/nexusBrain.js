@@ -8,7 +8,7 @@ export const sendToBrain = async (
   apiKey = "", 
   botName = "NEXUS", 
   userName = "User", 
-  modelName = "gemini-1.5-flash" // Default fallback
+  modelName = "gemini-2.5-flash" // ⚡ UPGRADED DEFAULT FALLBACK
 ) => {
   
   // 1. Dynamic Identity Prompt
@@ -32,14 +32,18 @@ export const sendToBrain = async (
     return `Neural link not established. Please input a Gemini API key in Settings to activate my high-level cognitive functions.`;
   }
 
-  // ⚡ 3. DYNAMIC ENDPOINT CONFIGURATION
-  // This allows the user to switch models (e.g., to gemini-2.0-pro) without a code update.
-  const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
+  // ⚡ 3. DYNAMIC ENDPOINT CONFIGURATION (The Forced Upgrade Interceptor)
+  // If the system cache tries to inject the dead 1.5 model, force it to 2.5-flash
+  const activeModel = modelName.includes('1.5') ? 'gemini-2.5-flash' : modelName;
+  const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent?key=${apiKey}`;
 
+  // ⚡ 4. UPGRADED 2.5 PAYLOAD ARCHITECTURE
   const payload = {
+    systemInstruction: { parts: [{ text: coreIdentity }] },
     contents: [
       {
-        parts: [{ text: `${coreIdentity}\n\nUser (${userName}): ${userText}\n${botName}:` }]
+        role: "user",
+        parts: [{ text: userText }]
       }
     ],
     generationConfig: {
@@ -49,7 +53,7 @@ export const sendToBrain = async (
   };
 
   try {
-    console.log(`${botName}: Routing via ${modelName} to AIS...`);
+    console.log(`${botName}: Routing via ${activeModel} to AIS...`);
     
     const response = await fetch(GEMINI_URL, {
       method: "POST",
@@ -61,7 +65,7 @@ export const sendToBrain = async (
       const errorData = await response.json();
       // Handle the "Model Discontinued" or "Invalid Model" error specifically
       if (response.status === 404) {
-        throw new Error(`Model '${modelName}' not found or discontinued by Google.`);
+        throw new Error(`Model '${activeModel}' not found or discontinued by Google.`);
       }
       throw new Error(errorData.error?.message || "Connection failed");
     }

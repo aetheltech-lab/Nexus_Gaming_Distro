@@ -1,7 +1,7 @@
 {
   "name": "nexus-ai",
   "author": "Aetheltech Laboratories",
-  "version": "1.0.0",
+  "version": "8.0.1",
   "description": "Nexus Holographic HUD",
   "main": "electron.cjs",
   "scripts": {
@@ -10,7 +10,7 @@
     "dist": "npm run build && electron-builder",
     "lint": "eslint .",
     "preview": "vite preview",
-    "electron": "electron --expose-gc .",
+    "electron": "electron --expose-gc --disable-gpu-sandbox --autoplay-policy=no-user-gesture-required .",
     "start": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron\""
   },
   "build": {
@@ -22,11 +22,15 @@
     "files": [
       "dist/**/*",
       "electron.cjs",
+      "MemoryCore.cjs",
+      "Sentinel.cjs",
       "package.json"
     ],
     "extraResources": [
       "ears.py",
-      "model/**/*"
+      "model/**/*",
+      "nexus_sniper.py",
+      "nexus_videographer.py"
     ],
     "win": {
       "target": "nsis",
@@ -35,32 +39,37 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
+      "createDesktopShortcut": true,
+      "include": "build/installer.nsh"
     }
   },
   "dependencies": {
-    "@capacitor-community/text-to-speech": "^5.0.0",
-    "@capacitor/browser": "^5.0.0",
-    "@capacitor/core": "^5.0.0",
-    "@capacitor/device": "^5.0.0",
-    "@capacitor/network": "^5.0.0",
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@google/generative-ai": "^0.24.1",
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "@nut-tree-fork/nut-js": "^4.2.6",
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
     "face-api.js": "^0.22.2",
     "firebase": "^10.14.1",
+    "fluent-ffmpeg": "^2.1.3",
     "framer-motion": "^12.24.7",
     "html2canvas": "^1.4.1",
+    "jimp": "^1.6.1",
     "jspdf": "^4.0.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.562.0",
-    "nodemailer": "^6.9.7",
+    "nodemailer": "^6.10.1",
+    "puppeteer": "^25.9.0",
+    "qrcode.react": "^4.2.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-leaflet": "^4.2.1",
     "react-speech-recognition": "^3.10.0",
     "regenerator-runtime": "^0.14.1",
-    "tailwind-merge": "^2.1.0"
+    "tailwind-merge": "^2.1.0",
+    "three": "^0.185.1",
+    "ws": "^8.20.0"
   },
   "devDependencies": {
     "@types/react": "^18.2.43",

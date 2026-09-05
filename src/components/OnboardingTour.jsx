@@ -11,7 +11,8 @@ import { useNexus } from '../context/NexusContext';
 const OnboardingTour = ({ steps = [], onComplete }) => {
   const { speak } = useNexus();
   const [currentStep, setCurrentStep] = useState(0);
-  const [coords, setCoords] = useState({ top: 0, left: 0 });
+  // ⚡ Added 'isAbove' to track orientation state
+  const [coords, setCoords] = useState({ top: 0, left: 0, isAbove: false }); 
 
   const updatePosition = useCallback(() => {
     if (steps.length === 0) return;
@@ -20,11 +21,19 @@ const OnboardingTour = ({ steps = [], onComplete }) => {
 
     if (element) {
       const rect = element.getBoundingClientRect();
-      // Position tooltip below the element
+      
+      // ⚡ SMART COLLISION DETECTION
+      // Calculate how much space is left below the element. 
+      // If there is less than 300px, flip the tooltip to render ABOVE the element.
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const isAbove = spaceBelow < 300; 
+
       setCoords({
-        top: rect.bottom + window.scrollY + 20,
+        top: isAbove ? rect.top + window.scrollY - 20 : rect.bottom + window.scrollY + 20,
         left: rect.left + window.scrollX + rect.width / 2,
+        isAbove
       });
+
       element.scrollIntoView({ behavior: 'smooth', block: 'center' });
       // Add a temporary highlight effect to the target
       element.classList.add('ring-4', 'ring-cyan-500', 'ring-opacity-50', 'transition-all');
@@ -36,6 +45,7 @@ const OnboardingTour = ({ steps = [], onComplete }) => {
       setCoords({
         top: window.innerHeight / 2,
         left: window.innerWidth / 2,
+        isAbove: false
       });
     }
   }, [currentStep, steps]);
@@ -84,9 +94,10 @@ const OnboardingTour = ({ steps = [], onComplete }) => {
       <AnimatePresence mode="wait">
         <motion.div
           key={currentStep}
-          initial={{ opacity: 0, scale: 0.9, y: 10, x: '-50%' }}
-          animate={{ opacity: 1, scale: 1, y: 0, x: '-50%' }}
-          exit={{ opacity: 0, scale: 0.9, y: 10, x: '-50%' }}
+          // ⚡ DYNAMIC ANIMATION: Transforms upward (-100%) if rendering above the target
+          initial={{ opacity: 0, scale: 0.9, y: coords.isAbove ? '-90%' : '10%', x: '-50%' }}
+          animate={{ opacity: 1, scale: 1, y: coords.isAbove ? '-100%' : '0%', x: '-50%' }}
+          exit={{ opacity: 0, scale: 0.9, y: coords.isAbove ? '-90%' : '10%', x: '-50%' }}
           style={{ 
             top: coords.top, 
             left: coords.left,
@@ -125,8 +136,12 @@ const OnboardingTour = ({ steps = [], onComplete }) => {
             </button>
           </div>
 
-          {/* Tooltip Arrow (Optional) */}
-          <div className="absolute -top-2 left-1/2 -translate-x-1/2 w-4 h-4 rotate-45 border-t border-l border-cyan-500/50 bg-black/40 backdrop-blur-md" />
+          {/* ⚡ DYNAMIC TOOLTIP ARROW: Flips position based on orientation */}
+          {coords.isAbove ? (
+            <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-4 h-4 rotate-45 border-b border-r border-cyan-500/50 bg-black/40 backdrop-blur-md" />
+          ) : (
+            <div className="absolute -top-2 left-1/2 -translate-x-1/2 w-4 h-4 rotate-45 border-t border-l border-cyan-500/50 bg-black/40 backdrop-blur-md" />
+          )}
         </motion.div>
       </AnimatePresence>
     </div>
