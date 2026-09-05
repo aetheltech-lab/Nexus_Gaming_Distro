@@ -183,6 +183,18 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
             {
               functionDeclarations: [
                 {
+                  name: "AUTOMATE_BUILD_PIPELINE",
+                  description: "Triggers the local Node.js build and deployment pipeline. Allows you to autonomously bump the app version, compile the code, and package the final executable.",
+                  parameters: {
+                    type: "OBJECT",
+                    properties: {
+                      action: { type: "STRING", description: "The pipeline action to perform. Valid options: 'bump_version', 'build', 'package'." },
+                      version_type: { type: "STRING", description: "If action is 'bump_version', specify 'patch', 'minor', or 'major'. Defaults to 'patch'." }
+                    },
+                    required: ["action"]
+                  }
+                },
+                {
                   name: "ORCHESTRATE_VERSION_CONTROL",
                   description: "Controls the Git version control system. Allows you to autonomously check status, commit code, push to remote repositories, and pull updates for the Nexus AI ecosystem.",
                   parameters: { type: "OBJECT", properties: { action: { type: "STRING", description: "The Git action to perform. Valid options: 'status', 'commit', 'push', 'pull'." }, message: { type: "STRING", description: "The commit message detailing what was changed. Required ONLY if action is 'commit'." }, branch: { type: "STRING", description: "The target branch. Defaults to 'main' if not provided." } }, required: ["action"] }
@@ -533,6 +545,14 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
             if (name === 'UPDATE_API_LIMIT') {
                 window.dispatchEvent(new CustomEvent('UPDATE_API_LIMIT', { detail: args.new_limit }));
                 resultMsg = `API limit successfully updated to ${args.new_limit} Requests Per Day.`;
+                } else if (name === 'AUTOMATE_BUILD_PIPELINE') {
+                if (window.require) {
+                    const result = await window.require('electron').ipcRenderer.invoke('execute-build-pipeline', args);
+                    resultMsg = result.success ? result.output : `Pipeline failed: ${result.error}`;
+                    if (result.success) {
+                        window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JARVIS', text: `Deployment Pipeline executed: ${args.action}` } }));
+                    }
+                }
             } else if (name === 'ORCHESTRATE_VERSION_CONTROL') {
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('execute-git-command', args);

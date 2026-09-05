@@ -980,6 +980,47 @@ ipcMain.handle('execute-git-command', async (event, { action, message, branch })
     }
 });
 
+// ⚡ NEXUS PROTOCOL: BUILD & DEPLOYMENT AUTOMATOR
+ipcMain.handle('execute-build-pipeline', async (event, { action, version_type }) => {
+    const util = require('util');
+    const execPromise = util.promisify(exec);
+    
+    // Lock execution strictly to the Nexus root folder
+    const targetDir = app.getAppPath(); 
+
+    try {
+        let cmd = '';
+        let successMessage = '';
+
+        if (action === 'bump_version') {
+            // Valid types: 'patch' (1.0.1), 'minor' (1.1.0), 'major' (2.0.0)
+            const type = version_type || 'patch'; 
+            cmd = `npm version ${type}`;
+            successMessage = `Successfully bumped package version (${type}).`;
+        } else if (action === 'build') {
+            cmd = 'npm run build';
+            successMessage = 'Successfully compiled React UI and Vite assets.';
+        } else if (action === 'package') {
+            cmd = 'npm run dist';
+            successMessage = 'Successfully packaged Electron executable via electron-builder.';
+        } else {
+            return { success: false, error: "Invalid deployment action requested." };
+        }
+
+        console.log(`[DEPLOYMENT_AUTOMATOR] Executing: ${cmd}`);
+        
+        // ⚡ We increase maxBuffer to 10MB because 'npm run dist' generates heavy terminal output
+        const { stdout, stderr } = await execPromise(cmd, { cwd: targetDir, maxBuffer: 1024 * 1024 * 10 });
+        
+        console.log(`[DEPLOYMENT_AUTOMATOR] ${successMessage}`);
+        return { success: true, output: `[Deployment Pipeline: ${action}]\n${stdout}\n${successMessage}` };
+        
+    } catch (error) {
+        console.error("[DEPLOYMENT_AUTOMATOR_ERROR]", error);
+        return { success: false, error: error.message || error.stderr };
+    }
+});
+
 // ⚡ NEXUS PROTOCOL: MASS TACTICAL PURGE
 ipcMain.handle('empty-directory', async (event, { target_folder }) => {
     try {
