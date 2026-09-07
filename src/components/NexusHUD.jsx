@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronsUp, Power, RefreshCw, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, ShoppingBag, Heart } from 'lucide-react';
+import { ChevronsUp, Power, RefreshCw, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNexus } from '../context/NexusContext';
 
@@ -92,7 +92,8 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
     { id: 'SECURITY', label: 'SECURITY', subItems: [{ label: 'LOCK', icon: Lock, action: 'SYS_LOCK' }, { label: 'VISION', icon: Eye, action: 'OPEN_VISION' }] },    
     { id: 'DATABASE', label: 'DATABASE', subItems: [
         { label: 'VAULT', icon: Folder, action: 'OPEN_VAULT' }, 
-        { label: 'FACTORY', icon: ShoppingBag, action: 'OPEN_FACTORY' },
+        // ⚡ NEW: Problem Solver integration replaces the old FACTORY
+        { label: 'SOLVE', icon: Globe, action: 'OPEN_SOLVER' },
         { label: 'TERM', icon: Terminal, action: 'OPEN_TERMINAL' }, 
         { label: 'CLEAN', icon: Trash2, action: 'SYS_CLEAN' }
     ]},    

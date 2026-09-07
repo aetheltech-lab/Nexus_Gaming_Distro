@@ -13,9 +13,10 @@ const WebSocket = require('ws');
 // ⚡ CORE CHROMIUM FLAGS
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-gpu-sandbox');
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512 --expose-gc');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096 --expose-gc');
 app.commandLine.appendSwitch('disable-http-cache');
 app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess');
+
 
 // ⚡ THE FIX: DATA ISOLATION PROTOCOL
 if (!app.isPackaged) {
@@ -151,7 +152,14 @@ function createWindow() {
         width: width, height: height,
         transparent: true, frame: false, alwaysOnTop: true, hasShadow: false,
         backgroundColor: '#00000000',
-        webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: true, webviewTag: true, allowRunningInsecureContent: true, webSecurity: false }
+        webPreferences: { 
+            nodeIntegration: true, 
+            contextIsolation: false, 
+            backgroundThrottling: true, 
+            webviewTag: true, 
+            allowRunningInsecureContent: true, 
+            webSecurity: false 
+        }
     });
 
     session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
@@ -170,9 +178,14 @@ function createWindow() {
 
     mainWindow.once('ready-to-show', () => {
         mainWindow.show();
-        mainWindow.webContents.openDevTools({ mode: 'detach' }); 
         mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
             console.log(`[REACT_UI] ${message}`);
+        });
+
+        // ⚡ THE GHOST DETECTOR: Catches silent OS-level crashes
+        mainWindow.webContents.on('render-process-gone', (event, details) => {
+            console.error(`\n[CRITICAL_OS_CRASH] The UI renderer process was assassinated!`);
+            console.error(`Reason: ${details.reason} | Exit Code: ${details.exitCode}\n`);
         });
     });
 
@@ -269,6 +282,8 @@ function createWindow() {
     });
 
     ipcMain.on('execute-agent-tool', async (event, { tool, parameters }) => { 
+        console.log(`[AGENT_PROTOCOL] Triggered Tool: ${tool}`, parameters);
+
         console.log(`[AGENT_PROTOCOL] Triggered Tool: ${tool}`, parameters);
         switch(tool) {
             case 'OPEN_APPLICATION':
@@ -377,7 +392,8 @@ function createWindow() {
                     queue.push(newPost);
                     fs.writeFileSync(queueFile, JSON.stringify(queue, null, 2));
 
-                    if (mainWindow) mainWindow.webContents.send('trigger-speak', "Screenshot captured and secured in the Airlock for your review, Sir.");
+                    // ⚡ CHANGED: Removed "Sir" reference to make it generic
+                    if (mainWindow) mainWindow.webContents.send('trigger-speak', "Screenshot captured and secured in the Airlock for your review.");
                     console.log("[AIRLOCK] Screenshot queued successfully.");
                 } catch (error) {
                     console.error("[CAPTURE_TOOL_ERROR]", error);
@@ -913,6 +929,27 @@ ipcMain.handle('disconnect-mcp', async () => {
 
 // --- SECURE BACKEND HANDLERS ---
 
+// ⚡ NEXUS PROTOCOL: ISOLATED NEURAL FETCH (Prevents UI Audio Thread Crashes)
+ipcMain.handle('isolated-neural-fetch', async (event, { prompt, apiKey }) => {
+    try {
+        console.log("[BACKEND_API] Offloading heavy neural request to Node.js...");
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+                generationConfig: { temperature: 0.2 }
+            })
+        });
+        const data = await response.json();
+        return { success: true, data };
+    } catch (err) {
+        console.error("[BACKEND_API_ERROR]", err);
+        return { success: false, error: err.message };
+    }
+});
+
 ipcMain.handle('generate-excel', async (event, { filename, headers, rows }) => {
     try {
         const workbook = new ExcelJS.Workbook();
@@ -969,7 +1006,7 @@ ipcMain.handle('execute-git-command', async (event, { action, message, branch })
         
     } catch (error) {
         // Git throws an error if we try to commit but the working tree is clean. 
-        // We intercept this specific error so Jarvis doesn't panic.
+        // We intercept this specific error so the system doesn't panic.
         if (error.stdout && error.stdout.includes('nothing to commit')) {
             console.log(`[GIT_ORCHESTRATOR] Working tree clean.`);
             return { success: true, output: "Working tree is clean. There are no changes to commit." };
@@ -1255,7 +1292,7 @@ ipcMain.handle('scan-comms', async (event, { target, email, password, calendarUr
                         events.push(summaryMatch ? summaryMatch[1].trim() : "Unnamed Event");
                     }
                 }
-                if (events.length === 0) return "Your schedule is completely clear for today, Sir.";
+                if (events.length === 0) return "Your schedule is completely clear for today.";
                 return `You have ${events.length} events scheduled for today: ${events.join(', ')}.`;
             } catch (err) { return "Network fracture reaching Calendar."; }
         }
@@ -1434,14 +1471,7 @@ async function getTacticalForecast() {
         const locData = await locResponse.json();
         if (locData.status !== 'success') throw new Error("Triangulation failed.");
         
-        let { lat, lon, city } = locData;
-        const currentMonth = new Date().getMonth() + 1;
-        
-        if (city === 'Athens' && currentMonth >= 4 && currentMonth <= 10) {
-            city = "Mykonos";
-            lat = 37.4467;
-            lon = 25.3289;
-        }
+        const { lat, lon, city } = locData;
 
         const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m&hourly=temperature_2m,wind_speed_10m,precipitation_probability&timezone=auto&forecast_days=1`;
         const weatherResponse = await fetch(weatherUrl);
@@ -1539,6 +1569,21 @@ app.whenReady().then(() => {
         if (global.gc) global.gc();
     }, 300000); 
 
+    // 2. Aggressive Keyboard Shortcuts (Ctrl+D or Ctrl+Shift+I)
+    globalShortcut.register('CommandOrControl+D', () => {
+        if (mainWindow) mainWindow.webContents.openDevTools({ mode: 'detach' });
+    });
+    globalShortcut.register('CommandOrControl+Shift+I', () => {
+        if (mainWindow) mainWindow.webContents.openDevTools({ mode: 'detach' });
+    });
+    globalShortcut.register('F12', () => {
+        if (mainWindow) mainWindow.webContents.toggleDevTools();
+    });
+
+    setInterval(() => {
+        if (global.gc) global.gc();
+    }, 300000); 
+
     const vaultPath = path.join(app.getPath('documents'), 'NEXUS AI SAVES');
     if (!fs.existsSync(vaultPath)) {
         fs.mkdirSync(vaultPath, { recursive: true });
@@ -1557,7 +1602,6 @@ app.whenReady().then(() => {
 
     ipcMain.handle('capture-screen', async (event, { appName, displayTarget, saveToArmory }) => {
         try {
-            // Fetch highest resolution possible
             const sources = await desktopCapturer.getSources({ 
                 types: ['window', 'screen'], 
                 thumbnailSize: { width: 1920, height: 1080 } 
@@ -1588,7 +1632,6 @@ app.whenReady().then(() => {
 
             const imageBuffer = targetSource.thumbnail.toPNG();
 
-            // ⚡ NEXUS MEDIA ENGINE: Physical Asset Saving
             if (saveToArmory) {
                 const socialAssetsDir = path.join(app.getAppPath(), 'SOCIAL_MEDIA_ASSETS');
                 if (!fs.existsSync(socialAssetsDir)) {
@@ -1605,7 +1648,6 @@ app.whenReady().then(() => {
                 return { success: true, filename: filename, base64: imageBuffer.toString('base64') };
             }
             
-            // Standard return for Vision Agent
             return { success: true, base64: imageBuffer.toString('base64') };
 
         } catch (error) { 
@@ -1614,14 +1656,12 @@ app.whenReady().then(() => {
         }
     });
 
-    // ⚡ NEXUS MEDIA ENGINE: AUTONOMOUS VIDEO ASSEMBLY (STABILIZED GOOGLE TTS)
 ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_text, platform }) => {
     const fs = require('fs');
     const path = require('path');
     const ffmpeg = require('fluent-ffmpeg');
     const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
 
-    // Mount the embedded FFmpeg engine
     ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
     try {
@@ -1634,7 +1674,6 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
 
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         
-        // 1. Capture the Screen First
         console.log(`[MEDIA_ENGINE] Capturing physical screen state...`);
         const sources = await desktopCapturer.getSources({ types: ['window', 'screen'], thumbnailSize: { width: 1920, height: 1080 } });
         let targetSource = null;
@@ -1644,7 +1683,7 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
         }
         if (!targetSource) {
             const screenSources = sources.filter(s => s.id.startsWith('screen'));
-            targetSource = screenSources[0]; // Default to main monitor
+            targetSource = screenSources[0];
         }
 
         if (!targetSource) throw new Error("Failed to acquire screen source.");
@@ -1656,7 +1695,6 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
         fs.writeFileSync(imagePath, imageBuffer);
         console.log(`[MEDIA_ENGINE] High-res capture secured: ${imageFilename}`);
 
-        // 2. Generate Audio via Native Google TTS Fetch Protocol
         console.log(`[MEDIA_ENGINE] Synthesizing vocal track...`);
         
         let spokenText = caption_text
@@ -1666,7 +1704,7 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
             .trim();
             
         if (!spokenText || spokenText.length < 2) {
-            spokenText = "Here is the latest visual intelligence from the Aetheltech laboratory.";
+            spokenText = "Here is the latest visual intelligence from the system.";
         }
 
         const audioPath = path.join(socialAssetsDir, `Voiceover_${timestamp}.mp3`);
@@ -1702,7 +1740,6 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
 
         console.log(`[MEDIA_ENGINE] Vocal track secured. Engaging FFmpeg Stitcher...`);
 
-        // 3. Assemble Video with FFmpeg (Including Anti-Crash parameters and speedup)
         await new Promise((resolve, reject) => {
             ffmpeg()
                 .input(imagePath)
@@ -1713,9 +1750,9 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
                     '-preset fast',      
                     '-c:a aac',          
                     '-b:a 192k',         
-                    '-ar 44100',         // Normalizes audio sample rate
-                    '-vf scale=trunc(iw/2)*2:trunc(ih/2)*2', // Forces dimensions for x264
-                    '-filter:a atempo=1.15', // ⚡ Speeds up the female voice by 15%
+                    '-ar 44100',         
+                    '-vf scale=trunc(iw/2)*2:trunc(ih/2)*2',
+                    '-filter:a atempo=1.15',
                     '-pix_fmt yuv420p',  
                     '-shortest'          
                 ])
@@ -1729,10 +1766,8 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
 
         console.log(`[MEDIA_ENGINE] Video Assembly Complete: ${videoFilename}`);
 
-        // 4. Clean up temporary audio
         if (fs.existsSync(audioPath)) fs.unlinkSync(audioPath);
 
-        // 5. Queue into the Airlock
         const vaultDir = app.isPackaged ? app.getPath('userData') : path.join(app.getPath('appData'), 'Nexus_AI_Dev_Vault');
         const queueFile = path.join(vaultDir, 'approval_queue.json');
         let queue = fs.existsSync(queueFile) ? JSON.parse(fs.readFileSync(queueFile, 'utf8')) : [];
@@ -1758,9 +1793,7 @@ ipcMain.handle('generate-promotional-video', async (event, { app_name, caption_t
     }
 });
 
-// ⚡ NEXUS MEDIA ENGINE: HOLY GRAIL LIVE SCREEN RECORDER
 ipcMain.handle('get-primary-screen-id', async () => {
-    // Fetches the internal Chromium ID for the main monitor so React can record it
     const sources = await desktopCapturer.getSources({ types: ['screen'] });
     return sources[0].id;
 });
@@ -1778,11 +1811,9 @@ ipcMain.handle('save-live-video', async (event, { buffer, caption_text, platform
         const socialAssetsDir = path.join(app.getAppPath(), 'SOCIAL_MEDIA_ASSETS');
         if (!fs.existsSync(socialAssetsDir)) fs.mkdirSync(socialAssetsDir, { recursive: true });
 
-        // Save the raw WebM payload
         const webmPath = path.join(socialAssetsDir, `LivePromo_${timestamp}.webm`);
         fs.writeFileSync(webmPath, Buffer.from(buffer));
 
-        // Transcode to MP4 for universal social media compatibility
         const mp4Filename = `LivePromo_${timestamp}.mp4`;
         const mp4Path = path.join(socialAssetsDir, mp4Filename);
 
@@ -1801,10 +1832,8 @@ ipcMain.handle('save-live-video', async (event, { buffer, caption_text, platform
                 .on('error', (err) => reject(err));
         });
 
-        // Purge the temporary WebM
         if (fs.existsSync(webmPath)) fs.unlinkSync(webmPath);
 
-        // Queue directly into the Airlock
         const vaultDir = app.isPackaged ? app.getPath('userData') : path.join(app.getPath('appData'), 'Nexus_AI_Dev_Vault');
         const queueFile = path.join(vaultDir, 'approval_queue.json');
         let queue = fs.existsSync(queueFile) ? JSON.parse(fs.readFileSync(queueFile, 'utf8')) : [];
@@ -1830,10 +1859,9 @@ ipcMain.handle('save-live-video', async (event, { buffer, caption_text, platform
 
     createWindow();
 
-    // ⚡ UPDATED: Local Neural Tunnel with Port Collision Failover
 function startLocalNeuralTunnel(mainWindowReference) {
     let port = 8080;
-    const maxPort = 8090; // Will try ports 8080 through 8090
+    const maxPort = 8090;
 
     function attemptListen(currentPort) {
         if (currentPort > maxPort) {
@@ -1850,7 +1878,7 @@ function startLocalNeuralTunnel(mainWindowReference) {
         wss.on('error', (err) => {
             if (err.code === 'EADDRINUSE') {
                 console.warn(`[NEURAL_TUNNEL] Port ${currentPort} is blocked. Attempting failover to ${currentPort + 1}...`);
-                attemptListen(currentPort + 1); // Automatically try the next port
+                attemptListen(currentPort + 1); 
             } else {
                 console.error(`[NEURAL_TUNNEL_FATAL]`, err);
                 wss.close();

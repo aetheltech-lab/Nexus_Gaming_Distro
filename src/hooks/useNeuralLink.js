@@ -3,7 +3,7 @@ import { collection, query, orderBy, limit, onSnapshot, addDoc, serverTimestamp 
 // IMPORTANT: This import must point to your actual Firebase config file
 import { db } from '../firebaseConfig.js'; 
 
-export const useNeuralLink = (userId = 'ADMIN_JIM') => {
+export const useNeuralLink = (userId = 'USER') => {
     const [commsLog, setCommsLog] = useState([]);
 
     useEffect(() => {

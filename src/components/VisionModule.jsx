@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { X, Zap, Activity, Camera } from 'lucide-react'; // ⚡ NEW: Added Camera icon for UI
+import { X, Zap, Activity, Camera } from 'lucide-react'; 
 import * as faceapi from 'face-api.js';
 
 const VisionModule = () => {
@@ -17,7 +17,7 @@ const VisionModule = () => {
   const stableFaceCount = useRef(0);
   const frameCounter = useRef(0);
   const faceMatcherRef = useRef(null); 
-  const detectionIntervalRef = useRef(null); // ⚡ NEW: Prevents memory leaks when swapping cameras
+  const detectionIntervalRef = useRef(null); 
 
   const ipcRenderer = window.require ? window.require('electron').ipcRenderer : null;
 
@@ -150,7 +150,7 @@ const VisionModule = () => {
 
       ipcRenderer.on('vision-command', handleRemoteCommand);
       return () => ipcRenderer.removeListener('vision-command', handleRemoteCommand);
-  }, [availableCameras, activeCameraIndex]); // Dependencies ensure it always knows the current camera array
+  }, [availableCameras, activeCameraIndex]); 
 
   const handleVideoPlay = () => {
     setTimeout(async () => {
@@ -170,7 +170,7 @@ const VisionModule = () => {
       const displaySize = { width: camWidth, height: camHeight };
       faceapi.matchDimensions(canvasRef.current, displaySize);
 
-      // ⚡ FIX: Clear existing interval before starting a new one to prevent memory leaks during camera swap
+      // ⚡ FIX: Clear existing interval before starting a new one to prevent memory leaks
       if (detectionIntervalRef.current) clearInterval(detectionIntervalRef.current);
 
       detectionIntervalRef.current = setInterval(async () => {
@@ -211,12 +211,12 @@ const VisionModule = () => {
                 
                 if (primaryIdentity && primaryIdentity !== 'unknown') {
                     const [name, title] = primaryIdentity.split('::');
-                    requestSpeech(`Visual contact established. Welcome back, ${title} ${name}.`);
+                    requestSpeech(`Visual contact established. Welcome back, ${title || 'Commander'} ${name}.`);
                 } else {
                     requestSpeech("Visual contact established. Unrecognized entity detected.");
                 }
             } else {
-                requestSpeech("Sir, I detect an additional presence in the sector.");
+                requestSpeech("Alert. I detect an additional presence in the sector.");
             }
             stableFaceCount.current = currentCount;
             frameCounter.current = 0; 

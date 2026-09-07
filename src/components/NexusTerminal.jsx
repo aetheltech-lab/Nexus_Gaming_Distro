@@ -2,12 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Send, Cpu, Zap, X } from 'lucide-react';
 import { useNexus } from '../context/NexusContext'; 
 import { sendToBrain } from '../services/nexusBrain';
-import { parseIntent } from '../utils/SemanticParser'; // ⚡ NEW IMPORT
+import { parseIntent } from '../utils/SemanticParser'; 
 
 const NexusTerminal = ({ onCommand }) => {
     const { botName, userProfile, modelName, playSound, speak, userEmail, appPassword, calendarLink } = useNexus();
     
-    const adminName = userProfile?.name || 'Sir';
+    const adminName = userProfile?.name || 'User';
 
     const [input, setInput] = useState("");
     const [logs, setLogs] = useState([
@@ -59,7 +59,7 @@ const NexusTerminal = ({ onCommand }) => {
             
             if (!window.require) {
                 setIsThinking(false);
-                const msg = "Comms Interceptor is only accessible from the compiled native Desktop Application, Sir.";
+                const msg = "Comms Interceptor is only accessible from the compiled native Desktop Application.";
                 speak(msg);
                 setLogs(prev => [...prev, { role: 'bot', content: msg }]);
                 return; 

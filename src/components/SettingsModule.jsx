@@ -49,7 +49,7 @@ const SettingsModule = () => {
           : (personaBio || '');
 
       const syncData = {
-          n: userProfile?.name || 'Sir',
+          n: userProfile?.name || 'User',
           t: userProfile?.title || 'Admin',
           b: safeBio,
           bot: botName || 'Nexus'
@@ -66,7 +66,7 @@ const SettingsModule = () => {
   };
 
   const handleSyncAndArchive = (e) => {
-    if (e) e.preventDefault(); // ⚡ Stops any hidden page reloads
+    if (e) e.preventDefault(); 
     
     try {
         const finalizedProfile = { ...userProfile, onboardingComplete: true };
@@ -90,7 +90,7 @@ const SettingsModule = () => {
         }
         
         playSound('success');
-        speak("Core registry synchronized. Memory matrices updated, Sir.");
+        speak("Core registry synchronized. Memory matrices updated.");
     } catch (error) {
         console.error("[SETTINGS_CRASH_AVERTED] Error during save:", error);
     }
@@ -318,7 +318,7 @@ const SettingsModule = () => {
                           type="password" 
                           value={webhookUrl} 
                           onChange={(e) => setWebhookUrl(e.target.value)} 
-                          onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} // ⚡ Blocks form submission
+                          onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} 
                           className="w-full bg-black/60 border border-pink-900/50 p-3 text-sm outline-none focus:border-pink-400 text-pink-100 font-mono tracking-widest" 
                           placeholder="https://hook.us1.make.com/..." 
                       />
@@ -527,7 +527,7 @@ const SettingsModule = () => {
                <div className="flex justify-center items-center gap-2">
                    <button 
                       onClick={() => {
-                         speak("Routing you to the secure financial channel. Thank you for the fuel, Sir.");
+                         speak("Routing you to the secure financial channel. Thank you for the support.");
                          if (window.require) window.require('electron').shell.openExternal('https://revolut.me/aetheltech');
                       }}
                       className="bg-green-500/10 border border-green-500/50 hover:bg-green-500 hover:text-black text-green-400 px-8 py-4 rounded transition-all font-black uppercase tracking-widest flex items-center gap-3 shadow-[0_0_15px_rgba(34,197,94,0.1)] hover:shadow-[0_0_30px_rgba(34,197,94,0.6)]"

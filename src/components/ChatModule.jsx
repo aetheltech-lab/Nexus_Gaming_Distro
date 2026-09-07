@@ -1,16 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { MessageSquare, Send, Plus, Trash2, Cpu, User, X } from 'lucide-react';
 import { motion, useDragControls } from 'framer-motion';
-import { useNexus } from '../context/NexusContext'; // ⚡ CRASH FIX: IMPORTED CONTEXT
+import { useNexus } from '../context/NexusContext'; 
 
 const ChatModule = ({ onClose }) => {
-    const { transmitTextToLiveBridge } = useNexus(); // ⚡ CRASH FIX: HOOK ACTIVATED
-    const dragControls = useDragControls(); // ⚡ DRAG UPGRADE: ISOLATED HEADER DRAGGING
+    const { transmitTextToLiveBridge, botName } = useNexus(); 
+    const dragControls = useDragControls(); 
 
+    // ⚡ BULLETPROOF STATE INITIALIZATION
     const [sessions, setSessions] = useState(() => {
         try {
             const saved = localStorage.getItem('nexus_chat_sessions');
-            return saved ? JSON.parse(saved) : [{ id: 1, title: 'Current Session', messages: [] }];
+            const parsed = saved ? JSON.parse(saved) : null;
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                return parsed;
+            }
+            return [{ id: 1, title: 'Current Session', messages: [] }];
         } catch (e) {
             return [{ id: 1, title: 'Current Session', messages: [] }];
         }
@@ -20,22 +25,25 @@ const ChatModule = ({ onClose }) => {
     const [inputMessage, setInputMessage] = useState('');
     const chatEndRef = useRef(null);
 
-    const activeSession = sessions.find(s => s.id === activeSessionId) || sessions[0];
+    // ⚡ FALLBACK SAFEGUARDS (Prevents the White Screen of Death)
+    const safeSessions = sessions.length > 0 ? sessions : [{ id: 1, title: 'Current Session', messages: [] }];
+    const activeSession = safeSessions.find(s => s.id === activeSessionId) || safeSessions[0];
 
     useEffect(() => {
-        localStorage.setItem('nexus_chat_sessions', JSON.stringify(sessions));
-    }, [sessions]);
+        localStorage.setItem('nexus_chat_sessions', JSON.stringify(safeSessions));
+    }, [safeSessions]);
 
     useEffect(() => {
         const handleLiveFeed = (e) => {
             const { sender, text } = e.detail; 
             
             setSessions(prevSessions => {
-                return prevSessions.map(session => {
+                const currentSessions = prevSessions.length > 0 ? prevSessions : [{ id: 1, title: 'Current Session', messages: [] }];
+                return currentSessions.map(session => {
                     if (session.id === activeSessionId) {
-                        const newMessages = [...session.messages, { id: Date.now(), sender, text }];
+                        const newMessages = [...(session.messages || []), { id: Date.now(), sender, text }];
                         let title = session.title;
-                        if (title === 'Current Session' && sender === 'JIM' && text.length > 0) {
+                        if (title === 'Current Session' && (sender === 'USER' || sender === 'JIM') && text.length > 0) {
                             title = text.slice(0, 25) + (text.length > 25 ? '...' : '');
                         }
                         return { ...session, title, messages: newMessages };
@@ -51,7 +59,7 @@ const ChatModule = ({ onClose }) => {
 
     useEffect(() => {
         chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, [activeSession.messages]);
+    }, [activeSession?.messages]);
 
     const handleSendMessage = (e) => {
         e.preventDefault();
@@ -60,10 +68,10 @@ const ChatModule = ({ onClose }) => {
         const text = inputMessage.trim();
         setInputMessage('');
 
-        // 1. Immediately log your message in the local UI
-        window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JIM', text } }));
+        // Immediately log user message in the local UI
+        window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'USER', text } }));
         
-        // 2. ⚡ FIRE DIRECTLY INTO LIVE BRIDGE
+        // Fire directly to Live Bridge
         if (transmitTextToLiveBridge) {
             transmitTextToLiveBridge(text);
         }
@@ -73,31 +81,36 @@ const ChatModule = ({ onClose }) => {
         const newSession = {
             id: Date.now(),
             title: 'New Conversation',
-            messages: [{ id: Date.now(), sender: 'JARVIS', text: 'Neural session initialized. How can I assist you today, Sir?' }]
+            messages: [{ id: Date.now(), sender: 'NEXUS', text: `Neural session initialized. How can I assist you today?` }]
         };
-        setSessions([newSession, ...sessions]);
+        setSessions([newSession, ...safeSessions]);
         setActiveSessionId(newSession.id);
     };
 
     const deleteChat = (e, id) => {
         e.stopPropagation();
-        const filtered = sessions.filter(s => s.id !== id);
+        const filtered = safeSessions.filter(s => s.id !== id);
+        
         if (filtered.length === 0) {
-            setSessions([{ id: Date.now(), title: 'Current Session', messages: [] }]);
-            setActiveSessionId(filtered[0].id);
+            // ⚡ FIX: Safely create a new default session if all are deleted
+            const fallbackSession = { id: Date.now(), title: 'Current Session', messages: [] };
+            setSessions([fallbackSession]);
+            setActiveSessionId(fallbackSession.id);
         } else {
             setSessions(filtered);
             if (activeSessionId === id) setActiveSessionId(filtered[0].id);
         }
     };
 
+    const aiNameDisplay = botName || 'Nexus';
+
     return (
         <motion.div 
             drag
             dragControls={dragControls}
-            dragListener={false} // ⚡ DRAG UPGRADE: Disables dragging from the text area so you can copy/paste
+            dragListener={false} 
             dragMomentum={false}
-            className="w-[800px] h-[500px] flex bg-black/95 font-mono rounded-lg border border-cyan-500/50 shadow-[0_0_40px_rgba(6,182,212,0.3)] overflow-hidden text-cyan-400"
+            className="w-[800px] h-[500px] flex bg-black/95 font-mono rounded-lg border border-cyan-500/50 shadow-[0_0_40px_rgba(6,182,212,0.3)] overflow-hidden text-cyan-400 pointer-events-auto"
         >
             {/* Sidebar: Conversation History */}
             <div className="w-60 border-r border-cyan-500/20 bg-black/80 flex flex-col">
@@ -110,7 +123,7 @@ const ChatModule = ({ onClose }) => {
                         <MessageSquare size={12} /> Sessions
                     </span>
                     <button 
-                        onPointerDown={(e) => e.stopPropagation()} // Prevent drag when clicking button
+                        onPointerDown={(e) => e.stopPropagation()} 
                         onClick={createNewChat}
                         className="p-1 hover:bg-cyan-500/25 rounded border border-cyan-500/40 text-cyan-400 transition-all cursor-pointer"
                         title="New Chat"
@@ -120,7 +133,7 @@ const ChatModule = ({ onClose }) => {
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-                    {sessions.map(session => (
+                    {safeSessions.map(session => (
                         <div
                             key={session.id}
                             onClick={() => setActiveSessionId(session.id)}
@@ -154,7 +167,7 @@ const ChatModule = ({ onClose }) => {
                             Live Bridge Active
                         </span>
                         <button 
-                            onPointerDown={(e) => e.stopPropagation()} // Prevent window drag when closing
+                            onPointerDown={(e) => e.stopPropagation()} 
                             onClick={onClose}
                             className="p-1 text-cyan-400 hover:text-red-400 hover:bg-red-950/40 border border-cyan-500/30 hover:border-red-500/50 rounded transition-all cursor-pointer"
                             title="Close Window"
@@ -169,8 +182,8 @@ const ChatModule = ({ onClose }) => {
                     className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar select-text cursor-auto"
                     style={{ userSelect: 'text', WebkitUserSelect: 'text' }}
                 >
-                    {activeSession.messages.map((msg) => {
-                        const isUser = msg.sender === 'JIM';
+                    {(activeSession?.messages || []).map((msg) => {
+                        const isUser = msg.sender === 'JIM' || msg.sender === 'USER';
                         return (
                             <motion.div 
                                 initial={{ opacity: 0, y: 5 }}
@@ -183,7 +196,7 @@ const ChatModule = ({ onClose }) => {
                                 </div>
                                 <div className={`max-w-[75%] p-3 rounded text-xs leading-relaxed border ${isUser ? 'bg-cyan-950/20 border-cyan-500/30 text-cyan-100' : 'bg-gray-900/40 border-gray-700/50 text-gray-200'}`}>
                                     <div className="text-[9px] uppercase font-bold tracking-widest mb-1 opacity-60">
-                                        {isUser ? 'Sir' : 'Jarvis'}
+                                        {isUser ? 'You' : aiNameDisplay}
                                     </div>
                                     <div className="whitespace-pre-wrap">{msg.text}</div>
                                 </div>
@@ -199,7 +212,7 @@ const ChatModule = ({ onClose }) => {
                         type="text"
                         value={inputMessage}
                         onChange={(e) => setInputMessage(e.target.value)}
-                        placeholder="Type a message to Jarvis..."
+                        placeholder={`Type a message to ${aiNameDisplay}...`}
                         className="flex-1 bg-black border border-cyan-900 px-3 py-2 text-xs text-white rounded outline-none focus:border-cyan-400"
                     />
                     <button 

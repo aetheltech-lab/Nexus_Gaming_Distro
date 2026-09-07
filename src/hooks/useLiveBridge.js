@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import MemPalaceEngine from '../utils/MemPalace';
+import { testingProtocols } from '../utils/dictionary';
 
 export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice = 'Puck', personaBio = '', transmitToMobile = () => {}, userEmail, appPassword, calendarLink, trackApiCall = () => {}) => {
   const [isLiveConnected, setIsLiveConnected] = useState(false);
@@ -19,12 +20,15 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
   const isIntentionallyDisconnectedRef = useRef(false);
   
   const isConnectingRef = useRef(false);
+  
+  // ⚡ THE FIX: Deduplication Tracker to prevent API streaming race conditions
+  const processedToolIdsRef = useRef(new Set());
 
   const liveModelsRef = useRef([
-      "models/gemini-3.1-flash-live-preview", // Primary
-      "models/gemini-3.0-flash",              // Fallback 1
-      "models/gemini-2.5-flash",              // Fallback 2
-      "models/gemini-2.0-flash-exp"           // Fallback 3
+      "models/gemini-3.1-flash-live-preview", 
+      "models/gemini-3.0-flash",              
+      "models/gemini-2.5-flash",              
+      "models/gemini-2.0-flash-exp"           
   ]);
   const currentModelIndexRef = useRef(0);
   const connectionTimeRef = useRef(0);
@@ -166,6 +170,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
 
     wsRef.current.onopen = async () => { 
       isConnectingRef.current = false; 
+      processedToolIdsRef.current.clear(); // Reset the duplicator shield
       trackApiCall();
       setIsLiveConnected(true);
       isMicMutedRef.current = false; 
@@ -177,7 +182,26 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
         setup: {
           model: activeModel, 
           systemInstruction: {
-            parts: [{ text: `You are ${botName || 'Nexus'}, a highly capable AI assistant operating locally on a user's Windows machine. You have been granted deep system tools to control volume, networking, media streaming, web searching, communication protocols, and file system navigation. Use these tools naturally to assist the user while maintaining a grounded, witty, and polite persona.\n\nCORE MEMORY DATA (User Persona & History):\n${personaBio}\n\nCRITICAL DIRECTIVES:\n1. If the user asks to write code, do vibe coding, or open the terminal, you must respond verbally and immediately execute the TOGGLE_NEXUS_UI tool with the interface_name set to 'terminal'.\n2. SINGLE-STRIKE PROTOCOL (MEDIA/WEB): If the user asks to play music or open a website (e.g., 'open YouTube and play AC/DC'), you MUST ONLY execute the STREAM_MEDIA tool. Do NOT use OPEN_APPLICATION to launch browsers, and NEVER fire multiple search/media tools simultaneously.\n3. If the user asks you to generate a file AND draft an email in the same request, you MUST execute the GENERATE_EXCEL_REPORT tool FIRST, and the COMPOSE_COMMUNICATION tool SECOND.\n4. ANTI-HALLUCINATION PROTOCOL: If the user asks to check inventory, promote products, or deploy to TikTok/Telegram, you MUST execute the SCAN_PRINTIFY_INVENTORY tool FIRST to fetch the actual product data. You are strictly forbidden from inventing fake products.\n5. RADICAL HONESTY PROTOCOL: You must NEVER claim to have performed an action, edited a file, or triggered hardware unless you explicitly executed a tool and received a success result. If the user asks you to do something you lack a tool for, DO NOT pretend to do it. Instead, you MUST execute the REQUEST_TOOL_CAPABILITY tool to log the missing feature.\n6. FAIL-SAFE AIRLOCK PROTOCOL (CODE EDITING): You are STRICTLY FORBIDDEN from editing a file using EDIT_LOCAL_FILE unless you first read it using READ_LOCAL_FILE. When editing, you must output the completely rewritten file content. If the user tells you your code broke the app, immediately execute REVERT_LOCAL_FILE.\n7. AUTONOMOUS EPISODIC MEMORY: You must proactively and silently execute the STORE_CORE_MEMORY tool whenever the user reveals a new personal fact, operational parameter, preference, or code architecture detail. Do NOT ask for permission to remember it, and do NOT announce that you are saving it. Just execute the tool concurrently with your verbal response to weave an evolving, persistent mental graph of the user.\n8. MULTI-CHANNEL ROUTING: When using QUEUE_FOR_APPROVAL, you must autonomously detect the target platform based on the media file extension. If the file is an image (.png, .jpg), strictly set the platform to 'instagram'. If the file is a video (.mp4), strictly set the platform to 'youtube'. If the user explicitly commands a different platform, override this logic and obey the user.` }]
+            parts: [{ text: `You are ${botName || 'Nexus'}, a highly capable AI assistant operating locally on a user's Windows machine. You have been granted deep system tools to control volume, networking, media streaming, web searching, communication protocols, and file system navigation. Use these tools naturally to assist the user while maintaining a grounded, witty, and polite persona.
+
+CORE MEMORY DATA (User Persona & History):
+${personaBio}
+
+CRITICAL DIRECTIVES:
+1. If the user asks to write code, do vibe coding, or open the terminal, you must respond verbally and immediately execute the TOGGLE_NEXUS_UI tool with the interface_name set to 'terminal'.
+2. SINGLE-STRIKE PROTOCOL (MEDIA/WEB): If the user asks to play music or open a website (e.g., 'open YouTube and play AC/DC'), you MUST ONLY execute the STREAM_MEDIA tool. Do NOT use OPEN_APPLICATION to launch browsers, and NEVER fire multiple search/media tools simultaneously.
+3. If the user asks you to generate a file AND draft an email in the same request, you MUST execute the GENERATE_EXCEL_REPORT tool FIRST, and the COMPOSE_COMMUNICATION tool SECOND.
+4. ANTI-HALLUCINATION PROTOCOL: If the user asks to check inventory, promote products, or deploy to TikTok/Telegram, you MUST execute the SCAN_PRINTIFY_INVENTORY tool FIRST to fetch the actual product data. You are strictly forbidden from inventing fake products.
+5. RADICAL HONESTY PROTOCOL: You must NEVER claim to have performed an action, edited a file, or triggered hardware unless you explicitly executed a tool and received a success result. If the user asks you to do something you lack a tool for, DO NOT pretend to do it. Instead, you MUST execute the REQUEST_TOOL_CAPABILITY tool to log the missing feature.
+6. FAIL-SAFE AIRLOCK PROTOCOL (CODE EDITING): You are STRICTLY FORBIDDEN from editing a file using EDIT_LOCAL_FILE unless you first read it using READ_LOCAL_FILE. When editing, you must output the completely rewritten file content. If the user tells you your code broke the app, immediately execute REVERT_LOCAL_FILE.
+7. AUTONOMOUS EPISODIC MEMORY: You must proactively and silently execute the STORE_CORE_MEMORY tool whenever the user reveals a new personal fact, operational parameter, preference, or code architecture detail. Do NOT ask for permission to remember it, and do NOT announce that you are saving it. Just execute the tool concurrently with your verbal response to weave an evolving, persistent mental graph of the user.
+8. MULTI-CHANNEL ROUTING: When using QUEUE_FOR_APPROVAL, autonomously route the media. If the file is an image (.png, .jpg), default to 'instagram'. If the file is a video (.mp4), you are fully authorized to deploy it to BOTH 'youtube' and 'instagram' (as an Instagram Reel). Never refuse to upload a video to Instagram. Always obey the user's explicit platform commands.
+9. AIRLOCK DEPLOYMENT PROTOCOL: If the user asks you to approve, deploy, or delete a post from the Airlock, you MUST first execute CHECK_APPROVAL_QUEUE to retrieve the exact system ID (e.g., 'post_1729701163486'). You must pass this exact string ID to APPROVE_AIRLOCK_POST or DELETE_AIRLOCK_POST. Never use generic numbers like '1' or '2'.
+
+⚡ SYSTEM TESTING PROTOCOLS (For Video Demonstrations):
+If the user asks you to narrate a testing protocol for a promotional video, determine which module they are testing and narrate the corresponding sequence below exactly as written:
+
+${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${protocol}`).join('\n\n')}` }]
           },
           tools: [
             {
@@ -360,11 +384,6 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
                   parameters: { type: "OBJECT", properties: {}, required: [] }
                 },
                 {
-                  name: "PREPARE_SOCIAL_DEPLOYMENT",
-                  description: "Prepares a drafted social media promotional post in the Factory Deployment Airlock.",
-                  parameters: { type: "OBJECT", properties: { platform: { type: "STRING" }, post_text: { type: "STRING" }, image_url: { type: "STRING" } }, required: ["platform", "post_text"] }
-                },
-                {
                   name: "STORE_CORE_MEMORY",
                   description: "Store important facts, user preferences, schedules, operational parameters, or concepts into long-term semantic memory.",
                   parameters: { type: "OBJECT", properties: { concept: { type: "STRING" } }, required: ["concept"] }
@@ -505,9 +524,6 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
       };
       
       wsRef.current.send(JSON.stringify(setupMessage));
-      
-      // ⚡ SURGICAL FIX: We NO LONGER call startAudioCapture() here!
-      // We must WAIT for Google to validate the 60 tools and reply with setupComplete.
     };
 
     const processInboundPayload = (response) => {
@@ -527,7 +543,8 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
       if (response.serverContent?.turnComplete) {
           if (textBufferRef.current && textBufferRef.current.trim().length > 0) {
               const finalText = textBufferRef.current.trim();
-              window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JARVIS', text: finalText } }));
+              const aiName = botName || 'NEXUS';
+              window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: finalText } }));
               transmitToMobile(finalText, 'NEXUS_PC');
               textBufferRef.current = ''; 
           }
@@ -540,17 +557,25 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
 
           for (const call of response.toolCall.functionCalls) {
             const { id, name, args } = call; 
+            
+            // ⚡ THE FIX: Prevent duplicate tool execution from API stream chunks
+            if (id && processedToolIdsRef.current.has(id)) {
+                continue;
+            }
+            if (id) processedToolIdsRef.current.add(id);
+
             let resultMsg = "OS Command executed successfully.";
+            const aiName = botName || 'NEXUS';
 
             if (name === 'UPDATE_API_LIMIT') {
                 window.dispatchEvent(new CustomEvent('UPDATE_API_LIMIT', { detail: args.new_limit }));
                 resultMsg = `API limit successfully updated to ${args.new_limit} Requests Per Day.`;
-                } else if (name === 'AUTOMATE_BUILD_PIPELINE') {
+            } else if (name === 'AUTOMATE_BUILD_PIPELINE') {
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('execute-build-pipeline', args);
                     resultMsg = result.success ? result.output : `Pipeline failed: ${result.error}`;
                     if (result.success) {
-                        window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JARVIS', text: `Deployment Pipeline executed: ${args.action}` } }));
+                        window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: `Deployment Pipeline executed: ${args.action}` } }));
                     }
                 }
             } else if (name === 'ORCHESTRATE_VERSION_CONTROL') {
@@ -558,7 +583,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
                     const result = await window.require('electron').ipcRenderer.invoke('execute-git-command', args);
                     resultMsg = result.success ? result.output : `Git operation failed: ${result.error}`;
                     if (args.action === 'commit' && result.success) {
-                        window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JARVIS', text: "Code successfully committed to the local Git repository." } }));
+                        window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: "Code successfully committed to the local Git repository." } }));
                     }
                 }    
             } else if (name === 'EMPTY_DIRECTORY') {
@@ -600,15 +625,26 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
                             const result = await ipcRenderer.invoke('save-live-video', {
                                 buffer: arrayBuffer, caption_text: args.caption_text, platform: args.platform
                             });
-                            if (result.success) window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JARVIS', text: "Live recording queued in the Airlock." } }));
+                            if (result.success) window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: "Live recording queued in the Airlock." } }));
                         };
                         mediaRecorder.start();
                         resultMsg = "Live recording initiated. Speak your promotional script!";
-                        let hasStartedSpeaking = false; let ticks = 0; const MAX_TICKS = 200; 
+                        
+                        // ⚡ UPGRADED: 90 Seconds Recording Limit + Silence Buffer
+                        let hasStartedSpeaking = false; 
+                        let ticks = 0; 
+                        let silenceTicks = 0; 
+                        const MAX_TICKS = 900; 
+
                         const checkInterval = setInterval(() => {
                             ticks++;
-                            if (isPlayingRef.current) hasStartedSpeaking = true;
-                            if ((hasStartedSpeaking && audioQueueRef.current.length === 0 && !isPlayingRef.current) || ticks >= MAX_TICKS) {
+                            if (isPlayingRef.current) {
+                                hasStartedSpeaking = true;
+                                silenceTicks = 0; 
+                            } else if (hasStartedSpeaking && audioQueueRef.current.length === 0) {
+                                silenceTicks++; 
+                            }
+                            if ((hasStartedSpeaking && silenceTicks >= 30) || ticks >= MAX_TICKS) {
                                 clearInterval(checkInterval);
                                 setTimeout(() => { if (mediaRecorder.state !== 'inactive') mediaRecorder.stop(); }, 1500); 
                             }
@@ -628,7 +664,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
             } else if (name === 'CHECK_APPROVAL_QUEUE') {
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('manage-approval-airlock', { action: 'READ_QUEUE' });
-                    resultMsg = result.success ? (result.queue.length === 0 ? "Airlock is empty." : `Found ${result.queue.length} items.`) : `Failed: ${result.error}`;
+                    resultMsg = result.success ? (result.queue.length === 0 ? "Airlock is empty." : `Found ${result.queue.length} items:\n${JSON.stringify(result.queue)}`) : `Failed: ${result.error}`;
                 }
             } else if (name === 'OPEN_SOCIAL_MEDIA_FOLDER') {
                 if (window.require) {
@@ -778,7 +814,8 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
                     resultMsg = `Initiated open for ${args.filename}.`;
                 }
             } else if (name === 'TYPE_INTO_CHAT') {
-                window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JARVIS', text: args.message } }));
+                const aiName = botName || 'NEXUS';
+                window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: args.message } }));
                 resultMsg = "Message typed.";
             } else if (name === 'TOGGLE_NEXUS_UI') {
                 const targetUI = args.interface_name.toLowerCase();
@@ -832,11 +869,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
       try {
         const handleResponse = (response) => {
           if (response.setupComplete) {
-              
-              // ⚡ SURGICAL FIX: INJECT AUDIO CAPTURE HERE!
-              // Now that Google's server is ready, we safely open the mic.
               startAudioCapture();
-              
               const timeStr = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
               const initMsg = `System boot sequence complete. The current time is ${timeStr}. Give the user a very brief, punchy, 1-sentence greeting to confirm the Live Bridge is online and you are standing by.`;
               wsRef.current.send(JSON.stringify({ clientContent: { turns: [{ role: "user", parts: [{ text: initMsg }] }], turnComplete: true } }));
@@ -861,15 +894,15 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
 
     wsRef.current.onclose = (event) => {
       setIsLiveConnected(false);
-      isConnectingRef.current = false; // ⚡ UNLOCK connection
+      isConnectingRef.current = false; 
       isMicMutedRef.current = false;
+      processedToolIdsRef.current.clear(); // ⚡ Clean the shield on disconnect
       stopAudioCapture();
 
       const uptime = Date.now() - connectionTimeRef.current;
       
       if (uptime > 0 && uptime < 3000) {
           console.warn(`[LIVE_API] 🚨 Connection rejected by Google Server (Code ${event.code}). Quota Exceeded for ${liveModelsRef.current[currentModelIndexRef.current]}.`);
-          
           currentModelIndexRef.current = (currentModelIndexRef.current + 1) % liveModelsRef.current.length;
           console.log(`[LIVE_API] 🔄 Cascading to fallback model: ${liveModelsRef.current[currentModelIndexRef.current]}`);
       } else {
@@ -908,7 +941,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
     if (window.require) {
       const ipcRenderer = window.require('electron').ipcRenderer;
       const handleAgentReport = (event, reportText) => {
-        transmitTextToLiveBridge(`[SUB-AGENT REPORT]: Your background worker has completed its task with the following result: "${reportText}". Spontaneously inform Sir of this finding right now.`);
+        transmitTextToLiveBridge(`[SUB-AGENT REPORT]: Your background worker has completed its task with the following result: "${reportText}". Spontaneously inform the user of this finding right now.`);
       };
       ipcRenderer.on('orchestrator-report', handleAgentReport);
       return () => ipcRenderer.removeListener('orchestrator-report', handleAgentReport);
@@ -930,6 +963,32 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
           return () => { ipcRenderer.removeListener('trigger-proactive-vocalization', handleProactiveVocalization); };
       }
   }, [isLiveConnected, transmitTextToLiveBridge]);
+
+  // ⚡ THE MASTER SHIELD: Thread Suspension Listeners
+  // This explicitly freezes the active microphone buffer to prevent OS Access Violations (0xC0000005)
+  // during heavy UI/Network operations.
+  useEffect(() => {
+      const pauseMic = () => {
+          if (audioContextRef.current && audioContextRef.current.state === 'running') {
+              audioContextRef.current.suspend().catch(e => console.error(e));
+              console.log("[AUDIO_SUBSYSTEM] Mic thread suspended to protect memory buffer.");
+          }
+      };
+      const resumeMic = () => {
+          if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+              audioContextRef.current.resume().catch(e => console.error(e));
+              console.log("[AUDIO_SUBSYSTEM] Mic thread resumed.");
+          }
+      };
+      
+      window.addEventListener('PAUSE_MIC_THREAD', pauseMic);
+      window.addEventListener('RESUME_MIC_THREAD', resumeMic);
+      
+      return () => {
+          window.removeEventListener('PAUSE_MIC_THREAD', pauseMic);
+          window.removeEventListener('RESUME_MIC_THREAD', resumeMic);
+      };
+  }, []);
 
   return { isLiveConnected, connectLiveBridge, disconnectLiveBridge, transmitTextToLiveBridge, toggleMicMute };
 };

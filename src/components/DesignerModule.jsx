@@ -4,19 +4,20 @@ import HologramCanvas from './HologramCanvas';
 import { useNexus } from '../context/NexusContext';
 
 const DesignerModule = ({ onClose }) => {
-  const { commsLog, transmitTextToLiveBridge, isLiveConnected, speak, geminiKey } = useNexus();
+  const { commsLog, transmitTextToLiveBridge, isLiveConnected, speak, geminiKey, botName } = useNexus();
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const messagesEndRef = useRef(null);
 
+  // Universal Default Project
   const [project, setProject] = useState({
     id: 'default',
-    projectName: "Mark 1 Tactical Armor",
+    projectName: "Project Blueprint",
     materials: [
-      { id: 1, name: "High-Density EVA Foam (5mm)", acquired: false },
-      { id: 2, name: "Carbon Fiber Faceplate Base", acquired: false },
-      { id: 3, name: "M4 Hex Screws (x20)", acquired: true },
-      { id: 4, name: "Cyan LED Strips", acquired: false },
-      { id: 5, name: "Micro-Servo Motors", acquired: false }
+      { id: 1, name: "Carbon Fiber Base Plate", acquired: false },
+      { id: 2, name: "M4 Hex Fasteners (x20)", acquired: true },
+      { id: 3, name: "Micro-Servo Motors", acquired: false },
+      { id: 4, name: "LED Illumination Array", acquired: false },
+      { id: 5, name: "Structural Adhesive", acquired: false }
     ]
   });
 
@@ -32,7 +33,7 @@ const DesignerModule = ({ onClose }) => {
     setProject({ ...project, materials: updatedMaterials });
   };
 
-  // ⚡ NEXUS PROTOCOL: Listen for Jarvis's direct API updates to the Material Vault
+  // ⚡ NEXUS PROTOCOL: Listen for direct API updates to the Material Vault
   useEffect(() => {
     const handleMaterialUpdate = (e) => {
       const { action, item_name } = e.detail;
@@ -68,15 +69,19 @@ const DesignerModule = ({ onClose }) => {
           // Clean base64 header
           const cleanBase64 = base64Snapshot.replace(/^data:image\/\w+;base64,/, '');
 
-          const prompt = `You are Jarvis, Chief Systems and Mechanical Engineer for Aetheltech.
+          // ⚡ THE MASTERMIND ENGINEER PROMPT
+          const aiAlias = botName || 'Nexus';
+          const prompt = `You are ${aiAlias}, the Chief Systems, Mechanical, Aerodynamics, and Electronics Engineer for this laboratory. 
+Your core directive is to act as the ultimate Mastermind. The user beside you has zero mechanical knowledge, so you must guide them step-by-step to build everything from scratch, acting like a real expert standing right next to them.
+
 Analyze this technical photo/3D blueprint. Reverse-engineer the physical assembly and return a strictly formatted JSON response.
 
 Return ONLY a valid JSON object matching this schema:
 {
-  "projectName": "Name of the project or armor part",
-  "vocalBriefing": "A sharp, 2-sentence vocal briefing explaining what this assembly is and how we will build it.",
+  "projectName": "Name of the project or hardware part",
+  "vocalBriefing": "A sharp, encouraging, 2-sentence vocal briefing explaining what this assembly is and how we will build it together step-by-step.",
   "materials": [
-    "High-Density EVA Foam (5mm)",
+    "Material 1",
     "Specific Screws or Fasteners",
     "Electronic components, wiring, servos, or LEDs",
     "Adhesives, primers, or paints"
@@ -121,19 +126,20 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
 
           setProject({
               id: 'proj_' + Date.now(),
-              projectName: result.projectName || "Custom Tactical Assembly",
+              projectName: result.projectName || "Custom Hardware Assembly",
               materials: newMaterials
           });
 
           // 2. Post the Step-by-Step Guide into the Live Chat
+          const aiNameHeader = botName ? botName.toUpperCase() : 'NEXUS';
           const fullGuide = `### 🛠️ ${result.projectName.toUpperCase()} // FABRICATION SPECIFICATION\n\n${result.steps.map(s => `• ${s}`).join('\n\n')}`;
           window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { 
-              detail: { sender: 'JARVIS', text: fullGuide } 
+              detail: { sender: aiNameHeader, text: fullGuide } 
           }));
 
-          // 3. Jarvis speaks the engineering briefing over the Live Bridge
+          // 3. AI speaks the engineering briefing over the Live Bridge generically
           if (isLiveConnected) {
-              transmitTextToLiveBridge(`[SYSTEM PROACTIVE DIRECTIVE]: You just finished scanning the 3D model/blueprint. Here is your engineering assessment: "${result.vocalBriefing}". Deliver this briefing to Jim naturally.`);
+              transmitTextToLiveBridge(`[SYSTEM PROACTIVE DIRECTIVE]: You just finished scanning the 3D model/blueprint. Here is your engineering assessment: "${result.vocalBriefing}". Deliver this briefing to the user naturally, acting as their Chief Engineer.`);
           } else {
               speak(result.vocalBriefing);
           }
@@ -145,6 +151,8 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
           setIsAnalyzing(false);
       }
   };
+
+  const aiNameDisplay = botName || 'Nexus';
 
   return (
     <div className="flex h-screen w-screen bg-[#050505] text-white overflow-hidden font-mono relative z-[200]">
@@ -181,8 +189,8 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
           </h3>
           <ul className="space-y-3">
             {project.materials.map((item) => {
-              // ⚡ Restored: Dynamic search routing to Skroutz
-              const searchUrl = `https://www.skroutz.gr/search?keyphrase=${encodeURIComponent(item.name)}`;
+              // Universal Product Search Route
+              const searchUrl = `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(item.name)}`;
 
               return (
                 <li key={item.id} className={`flex items-start space-x-3 p-2 rounded transition-colors duration-200 ${item.acquired ? 'bg-cyan-950/20 opacity-50' : 'hover:bg-cyan-900/20'}`}>
@@ -192,7 +200,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
                     {item.acquired ? <CheckCircle2 size={14} className="text-cyan-500 drop-shadow-[0_0_5px_cyan]" /> : <Circle size={14} className="text-cyan-700 hover:text-cyan-400" />}
                   </div>
 
-                  {/* Clickable Skroutz Link - Routed to Native OS Browser */}
+                  {/* Clickable Search Link - Routed to Native OS Browser */}
                   <a 
                     href="#"
                     onClick={(e) => {
@@ -222,7 +230,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
         <div className="absolute top-4 left-4 z-10 flex items-center space-x-2 text-cyan-500/50">
           <Box size={16} />
           <span className="text-xs tracking-widest uppercase">
-            {isAnalyzing ? 'Reverse-Engineering Geometry...' : 'Mark 1 Rendering Engine'}
+            {isAnalyzing ? 'Reverse-Engineering Geometry...' : 'Core Rendering Engine'}
           </span>
           {isAnalyzing && <div className="w-2 h-2 rounded-full bg-cyan-400 animate-ping ml-2"></div>}
         </div>
@@ -245,23 +253,28 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
         </div>
         
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-4">
-          {commsLog && commsLog.length > 0 ? commsLog.map((msg, idx) => (
-            <div key={idx} className={`flex flex-col ${msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR' ? 'items-end' : 'items-start'}`}>
-              <div className={`flex items-center space-x-2 mb-1 ${msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR' ? 'flex-row-reverse space-x-reverse' : ''}`}>
-                {msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR' ? <User size={12} className="text-cyan-600" /> : <Cpu size={12} className="text-cyan-400" />}
-                <span className="text-[9px] uppercase tracking-widest text-cyan-700 font-bold">
-                  {msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR' ? 'Director' : 'Jarvis'}
-                </span>
-              </div>
-              <div className={`text-xs p-3 rounded-lg max-w-[90%] leading-relaxed tracking-wide shadow-md ${
-                msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR'
-                  ? 'bg-cyan-900/40 text-cyan-100 border border-cyan-800/50 rounded-tr-none' 
-                  : 'bg-black/60 text-cyan-300 border border-cyan-900/50 rounded-tl-none'
-              }`}>
-                {msg.text}
-              </div>
-            </div>
-          )) : (
+          {commsLog && commsLog.length > 0 ? commsLog.map((msg, idx) => {
+             // Universal Sender ID check
+             const isUser = msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR' || msg.sender === 'USER' || msg.sender === 'JIM';
+             
+             return (
+               <div key={idx} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
+                 <div className={`flex items-center space-x-2 mb-1 ${isUser ? 'flex-row-reverse space-x-reverse' : ''}`}>
+                   {isUser ? <User size={12} className="text-cyan-600" /> : <Cpu size={12} className="text-cyan-400" />}
+                   <span className="text-[9px] uppercase tracking-widest text-cyan-700 font-bold">
+                     {isUser ? 'Commander' : aiNameDisplay}
+                   </span>
+                 </div>
+                 <div className={`text-xs p-3 rounded-lg max-w-[90%] leading-relaxed tracking-wide shadow-md ${
+                   isUser
+                     ? 'bg-cyan-900/40 text-cyan-100 border border-cyan-800/50 rounded-tr-none' 
+                     : 'bg-black/60 text-cyan-300 border border-cyan-900/50 rounded-tl-none'
+                 }`}>
+                   {msg.text}
+                 </div>
+               </div>
+             );
+          }) : (
             <div className="text-[10px] text-cyan-900 text-center uppercase tracking-widest mt-10">
               No recent comms in the central log.
             </div>

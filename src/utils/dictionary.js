@@ -27,7 +27,8 @@ export const systemDictionary = {
       action: "Execute Command: SYSTEM >> SILENCE", 
       type: "system", 
       path: "SYS_SILENCE", 
-      response: "Acoustic sensors disabled, Sir." 
+      // ⚡ PURGED: Removed "Sir" from this response
+      response: "Acoustic sensors disabled." 
     },
     { 
       command: "lock system", 
@@ -70,8 +71,30 @@ export const systemDictionary = {
       command: "close vision", 
       action: "Execute Command: HUD >> HOME", 
       type: "system", 
-      path: "OPEN_VISION", // Toggles it off
+      path: "OPEN_VISION", 
       response: "Severing optical uplink. Camera offline." 
+    },
+    // ⚡ CIVIC / SOLVER COMMANDS
+    { 
+      command: "open solver", 
+      action: "Execute Command: SYSTEM >> PROBLEM SOLVER", 
+      type: "system", 
+      path: "OPEN_SOLVER", 
+      response: "Initializing Global Problem Solver matrix." 
     }
   ]
+};
+
+// ⚡ NEXUS SYSTEM TESTING PROTOCOLS
+// Add new module scripts here. The Live Bridge will auto-absorb them.
+export const testingProtocols = {
+    "Global Problem Solver Module": `
+- Test 1 (The Synthesis Engine): "In the center panel, type a real-world scenario into the input box and click Analyze. Verify that the button shows the loading spinner. Wait for my API to respond, and check if the Left Panel populates with new Constraints and the Center Panel populates with an Action Tree."
+- Test 2 (The Interactive Canvas): "Look at the Variables in the left panel. Click the empty circle next to one of them to verify it turns into a blue checkmark with crossed-out text. Next, look at the Action Tree and click the Phase 1 node to verify the circle fills with blue and the text softens."
+- Test 3 (The Neural Comms Link): "Listen closely when the analysis finishes. Verify that I spoke the two-sentence vocal briefing out loud. Check the Collective Intel Link on the right panel to ensure the strategy matrix appeared in the chat log under my designated identity."
+- Test 4 (The Live Bridge Handoff): "Turn the Live Bridge on. Open the Solve module again and run another analysis. Because I am actively connected to the Live Bridge, the offline voice should stay silent, and my neural voice will naturally stream the briefing directly to you."
+    `,
+    "Designer CAD Module": `
+- Test 1 (Hologram Initialization): "Initialize the 3D canvas and verify the base model loads correctly."
+    `
 };

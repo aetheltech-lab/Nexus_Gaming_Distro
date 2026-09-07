@@ -140,7 +140,7 @@ export const NexusProvider = ({ children }) => {
       }
   };
 
-  // ⚡ Live Bridge is the core of Nexus communication (xaiKey completely excised)
+  // ⚡ Live Bridge is the core of Nexus communication
   const { isLiveConnected, connectLiveBridge, disconnectLiveBridge, transmitTextToLiveBridge, toggleMicMute } = useLiveBridge(geminiKey, dispatchAgentAction, botName, onlineVoice, personaBio, transmitToMobile, userEmail, appPassword, calendarLink, trackApiCall);
 
   // ⚡ THE SUBCONSCIOUS MIND IS IGNITED HERE
@@ -252,7 +252,8 @@ export const NexusProvider = ({ children }) => {
   const speak = async (t) => { 
       if (!t) return;
       
-      window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: 'JARVIS', text: t } }));
+      const aiAlias = botName ? botName.toUpperCase() : 'NEXUS';
+      window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiAlias, text: t } }));
 
       if (window.require) {
           window.require('electron').ipcRenderer.send('broadcast-to-terminal', `\n[NEXUS_SYS]: ${t}\n`);
@@ -297,7 +298,7 @@ export const NexusProvider = ({ children }) => {
     if (isLiveConnected) {
         transmitTextToLiveBridge(input);
     } else {
-        speak("Sir, the Live Bridge is offline. Please initialize the connection to interact with me.");
+        speak("The Live Bridge is currently offline. Please initialize the connection to interact.");
     }
   };
 
@@ -309,7 +310,8 @@ export const NexusProvider = ({ children }) => {
               isInitialCommsLoad.current = false;
               return;
           }
-          if (latestMsg.sender === 'JIM_MOBILE' && latestMsg.id !== lastProcessedMsgId.current) {
+          // Accept messages from the generic USER or legacy JIM tags
+          if ((latestMsg.sender === 'USER_MOBILE' || latestMsg.sender === 'JIM_MOBILE' || latestMsg.sender === 'USER' || latestMsg.sender === 'JIM') && latestMsg.id !== lastProcessedMsgId.current) {
               lastProcessedMsgId.current = latestMsg.id;
               processVoiceInput(latestMsg.text, true);
           }
@@ -350,11 +352,17 @@ export const NexusProvider = ({ children }) => {
     }
   }, [dictionary, isLiveConnected, transmitToMobile]); 
 
+  // ⚡ FIX: Only auto-open the chat ONCE per session. Let the user close it!
+  const hasAutoOpenedChat = useRef(false);
+
   useEffect(() => {
-      if (isLiveConnected) {
+      if (isLiveConnected && !hasAutoOpenedChat.current) {
           setActiveMode('CHAT');
+          hasAutoOpenedChat.current = true;
+      } else if (!isLiveConnected) {
+          hasAutoOpenedChat.current = false;
       }
-  }, [isLiveConnected]);
+  }, [isLiveConnected]); // NEVER put activeMode in this array!
 
   useEffect(() => {
       const checkForUpdates = async () => {

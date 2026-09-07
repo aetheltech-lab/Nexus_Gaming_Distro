@@ -17,7 +17,9 @@ import ChatModule from './components/ChatModule';
 import ErrorBoundary from './components/ErrorBoundary';
 import ApprovalAirlock from './components/ApprovalAirlock';
 import DesignerModule from './components/DesignerModule';
-import TelemetryWindow from './components/TelemetryWindow'; // ⚡ NEW: Import the Telemetry UI
+import TelemetryWindow from './components/TelemetryWindow';
+// ⚡ FIX: ADDED MISSING IMPORT
+import ProblemSolverModule from './components/ProblemSolverModule';
 import './index.css';
 
 const NexusInterface = () => {
@@ -28,7 +30,7 @@ const NexusInterface = () => {
     isProUser, geminiKey,
     transmitTextToLiveBridge, 
     connectLiveBridge, disconnectLiveBridge, isLiveConnected,
-    usagePercentage // ⚡ ADDED: Internal Telemetry Tracker state
+    usagePercentage 
   } = useNexus();
 
   const [bootPhase, setBootPhase] = useState('LOADING'); 
@@ -37,15 +39,13 @@ const NexusInterface = () => {
   const [commLinkDraft, setCommLinkDraft] = useState(null);
   const videoRef = useRef(null);
 
-  // ⚡ INTERNAL TELEMETRY TRACKER (ITT) LOGIC
   let alertGlowClass = '';
   if (usagePercentage >= 90) {
-      alertGlowClass = 'shadow-[inset_0_0_120px_rgba(255,0,0,0.8)] animate-pulse'; // Pulsing Red
+      alertGlowClass = 'shadow-[inset_0_0_120px_rgba(255,0,0,0.8)] animate-pulse'; 
   } else if (usagePercentage >= 80) {
-      alertGlowClass = 'shadow-[inset_0_0_120px_rgba(168,85,247,0.8)] animate-pulse'; // Pulsing Purple
+      alertGlowClass = 'shadow-[inset_0_0_120px_rgba(168,85,247,0.8)] animate-pulse'; 
   }
 
-  // ⚡ NEW PROACTIVE VOICE LISTENER: Wires Sentinel directly to Gemini Live
   useEffect(() => {
     if (window.require && transmitTextToLiveBridge) {
         const { ipcRenderer } = window.require('electron');
@@ -96,7 +96,7 @@ const NexusInterface = () => {
   const completeTour = () => {
       setIsTourActive(false);
       updateUserProfile({ onboardingComplete: true });
-      speak("Introduction sequence complete. Awaiting your command, Gatekeeper.");
+      speak("Introduction sequence complete. Systems online. Awaiting your command.");
   };
 
   const handleReplayTour = useCallback(() => {
@@ -175,7 +175,6 @@ const NexusInterface = () => {
   const handleHudCommand = useCallback((cmd) => {
     console.log(`[EXECUTING_CMD]: ${cmd}`);
     
-    // ⚡ NEW: Voice Command Intercept for the Live Bridge
     if (cmd === 'SYS_LIVE_TOGGLE') {
         if (isLiveConnected) {
             console.log("[SYSTEM] Voice command severing Live Bridge.");
@@ -193,6 +192,7 @@ const NexusInterface = () => {
     else if (cmd === 'OPEN_FACTORY') setActiveMode('DESIGNER_MODULE');
     else if (cmd === 'OPEN_WAR_ROOM') setActiveMode('WAR_ROOM');
     else if (cmd === 'OPEN_SUPPORT') setActiveMode('SETTINGS_SUPPORT');
+    else if (cmd === 'OPEN_SOLVER') setActiveMode('PROBLEM_SOLVER');
     else if (cmd === 'OPEN_VISION') {
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('toggle-vision');
@@ -205,7 +205,7 @@ const NexusInterface = () => {
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('toggle-airlock');
     }
-    else if (cmd === 'OPEN_TELEMETRY') { // ⚡ Opens the new ITT Window
+    else if (cmd === 'OPEN_TELEMETRY') { 
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('toggle-telemetry');
     }
@@ -331,7 +331,7 @@ if (bootPhase === 'LOADING') {
                   />
               </div>
               <motion.div animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1, repeat: Infinity }} className="text-4xl font-black tracking-[0.5em] uppercase text-cyan-400 mb-2">
-                  AETHELTECH
+                  NEXUS CORE
               </motion.div>
               <div className="text-[10px] text-cyan-600 tracking-widest uppercase font-bold mb-12">
                   System Architecture Locked. Awaiting Commander.
@@ -444,6 +444,14 @@ if (bootPhase === 'LOADING') {
                 </div>
             )}
 
+            {activeMode === 'PROBLEM_SOLVER' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center">
+                    <ErrorBoundary>
+                        <ProblemSolverModule onClose={() => setActiveMode('HOME')} />
+                    </ErrorBoundary>
+                </div>
+            )}
+
             {activeMode === 'CHAT' && (
                 <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[150] flex items-center justify-center">
                     <ChatModule onClose={() => setActiveMode('HOME')} />
@@ -517,12 +525,71 @@ if (bootPhase === 'LOADING') {
   );
 };
 
+// ⚡ THE GHOST TRAP: Global Error Boundary
+class GlobalErrorBoundary extends React.Component {
+    constructor(props) {
+        super(props);
+        this.state = { hasError: false, error: null, errorInfo: null };
+    }
+
+    static getDerivedStateFromError(error) {
+        return { hasError: true, error };
+    }
+
+    componentDidCatch(error, errorInfo) {
+        this.setState({ errorInfo });
+        console.error("Caught by Global Error Boundary:", error, errorInfo);
+        
+        // Try to blast the error to the terminal as a fallback
+        if (window.require) {
+            try {
+                window.require('electron').ipcRenderer.send('broadcast-to-terminal', `\n[FATAL REACT CRASH]: ${error.message}\n`);
+            } catch(e) {}
+        }
+    }
+
+    render() {
+        if (this.state.hasError) {
+            return (
+                <div data-solid="true" className="absolute inset-0 z-[99999] flex flex-col items-start justify-start p-10 bg-black text-red-500 font-mono overflow-auto pointer-events-auto">
+                    <h1 className="text-3xl font-black mb-4 tracking-widest uppercase text-red-600 drop-shadow-[0_0_10px_red]">Critical System Fracture</h1>
+                    <p className="text-xl mb-6 text-red-400">The React Renderer encountered a fatal exception during execution.</p>
+                    
+                    <div className="bg-red-950/30 p-6 border border-red-500/50 rounded-lg w-full shadow-[inset_0_0_20px_rgba(255,0,0,0.2)]">
+                        <h2 className="text-lg font-bold text-white mb-2 uppercase tracking-widest">Error Message:</h2>
+                        <p className="text-white mb-6 whitespace-pre-wrap font-sans text-sm">{this.state.error && this.state.error.toString()}</p>
+                        
+                        <h2 className="text-lg font-bold text-white mb-2 uppercase tracking-widest">Component Stack Trace:</h2>
+                        <pre className="text-xs text-red-300 whitespace-pre-wrap leading-relaxed">
+                            {this.state.errorInfo && this.state.errorInfo.componentStack}
+                        </pre>
+                    </div>
+                    
+                    <button 
+                        onClick={() => window.location.reload()} 
+                        className="mt-8 px-8 py-3 bg-red-900 border border-red-500 text-white rounded hover:bg-red-800 hover:shadow-[0_0_15px_red] transition-all font-bold tracking-widest uppercase"
+                    >
+                        Reboot Subsystem
+                    </button>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
+
 const App = () => {
     if (window.location.href.includes('vision')) return <VisionModule />;
     if (window.location.href.includes('terminal')) return <NexusTerminal />;
     if (window.location.hash === '#airlock' || window.location.href.includes('airlock')) return <ApprovalAirlock />;
-    if (window.location.hash === '#telemetry' || window.location.href.includes('telemetry')) return <TelemetryWindow />; // ⚡ NEW: Independent ITT Route
-    return <NexusInterface />;
+    if (window.location.hash === '#telemetry' || window.location.href.includes('telemetry')) return <TelemetryWindow />;
+    
+    // ⚡ Wrap the entire Nexus UI inside the Trap
+    return (
+        <GlobalErrorBoundary>
+            <NexusInterface />
+        </GlobalErrorBoundary>
+    );
 };
 
 export default App;
