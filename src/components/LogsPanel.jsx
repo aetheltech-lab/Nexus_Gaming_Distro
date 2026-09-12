@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { useJarvis } from '../context/JarvisContext';
+import { useNexus } from '../context/NexusContext'; // ⚡ FIXED IMPORT
+import { FileText, X, Save } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const LogsPanel = ({ onSetAlarm }) => {
-  const { playSound, setActiveMode } = useJarvis();
+  const { playSound, setActiveMode } = useNexus();
+  const { t } = useTranslation();
   const [logText, setLogText] = useState('');
   
   useEffect(() => {
@@ -16,35 +19,52 @@ const LogsPanel = ({ onSetAlarm }) => {
       setActiveMode('HOME');
   };
 
-  // Block clicks to prevent closing when typing
   const blockClicks = (e) => e.stopPropagation();
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/90">
+    <div className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm font-sans">
       <div className="w-full max-w-4xl p-4 pointer-events-auto" onClick={blockClicks}>
-        <div className="border-2 border-orange-500/40 shadow-[0_0_50px_rgba(255,165,0,0.2)] bg-black h-[70vh] flex flex-col relative">
+        <div className="bg-zinc-950 border border-zinc-800 shadow-2xl rounded-xl h-[70vh] flex flex-col relative overflow-hidden">
           
-          <div className="flex justify-between items-end p-6 border-b border-orange-500/30">
-            <div>
-              <h2 className="text-2xl font-orbitron text-orange-500 tracking-widest">INCIDENT LOGS</h2>
-              <div className="text-orange-900 font-mono text-xs">SECURITY LEVEL: CLASSIFIED</div>
+          <div className="flex justify-between items-center px-6 py-4 border-b border-zinc-800 bg-zinc-900">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-blue-500/10 rounded-md">
+                <FileText size={20} className="text-blue-500" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-zinc-100 tracking-wide uppercase">{t('logs.title', 'System Logs & Reports')}</h2>
+                <div className="text-zinc-500 text-[11px] font-medium tracking-wider uppercase mt-0.5">{t('logs.subtitle', 'Local Persistent Storage')}</div>
+              </div>
             </div>
-            <button onClick={() => setActiveMode('HOME')} className="text-gray-500 border border-gray-500/30 px-3 py-1 text-[10px] hover:text-white uppercase font-bold">CLOSE</button>
+            <button 
+              onClick={() => setActiveMode('HOME')} 
+              className="text-zinc-500 hover:text-red-400 p-1.5 rounded-md hover:bg-red-500/10 transition-colors"
+            >
+              <X size={20} />
+            </button>
           </div>
 
-          <textarea 
-              className="flex-1 bg-black text-orange-400 font-mono p-4 outline-none resize-none text-sm custom-scrollbar"
-              placeholder="ENTER INCIDENT REPORT..."
-              value={logText}
-              onChange={(e) => setLogText(e.target.value)}
-          />
+          <div className="flex-1 p-6 bg-zinc-950">
+            <textarea 
+                className="w-full h-full bg-zinc-900/50 text-zinc-200 border border-zinc-800 rounded-md p-5 outline-none resize-none text-[13px] leading-relaxed custom-scrollbar focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition-all shadow-inner"
+                placeholder="Enter log entry, notes, or report data..."
+                value={logText}
+                onChange={(e) => setLogText(e.target.value)}
+            />
+          </div>
 
-          <div className="p-4 border-t border-orange-500/30 flex justify-end gap-4">
-              <button onClick={handleSave} className="bg-orange-500/20 text-orange-500 border border-orange-500 px-6 py-2 text-xs font-bold hover:bg-orange-500/40">SAVE ENTRY</button>
+          <div className="px-6 py-4 border-t border-zinc-800 bg-zinc-950 flex justify-end gap-4">
+              <button 
+                onClick={handleSave} 
+                className="flex items-center gap-2 bg-blue-600 text-white border border-transparent px-6 py-2.5 rounded-md text-[12px] font-bold tracking-wider uppercase hover:bg-blue-500 transition-colors shadow-sm"
+              >
+                <Save size={16} /> {t('logs.save', 'Save Entry')}
+              </button>
           </div>
         </div>
       </div>
     </div>
   );
 };
+
 export default LogsPanel;

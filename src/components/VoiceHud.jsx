@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import SpeechRecognition, { useSpeechRecognition } from 'react-speech-recognition';
 import { Mic, Activity, AlertTriangle, Zap } from 'lucide-react';
-import { useNexus } from '../context/NexusContext'; // Linked to Nexus Registry
+import { useNexus } from '../context/NexusContext';
 
 const VoiceHud = ({ onCommand }) => {
   const { botName, playSound } = useNexus();
@@ -26,7 +26,7 @@ const VoiceHud = ({ onCommand }) => {
   }, [transcript, botName]);
 
   if (!browserSupportsSpeechRecognition) {
-    return <div className="fixed bottom-4 right-4 text-red-500 font-black bg-black p-2 border border-red-500 text-[10px]">SPEECH_ENGINE_NOT_SUPPORTED</div>;
+    return <div className="fixed bottom-4 right-4 text-red-400 font-bold bg-zinc-950 px-4 py-2 border border-red-500/50 rounded-md text-[11px] shadow-sm uppercase tracking-wider font-sans">SPEECH ENGINE NOT SUPPORTED</div>;
   }
 
   // --- NEXUS INTENT PARSER ---
@@ -46,28 +46,28 @@ const VoiceHud = ({ onCommand }) => {
   const handleNexusIntent = (text) => {
     // 1. SYSTEM SECURITY (SENTINEL)
     if (text.includes('system status') || text.includes('hardware') || text.includes('security monitor')) {
-        setLastCommand("SECURITY_REGISTRY");
+        setLastCommand("SECURITY REGISTRY");
         onCommand('SECURITY_MONITOR', ""); 
         resetTranscript();
         playSound('success');
     }
     // 2. CONFIGURATION
     else if (text.includes('settings') || text.includes('config')) {
-        setLastCommand("SYS_CONFIGURATION");
+        setLastCommand("SYS CONFIGURATION");
         onCommand('NAV', 'SETTINGS');
         resetTranscript();
         playSound('click');
     }
     // 3. RETURNING TO HUD
     else if (text.includes('home') || text.includes('main') || text.includes('hud')) {
-        setLastCommand("RETURNING_TO_BASE");
+        setLastCommand("RETURNING TO BASE");
         onCommand('NAV', 'HOME');
         resetTranscript();
         playSound('click');
     }
     // 4. POWER PROTOCOLS
     else if (text.includes('shutdown') || text.includes('power down')) {
-        setLastCommand("POWER_OFF");
+        setLastCommand("POWER OFF");
         onCommand('SYS_SHUTDOWN', null);
         resetTranscript();
     }
@@ -85,28 +85,28 @@ const VoiceHud = ({ onCommand }) => {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 flex flex-col items-end pointer-events-none z-50 font-mono">
+    <div className="fixed bottom-6 right-6 flex flex-col items-end pointer-events-none z-[200] font-sans">
         
         {/* ERROR BUBBLE */}
         {!isMicrophoneAvailable && (
-             <div className="bg-red-950/80 border border-red-500 text-red-200 px-4 py-2 rounded mb-2 flex items-center gap-2 text-[10px] font-bold">
-                 <AlertTriangle size={14} /> <span>MIC_SENSOR_FAILURE</span>
+             <div className="bg-red-500/10 border border-red-500/50 text-red-400 px-4 py-2.5 rounded-lg mb-3 flex items-center gap-2 text-[11px] font-bold shadow-sm uppercase tracking-wider">
+                 <AlertTriangle size={14} /> <span>Mic Sensor Failure</span>
              </div>
         )}
         
         {/* TRANSCRIPT BUBBLE */}
         {transcript && (
-            <div className="bg-black/90 border border-cyan-500/30 text-cyan-100 px-4 py-3 rounded-lg mb-2 backdrop-blur-xl max-w-sm text-right shadow-[0_0_20px_rgba(6,182,212,0.1)]">
-                <span className="text-[9px] text-cyan-600 font-black block tracking-widest uppercase">Input_Stream:</span>
-                <span className="text-sm italic text-cyan-300">"{transcript}"</span>
+            <div className="bg-zinc-950/90 border border-zinc-800 text-zinc-200 px-5 py-3 rounded-xl mb-3 backdrop-blur-md max-w-sm text-right shadow-lg">
+                <span className="text-[10px] text-zinc-500 font-bold block tracking-widest uppercase mb-0.5">Input Stream</span>
+                <span className="text-[14px] italic text-zinc-100 font-medium leading-relaxed">"{transcript}"</span>
             </div>
         )}
 
         {/* FEEDBACK BUBBLE */}
         {lastCommand && !listening && (
-            <div className="bg-cyan-500/10 border border-cyan-500/50 text-cyan-400 px-4 py-1 rounded-md mb-2 flex items-center gap-2">
-                <Zap size={10} className="animate-pulse" />
-                <span className="font-black text-[9px] tracking-widest uppercase">{lastCommand}</span>
+            <div className="bg-blue-600 border border-blue-500 text-white px-4 py-1.5 rounded-md mb-3 flex items-center gap-2 shadow-sm">
+                <Zap size={12} className="animate-pulse" />
+                <span className="font-bold text-[10px] tracking-widest uppercase">{lastCommand}</span>
             </div>
         )}
 
@@ -114,14 +114,14 @@ const VoiceHud = ({ onCommand }) => {
         <button 
             onClick={toggleListening}
             className={`
-                pointer-events-auto p-4 rounded-full border transition-all duration-500 shadow-lg group
+                pointer-events-auto p-4 rounded-full border transition-all duration-300 shadow-md group
                 ${listening 
-                    ? 'bg-red-500/20 border-red-500 text-red-500 shadow-[0_0_30px_rgba(239,68,68,0.3)] animate-pulse' 
-                    : 'bg-black border-cyan-500/50 text-cyan-500 hover:border-cyan-400 hover:shadow-[0_0_20px_rgba(6,182,212,0.3)]'
+                    ? 'bg-red-500 border-red-400 text-white animate-pulse' 
+                    : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-white hover:bg-zinc-800'
                 }
             `}
         >
-            {listening ? <Activity size={24} /> : <Mic size={24} className="group-hover:scale-110 transition-transform" />}
+            {listening ? <Activity size={22} /> : <Mic size={22} className="group-hover:scale-110 transition-transform" />}
         </button>
     </div>
   );

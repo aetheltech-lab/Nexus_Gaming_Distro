@@ -10,7 +10,6 @@ const VisionModule = () => {
   const [statusText, setStatusText] = useState("LOADING NEURAL WEIGHTS...");
   const [currentFaceCount, setCurrentFaceCount] = useState(0);
   
-  // ⚡ NEW: Multi-Camera State
   const [availableCameras, setAvailableCameras] = useState([]);
   const [activeCameraIndex, setActiveCameraIndex] = useState(0);
   
@@ -49,7 +48,6 @@ const VisionModule = () => {
       }
   };
 
-  // ⚡ NEW: Modularized stream starter so we can change cameras on the fly
   const startOpticalStream = async (deviceId = null) => {
       try {
           if (videoRef.current && videoRef.current.srcObject) {
@@ -94,18 +92,16 @@ const VisionModule = () => {
 
         setStatusText("SECURING OPTICAL UPLINK...");
 
-        // ⚡ NEW: Enumerate physical hardware
         const devices = await navigator.mediaDevices.enumerateDevices();
         const videoDevices = devices.filter(d => d.kind === 'videoinput');
         setAvailableCameras(videoDevices);
         
         console.log(`[OPTICAL_GRID] Found ${videoDevices.length} camera(s).`);
 
-        // Start with the primary camera
         if (videoDevices.length > 0) {
             await startOpticalStream(videoDevices[0].deviceId);
         } else {
-            await startOpticalStream(); // Fallback
+            await startOpticalStream(); 
         }
 
       } catch (error) {
@@ -123,7 +119,6 @@ const VisionModule = () => {
     };
   }, []);
 
-  // ⚡ NEW: Camera Swap UI Handler
   const cycleCameraFeed = () => {
       if (availableCameras.length <= 1) return;
       
@@ -137,7 +132,6 @@ const VisionModule = () => {
       startOpticalStream(nextDeviceId);
   };
 
-  // ⚡ NEW: Listens for Autonomous AI Commands to swap cameras
   useEffect(() => {
       if (!ipcRenderer) return;
       
@@ -158,7 +152,6 @@ const VisionModule = () => {
 
       setIsInitializing(false);
       
-      // Look up current camera name for the UI
       const camName = availableCameras[activeCameraIndex]?.label || "DEFAULT OPTIC";
       setStatusText(`UPLINK STABLE: ${camName.toUpperCase()}`);
 
@@ -170,7 +163,6 @@ const VisionModule = () => {
       const displaySize = { width: camWidth, height: camHeight };
       faceapi.matchDimensions(canvasRef.current, displaySize);
 
-      // ⚡ FIX: Clear existing interval before starting a new one to prevent memory leaks
       if (detectionIntervalRef.current) clearInterval(detectionIntervalRef.current);
 
       detectionIntervalRef.current = setInterval(async () => {
@@ -197,7 +189,11 @@ const VisionModule = () => {
             const displayName = result.label === 'unknown' ? 'Unknown Entity' : result.label.split('::')[0];
             const drawBox = new faceapi.draw.DrawBox(box, { 
                 label: displayName,
-                boxColor: result.label === 'unknown' ? 'red' : 'cyan' 
+                boxColor: result.label === 'unknown' ? 'red' : '#3b82f6', // Civic Blue
+                drawLabelOptions: {
+                  fontColor: '#ffffff',
+                  backgroundColor: result.label === 'unknown' ? 'red' : '#3b82f6'
+                }
             });
             drawBox.draw(canvasRef.current);
         });
@@ -238,28 +234,32 @@ const VisionModule = () => {
   };
 
   return (
-    <div className="w-screen h-screen bg-black/90 border border-cyan-500/30 overflow-hidden flex flex-col">
-      <div className="flex justify-between items-center px-4 py-2 border-b border-cyan-500/20 bg-cyan-950/50 select-none font-mono" style={{ WebkitAppRegion: 'drag' }}>
+    <div className="w-screen h-screen bg-zinc-950 border border-zinc-800 overflow-hidden flex flex-col font-sans rounded-lg shadow-2xl">
+      
+      {/* CIVIC HEADER */}
+      <div className="flex justify-between items-center px-4 py-3 border-b border-zinc-800 bg-zinc-900 select-none" style={{ WebkitAppRegion: 'drag' }}>
         <div className="flex items-center gap-2">
-          <Zap size={14} className={isInitializing ? "text-gray-500 animate-pulse" : "text-cyan-400"} />
-          <span className="text-[10px] font-black uppercase tracking-widest text-cyan-100">
-            Sentinel_Optical_Grid
+          <Zap size={16} className={isInitializing ? "text-zinc-500 animate-pulse" : "text-blue-500"} />
+          <span className="text-[12px] font-bold uppercase tracking-wider text-zinc-100">
+            Sentinel Optical Grid
           </span>
         </div>
         
         <div className="flex items-center gap-4" style={{ WebkitAppRegion: 'no-drag' }}>
-          {/* ⚡ NEW: Camera Swap Button */}
           {availableCameras.length > 1 && (
               <button 
                 onClick={cycleCameraFeed} 
-                className="flex items-center gap-1 text-[9px] font-bold tracking-widest uppercase text-cyan-400 hover:text-white hover:bg-cyan-500/20 px-2 py-1 rounded transition-colors"
+                className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider uppercase text-blue-500 hover:text-white hover:bg-blue-600 px-3 py-1.5 rounded-md transition-colors border border-blue-500 hover:border-transparent"
               >
-                <Camera size={12} />
+                <Camera size={14} />
                 <span>Swap Feed</span>
               </button>
           )}
 
-          <button onClick={() => { if (ipcRenderer) ipcRenderer.send('toggle-vision'); }} className="text-gray-400 hover:text-red-400 transition-colors">
+          <button 
+            onClick={() => { if (ipcRenderer) ipcRenderer.send('toggle-vision'); }} 
+            className="text-zinc-500 hover:text-red-500 bg-zinc-800 hover:bg-zinc-700 p-1.5 rounded transition-colors shadow-sm"
+          >
             <X size={16} />
           </button>
         </div>
@@ -267,19 +267,19 @@ const VisionModule = () => {
 
       <div className="relative flex-1 bg-black overflow-hidden group">
         {isInitializing && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center z-30 bg-black/90">
-            <div className="w-12 h-12 border-2 border-t-transparent rounded-full animate-spin border-cyan-500"></div>
+          <div className="absolute inset-0 flex flex-col items-center justify-center z-30 bg-zinc-950">
+            <div className="w-12 h-12 border-4 border-t-transparent rounded-full animate-spin border-blue-500"></div>
           </div>
         )}
         <video ref={videoRef} onPlay={handleVideoPlay} autoPlay playsInline muted className="absolute inset-0 w-full h-full object-cover" />
         <canvas ref={canvasRef} className="absolute inset-0 z-10 pointer-events-none w-full h-full" />
       </div>
 
-      <div className="px-4 py-2 text-[9px] flex justify-between items-center uppercase font-mono border-t border-cyan-500/10 bg-cyan-950/20 text-cyan-400">
+      <div className="px-5 py-3 text-[10px] flex justify-between items-center uppercase tracking-wider font-bold border-t border-zinc-800 bg-zinc-900 text-zinc-500">
         <span className={isInitializing ? "animate-pulse" : ""}>{statusText}</span>
         <div className="flex items-center gap-2">
-            <Activity size={12} />
-            <span>Entities Detected: {currentFaceCount}</span>
+            <Activity size={14} className="text-blue-500" />
+            <span className="text-zinc-300">Entities Detected: {currentFaceCount}</span>
         </div>
       </div>
     </div>

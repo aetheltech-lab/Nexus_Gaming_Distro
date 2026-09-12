@@ -3,23 +3,27 @@ import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { useNexus } from './context/NexusContext'; 
 import { AnimatePresence, motion } from 'framer-motion';
 
+import { useTranslation } from 'react-i18next';
+import NexusAVModule from './components/NexusAVModule';
+import WorldNexusModule from './components/WorldNexusModule';
 import Reactor from './components/Reactor'; 
 import NexusHUD from './components/NexusHUD'; 
 import SectorWindow from './components/SectorWindow';  
 import SettingsModule from './components/SettingsModule'; 
 import VisionModule from './components/VisionModule'; 
 import DictionaryModule from './components/DictionaryModule';
-import NexusTerminal from './components/NexusTerminal';
 import OnboardingTour from './components/OnboardingTour'; 
 import CommLinkWindow from './components/CommLinkWindow'; 
 import VaultExplorer from './components/VaultExplorer';
-import ChatModule from './components/ChatModule';
+import Chat from './components/Chat';
 import ErrorBoundary from './components/ErrorBoundary';
 import ApprovalAirlock from './components/ApprovalAirlock';
 import DesignerModule from './components/DesignerModule';
 import TelemetryWindow from './components/TelemetryWindow';
-// ⚡ FIX: ADDED MISSING IMPORT
 import ProblemSolverModule from './components/ProblemSolverModule';
+import LogsPanel from './components/LogsPanel'; // ⚡ ADDED: Required for Logs
+import MediaPanel from './components/MediaPanel'; // ⚡ ADDED: Required for Grid
+import JarvisCalendar from './components/JarvisCalendar'; // ⚡ ADDED: Required for Calendar
 import './index.css';
 
 const NexusInterface = () => {
@@ -32,6 +36,8 @@ const NexusInterface = () => {
     connectLiveBridge, disconnectLiveBridge, isLiveConnected,
     usagePercentage 
   } = useNexus();
+
+  const { t } = useTranslation();
 
   const [bootPhase, setBootPhase] = useState('LOADING'); 
   const [isTourActive, setIsTourActive] = useState(false); 
@@ -151,10 +157,18 @@ const NexusInterface = () => {
       }
   }, [setActiveMode]);
 
-  const isModalOpen = activeMode.startsWith('SETTINGS_') || 
+  const isModalOpen = activeMode.startsWith('SETTINGS_') ||
+                      activeMode === 'NEXUS_AV' || 
                       activeMode.startsWith('DICTIONARY_') || 
                       activeMode === 'SENTINEL_CAM' ||
                       activeMode === 'VAULT_EXPLORER' ||
+                      activeMode === 'PROBLEM_SOLVER' ||
+                      activeMode === 'WORLD_NEXUS' ||
+                      activeMode === 'DESIGNER_MODULE' ||
+                      activeMode === 'LOGS_PANEL' ||
+                      activeMode === 'MEDIA_PANEL' ||
+                      activeMode === 'CALENDAR_MODULE' ||
+                      activeMode === 'CHAT' ||
                       commLinkDraft !== null;
 
   useEffect(() => {
@@ -167,10 +181,6 @@ const NexusInterface = () => {
     if (isModalOpen) document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
   }, [isModalOpen, setActiveMode, commLinkDraft]);
-
-  const handleCommandLineCommand = useCallback((type, payload) => {
-    processVoiceInput(payload);
-  }, [processVoiceInput]);
 
   const handleHudCommand = useCallback((cmd) => {
     console.log(`[EXECUTING_CMD]: ${cmd}`);
@@ -186,22 +196,26 @@ const NexusInterface = () => {
         return; 
     }
     
+    // ⚡ ROUTER MAPPING
     if (cmd === 'OPEN_SETTINGS') setActiveMode('SETTINGS_IDENTITY');
     else if (cmd === 'OPEN_DICTIONARY') setActiveMode('DICTIONARY_SHELL');
     else if (cmd === 'OPEN_VAULT') setActiveMode('VAULT_EXPLORER');
-    else if (cmd === 'OPEN_FACTORY') setActiveMode('DESIGNER_MODULE');
-    else if (cmd === 'OPEN_WAR_ROOM') setActiveMode('WAR_ROOM');
+    else if (cmd === 'OPEN_DESIGNER') setActiveMode('DESIGNER_MODULE'); // Fixed mapping
     else if (cmd === 'OPEN_SUPPORT') setActiveMode('SETTINGS_SUPPORT');
     else if (cmd === 'OPEN_SOLVER') setActiveMode('PROBLEM_SOLVER');
+    else if (cmd === 'OPEN_WORLD_NEXUS') setActiveMode('WORLD_NEXUS'); 
+    else if (cmd === 'OPEN_LOGS') setActiveMode('LOGS_PANEL'); // ⚡ ADDED
+    else if (cmd === 'OPEN_MEDIA') setActiveMode('MEDIA_PANEL'); // ⚡ ADDED
+    else if (cmd === 'OPEN_AV') setActiveMode('NEXUS_AV');
+    else if (cmd === 'OPEN_CALENDAR') setActiveMode('CALENDAR_MODULE'); // ⚡ ADDED
+    else if (cmd === 'OPEN_WAR_ROOM' || cmd === 'OPEN_APP_BUILDER' || cmd === 'OPEN_TERMINAL' || cmd === 'OPEN_CHAT') {
+        setActiveMode('CHAT');
+    }
     else if (cmd === 'OPEN_VISION') {
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('toggle-vision');
     }
-    else if (cmd === 'OPEN_TERMINAL') {
-        const { ipcRenderer } = window.require('electron');
-        ipcRenderer.send('toggle-terminal');
-    }
-    else if (cmd === 'OPEN_AIRLOCK') {
+    else if (cmd === 'OPEN_APPROVAL_AIRLOCK' || cmd === 'OPEN_AIRLOCK') { // ⚡ FIXED MAPPING
         const { ipcRenderer } = window.require('electron');
         ipcRenderer.send('toggle-airlock');
     }
@@ -321,29 +335,49 @@ const handleSystemIgnition = async () => {
 
 if (bootPhase === 'LOADING') {
       return (
-          <div className="w-screen h-screen flex flex-col items-center justify-center bg-black/80 backdrop-blur-md pointer-events-auto" data-solid="true">
-              <div className="w-[500px] h-1 bg-cyan-950 rounded-full overflow-hidden mb-8 border border-cyan-500/20">
-                  <motion.div
-                      initial={{ x: "-100%" }}
-                      animate={{ x: "100%" }}
-                      transition={{ duration: 1.5, ease: "linear", repeat: Infinity }}
-                      className="w-1/2 h-full bg-cyan-400 shadow-[0_0_20px_cyan]"
-                  />
-              </div>
-              <motion.div animate={{ opacity: [0.3, 1, 0.3] }} transition={{ duration: 1, repeat: Infinity }} className="text-4xl font-black tracking-[0.5em] uppercase text-cyan-400 mb-2">
-                  NEXUS CORE
-              </motion.div>
-              <div className="text-[10px] text-cyan-600 tracking-widest uppercase font-bold mb-12">
-                  System Architecture Locked. Awaiting Commander.
+          <div className="w-screen h-screen flex flex-col items-center justify-center bg-zinc-950 pointer-events-auto font-sans" data-solid="true">
+              <div className="flex flex-col items-center justify-center mb-12 mt-8">
+                  
+                  {/* ⚡ THE NEW VERTICAL SCANNER ⚡ */}
+                  <div className="w-1.5 h-24 bg-zinc-900/80 rounded-full overflow-hidden mb-8 border border-zinc-800/80 relative shadow-[0_0_15px_rgba(6,182,212,0.1)]">
+                      <motion.div 
+                          initial={{ y: "-100%" }}
+                          animate={{ 
+                              y: "200%", 
+                              opacity: [0.4, 1, 0.4], 
+                              boxShadow: [
+                                  "0px 0px 10px 0px rgba(6, 182, 212, 0.4)", 
+                                  "0px 0px 35px 5px rgba(6, 182, 212, 1)", 
+                                  "0px 0px 10px 0px rgba(6, 182, 212, 0.4)"
+                              ] 
+                          }} 
+                          transition={{ 
+                              y: { duration: 1.5, ease: "linear", repeat: Infinity },
+                              opacity: { duration: 1.5, repeat: Infinity, ease: "easeInOut" },
+                              boxShadow: { duration: 1.5, repeat: Infinity, ease: "easeInOut" }
+                          }} 
+                          className="w-full h-1/2 bg-cyan-400 rounded-full absolute top-0 left-0"
+                      />
+                  </div>
+                  
+                  {/* NEXUS Brand Text */}
+                  <div className="text-5xl md:text-6xl font-bold tracking-[0.6em] text-white ml-[0.6em] mb-6">
+                      NEXUS
+                  </div>
+
+                  {/* Translated Loading Subtext */}
+                  <div className="text-[11px] text-zinc-500 tracking-widest uppercase font-semibold">
+                      {t('system.loading')}
+                  </div>
               </div>
               
               <motion.button 
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.95 }}
                   onClick={handleSystemIgnition}
-                  className="px-12 py-4 bg-cyan-950/40 border border-cyan-500/50 text-cyan-400 font-bold uppercase tracking-[0.3em] rounded-sm shadow-[0_0_20px_rgba(6,182,212,0.3)] hover:bg-cyan-500/20 hover:shadow-[0_0_30px_rgba(6,182,212,0.6)] transition-all"
+                  className="px-12 py-4 bg-zinc-900 border border-zinc-800 text-zinc-300 font-bold uppercase tracking-widest rounded-md shadow-sm hover:bg-blue-600 hover:text-white hover:border-transparent transition-all text-[13px]"
               >
-                  Initialize System
+                  {t('system.initialize')} {/* ⚡ TRANSLATED */}
               </motion.button>
           </div>
       );
@@ -376,7 +410,7 @@ if (bootPhase === 'LOADING') {
   }
 
   return (
-    <div className="w-screen h-screen bg-transparent relative overflow-hidden font-mono text-cyan-500">
+    <div className="w-screen h-screen bg-transparent relative overflow-hidden font-sans">
         
         {/* 🚨 THE EARLY WARNING HUD OVERLAY 🚨 */}
         <div className={`fixed inset-0 pointer-events-none z-50 transition-shadow duration-1000 ${alertGlowClass}`} />
@@ -422,6 +456,14 @@ if (bootPhase === 'LOADING') {
                 </div>
             )}
 
+            {activeMode === 'NEXUS_AV' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center bg-black/90 backdrop-blur-md">
+                    <ErrorBoundary>
+                        <NexusAVModule onClose={() => setActiveMode('HOME')} />
+                    </ErrorBoundary>
+                </div>
+            )}
+
             {activeMode.startsWith('DICTIONARY_') && (
                 <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[150] flex items-center justify-center">
                     <SectorWindow title={`CORE // ${activeMode.split('_')[1]} DICTIONARY`} onClose={() => setActiveMode('HOME')}>
@@ -452,18 +494,56 @@ if (bootPhase === 'LOADING') {
                 </div>
             )}
 
+            {/* ⚡ NEW COMPONENT RENDERS ADDED HERE */}
+            {activeMode === 'LOGS_PANEL' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center">
+                    <ErrorBoundary>
+                        <LogsPanel onClose={() => setActiveMode('HOME')} />
+                    </ErrorBoundary>
+                </div>
+            )}
+
+            {activeMode === 'MEDIA_PANEL' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center">
+                    <ErrorBoundary>
+                        <MediaPanel onClose={() => setActiveMode('HOME')} />
+                    </ErrorBoundary>
+                </div>
+            )}
+
+            {activeMode === 'CALENDAR_MODULE' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center">
+                    <ErrorBoundary>
+                        <JarvisCalendar onClose={() => setActiveMode('HOME')} onDateSelect={(date) => {
+                            console.log("Selected Date:", date);
+                            setActiveMode('HOME');
+                        }}/>
+                    </ErrorBoundary>
+                </div>
+            )}
+
+            {activeMode === 'WORLD_NEXUS' && (
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center bg-black/90 backdrop-blur-md">
+                    <ErrorBoundary>
+                        <WorldNexusModule onClose={() => setActiveMode('HOME')} />
+                    </ErrorBoundary>
+                </div>
+            )}
+
             {activeMode === 'CHAT' && (
-                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[150] flex items-center justify-center">
-                    <ChatModule onClose={() => setActiveMode('HOME')} />
+                <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center bg-black/90 backdrop-blur-md">
+                    <ErrorBoundary>
+                        <Chat onClose={() => setActiveMode('HOME')} />
+                    </ErrorBoundary>
                 </div>
             )}
 
             {activeMode === 'SENTINEL_CAM' && (
                 <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[150] flex items-center justify-center">
                     <SectorWindow title="SENTINEL // SURVEILLANCE GRID" onClose={() => setActiveMode('HOME')}>
-                        <div className="p-20 text-center animate-pulse text-cyan-500/50">
-                            <h3 className="text-xl font-black mb-2 uppercase">Connecting to Feed...</h3>
-                            <p className="text-[10px] uppercase tracking-[0.3em]">Encrypted RTSP Tunnel Establishing</p>
+                        <div className="p-20 text-center animate-pulse text-zinc-500">
+                            <h3 className="text-lg font-bold mb-2 uppercase tracking-wider text-zinc-300">Connecting to Feed...</h3>
+                            <p className="text-[11px] uppercase tracking-widest font-semibold">Encrypted RTSP Tunnel Establishing</p>
                         </div>
                     </SectorWindow>
                 </div>
@@ -492,24 +572,24 @@ if (bootPhase === 'LOADING') {
                     initial={{ opacity: 0, backdropFilter: "blur(0px)" }}
                     animate={{ opacity: 1, backdropFilter: "blur(15px)" }}
                     exit={{ opacity: 0, backdropFilter: "blur(0px)" }}
-                    className="absolute inset-0 z-[400] flex flex-col items-center justify-center pointer-events-auto bg-black/40"
+                    className="absolute inset-0 z-[400] flex flex-col items-center justify-center pointer-events-auto bg-black/60"
                 >
-                    <div className="w-96 h-1 bg-cyan-950 rounded-full overflow-hidden mb-6 border border-cyan-500/20">
+                    <div className="w-96 h-1.5 bg-zinc-900 rounded-full overflow-hidden mb-6 border border-zinc-800">
                         <motion.div
                             initial={{ width: "0%" }}
                             animate={{ width: "100%" }}
                             transition={{ duration: 3.8, ease: "easeInOut" }}
-                            className={`h-full ${activeMode === 'VISUALIZER_BOOST' ? 'bg-orange-500 shadow-[0_0_20px_orange]' : 'bg-cyan-400 shadow-[0_0_20px_cyan]'}`}
+                            className={`h-full ${activeMode === 'VISUALIZER_BOOST' ? 'bg-amber-500' : 'bg-blue-500'}`}
                         />
                     </div>
                     <motion.div
                         animate={{ opacity: [0.3, 1, 0.3] }}
                         transition={{ duration: 0.8, repeat: Infinity }}
-                        className={`text-2xl font-black tracking-[0.5em] uppercase ${activeMode === 'VISUALIZER_BOOST' ? 'text-orange-400' : 'text-cyan-400'}`}
+                        className={`text-xl font-bold tracking-[0.4em] uppercase ${activeMode === 'VISUALIZER_BOOST' ? 'text-amber-400' : 'text-blue-400'}`}
                     >
                         {activeMode === 'VISUALIZER_BOOST' ? 'Optimizing Core' : 'Purging Cache'}
                     </motion.div>
-                    <div className="text-[10px] text-cyan-600 tracking-widest mt-3 uppercase font-bold">
+                    <div className="text-[11px] text-zinc-500 tracking-widest mt-3 uppercase font-semibold">
                         {activeMode === 'VISUALIZER_BOOST' ? 'Reallocating CPU Priority // Forcing Garbage Collection' : 'Emptying Recycle Bin // Clearing Temp Directories'}
                     </div>
                 </motion.div>
@@ -525,7 +605,6 @@ if (bootPhase === 'LOADING') {
   );
 };
 
-// ⚡ THE GHOST TRAP: Global Error Boundary
 class GlobalErrorBoundary extends React.Component {
     constructor(props) {
         super(props);
@@ -540,7 +619,6 @@ class GlobalErrorBoundary extends React.Component {
         this.setState({ errorInfo });
         console.error("Caught by Global Error Boundary:", error, errorInfo);
         
-        // Try to blast the error to the terminal as a fallback
         if (window.require) {
             try {
                 window.require('electron').ipcRenderer.send('broadcast-to-terminal', `\n[FATAL REACT CRASH]: ${error.message}\n`);
@@ -551,23 +629,23 @@ class GlobalErrorBoundary extends React.Component {
     render() {
         if (this.state.hasError) {
             return (
-                <div data-solid="true" className="absolute inset-0 z-[99999] flex flex-col items-start justify-start p-10 bg-black text-red-500 font-mono overflow-auto pointer-events-auto">
-                    <h1 className="text-3xl font-black mb-4 tracking-widest uppercase text-red-600 drop-shadow-[0_0_10px_red]">Critical System Fracture</h1>
-                    <p className="text-xl mb-6 text-red-400">The React Renderer encountered a fatal exception during execution.</p>
+                <div data-solid="true" className="absolute inset-0 z-[99999] flex flex-col items-start justify-start p-10 bg-zinc-950 text-red-500 font-sans overflow-auto pointer-events-auto">
+                    <h1 className="text-2xl font-bold mb-4 tracking-wider uppercase text-red-500">Critical System Fracture</h1>
+                    <p className="text-[14px] mb-6 text-red-400 font-medium">The React Renderer encountered a fatal exception during execution.</p>
                     
-                    <div className="bg-red-950/30 p-6 border border-red-500/50 rounded-lg w-full shadow-[inset_0_0_20px_rgba(255,0,0,0.2)]">
-                        <h2 className="text-lg font-bold text-white mb-2 uppercase tracking-widest">Error Message:</h2>
-                        <p className="text-white mb-6 whitespace-pre-wrap font-sans text-sm">{this.state.error && this.state.error.toString()}</p>
+                    <div className="bg-red-500/10 p-6 border border-red-500/30 rounded-lg w-full shadow-sm">
+                        <h2 className="text-[12px] font-bold text-white mb-2 uppercase tracking-widest">Error Message:</h2>
+                        <p className="text-red-200 mb-6 whitespace-pre-wrap font-medium text-[13px]">{this.state.error && this.state.error.toString()}</p>
                         
-                        <h2 className="text-lg font-bold text-white mb-2 uppercase tracking-widest">Component Stack Trace:</h2>
-                        <pre className="text-xs text-red-300 whitespace-pre-wrap leading-relaxed">
+                        <h2 className="text-[12px] font-bold text-white mb-2 uppercase tracking-widest">Component Stack Trace:</h2>
+                        <pre className="text-[11px] text-red-300/80 whitespace-pre-wrap leading-relaxed">
                             {this.state.errorInfo && this.state.errorInfo.componentStack}
                         </pre>
                     </div>
                     
                     <button 
                         onClick={() => window.location.reload()} 
-                        className="mt-8 px-8 py-3 bg-red-900 border border-red-500 text-white rounded hover:bg-red-800 hover:shadow-[0_0_15px_red] transition-all font-bold tracking-widest uppercase"
+                        className="mt-8 px-8 py-3 bg-red-600 border border-red-500 text-white rounded-md hover:bg-red-500 transition-all font-bold tracking-wider uppercase text-[12px] shadow-sm"
                     >
                         Reboot Subsystem
                     </button>
@@ -580,11 +658,21 @@ class GlobalErrorBoundary extends React.Component {
 
 const App = () => {
     if (window.location.href.includes('vision')) return <VisionModule />;
-    if (window.location.href.includes('terminal')) return <NexusTerminal />;
-    if (window.location.hash === '#airlock' || window.location.href.includes('airlock')) return <ApprovalAirlock />;
-    if (window.location.hash === '#telemetry' || window.location.href.includes('telemetry')) return <TelemetryWindow />;
+    if (window.location.href.includes('terminal') || window.location.href.includes('chat')) {
+        return <Chat onClose={() => window.close()} />;
+    }
     
-    // ⚡ Wrap the entire Nexus UI inside the Trap
+    // ⚡ THE FIX: Trap the Airlock in the Error Boundary and force a solid tactical background
+    if (window.location.hash === '#airlock' || window.location.href.includes('airlock')) {
+        return (
+            <GlobalErrorBoundary>
+                <div className="w-screen h-screen bg-[#050505] border-2 border-zinc-800 shadow-2xl pointer-events-auto overflow-hidden">
+                    <ApprovalAirlock />
+                </div>
+            </GlobalErrorBoundary>
+        );
+    }
+    
     return (
         <GlobalErrorBoundary>
             <NexusInterface />

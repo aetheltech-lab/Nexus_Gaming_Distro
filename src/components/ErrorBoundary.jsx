@@ -19,15 +19,17 @@ class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="w-full h-full flex flex-col items-center justify-center bg-black p-6 font-mono text-cyan-500">
-            <ShieldAlert size={64} className="text-red-500 mb-6 drop-shadow-[0_0_15px_rgba(239,68,68,0.5)] animate-pulse" />
-            <h2 className="text-2xl font-black uppercase tracking-widest text-white mb-2">Module Fracture Detected</h2>
-            <p className="text-xs text-gray-400 uppercase tracking-widest mb-8 text-center max-w-md">An async interval or memory suspension caused this component to fail. The matrix remains online.</p>
+        <div className="w-full h-full flex flex-col items-center justify-center bg-zinc-950 p-6 font-sans text-zinc-300">
+            <ShieldAlert size={60} className="text-red-500 mb-5" />
+            <h2 className="text-lg font-semibold uppercase tracking-wider text-zinc-100 mb-2">Module Fracture Detected</h2>
+            <p className="text-[13px] text-zinc-400 font-medium mb-8 text-center max-w-md leading-relaxed">
+              An async interval or memory suspension caused this component to fail. The core system remains online.
+            </p>
             <button 
                 onClick={() => window.location.reload()} 
-                className="flex items-center gap-2 px-6 py-3 bg-red-900/30 border border-red-500 text-red-400 font-black uppercase tracking-widest rounded hover:bg-red-600 hover:text-white transition-all shadow-[0_0_15px_rgba(239,68,68,0.3)]"
+                className="flex items-center gap-2 px-6 py-2.5 bg-zinc-900 border border-zinc-800 text-zinc-300 font-bold uppercase tracking-wider text-[12px] rounded-md hover:bg-red-600 hover:border-red-600 hover:text-white transition-all shadow-sm"
             >
-                <RefreshCw size={18} /> Reboot Module
+                <RefreshCw size={16} /> Reboot Module
             </button>
         </div>
       );

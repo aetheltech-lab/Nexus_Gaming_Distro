@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { File, HardDrive, RefreshCw, ExternalLink, BrainCircuit, ArrowLeft, Trash2, Plus } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
+import { useTranslation } from 'react-i18next';
 
 const VaultExplorer = () => {
     const { geminiKey, playSound, speak } = useNexus();
+    const { t } = useTranslation();
     
     // Core State
     const [files, setFiles] = useState([]);
@@ -133,57 +135,62 @@ const VaultExplorer = () => {
     // ==========================================
     if (activeView === 'MEM_PALACE') {
         return (
-            <div className="p-6 h-full flex flex-col font-mono text-cyan-500">
+            <div className="p-8 h-full flex flex-col font-sans text-zinc-300 bg-zinc-950">
                 
                 {/* Header */}
-                <div className="flex items-center justify-between mb-6 border-b border-purple-900/50 pb-4">
-                    <div className="flex items-center gap-3">
+                <div className="flex items-center justify-between mb-6 border-b border-zinc-800 pb-5">
+                    <div className="flex items-center gap-4">
                         <button 
                             onClick={() => { playSound('click'); setActiveView('FILES'); }} 
-                            className="p-2 hover:bg-purple-900/30 rounded-full transition-colors mr-2"
+                            className="p-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:text-white rounded-md transition-colors"
                         >
-                            <ArrowLeft size={20} className="text-purple-400" />
+                            <ArrowLeft size={18} className="text-zinc-400" />
                         </button>
-                        <BrainCircuit size={24} className="text-purple-400" />
-                        <h2 className="text-lg font-black tracking-widest uppercase text-purple-100">MemPalace Subconscious</h2>
+                        <div className="p-2 bg-purple-500/10 rounded-md">
+                            <BrainCircuit size={20} className="text-purple-500" />
+                        </div>
+                        <div>
+                            <h2 className="text-[14px] font-bold tracking-widest uppercase text-zinc-100">{t('vault.mem_palace', 'MemPalace Subconscious')}</h2>
+                            <div className="text-[11px] font-semibold text-zinc-500 tracking-wider uppercase mt-1">{t('vault.mem_subtitle', 'Vector Memory Management')}</div>
+                        </div>
                     </div>
                 </div>
 
                 {/* Input Area */}
-                <div className="mb-4 flex gap-2">
+                <div className="mb-6 flex gap-3">
                     <input 
                         type="text"
                         value={newMemoryText}
                         onChange={(e) => setNewMemoryText(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleAddMemory()}
-                        placeholder="Manually inject a core memory or preference..."
-                        className="flex-1 bg-black/50 border border-purple-900/50 text-purple-100 px-4 py-3 rounded outline-none focus:border-purple-500 transition-colors text-sm placeholder:text-purple-900/50"
+                        placeholder={t('vault.mem_placeholder', 'Manually inject a core memory or preference...')}
+                        className="flex-1 bg-zinc-900 border border-zinc-800 text-zinc-100 px-5 py-3 rounded-md outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/50 transition-all text-[13px] placeholder:text-zinc-600 shadow-sm"
                         disabled={isProcessing}
                     />
                     <button 
                         onClick={handleAddMemory}
                         disabled={isProcessing || !newMemoryText.trim()}
-                        className="px-4 bg-purple-900/30 border border-purple-500/50 rounded hover:bg-purple-600/30 transition-all text-purple-400 disabled:opacity-50"
+                        className="px-6 bg-zinc-900 border border-zinc-800 rounded-md hover:bg-purple-600 hover:text-white hover:border-purple-500 transition-all text-purple-500 disabled:opacity-50 flex items-center justify-center shadow-sm"
                     >
-                        {isProcessing ? <RefreshCw size={20} className="animate-spin" /> : <Plus size={20} />}
+                        {isProcessing ? <RefreshCw size={18} className="animate-spin" /> : <Plus size={18} />}
                     </button>
                 </div>
 
                 {/* Memory List */}
-                <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-3">
+                <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-4">
                     {memories.length === 0 ? (
-                        <div className="text-purple-600/50 text-xs uppercase text-center mt-10">The neural vault is empty.</div>
+                        <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider text-center mt-10">{t('vault.mem_empty', 'The neural vault is empty.')}</div>
                     ) : (
                         memories.map((mem) => (
-                            <div key={mem.id} className="bg-purple-950/10 border border-purple-900/30 p-4 rounded hover:border-purple-500/50 transition-all group relative">
-                                <p className="text-sm text-purple-50 pr-8 leading-relaxed">{mem.text}</p>
-                                <div className="text-[9px] text-purple-500/60 mt-3 uppercase tracking-widest flex items-center gap-4">
+                            <div key={mem.id} className="bg-zinc-900/50 border border-zinc-800 p-5 rounded-lg hover:border-purple-500/50 transition-all group relative shadow-sm">
+                                <p className="text-[13px] text-zinc-200 pr-10 leading-relaxed font-medium">{mem.text}</p>
+                                <div className="text-[10px] text-zinc-500 mt-3 font-semibold uppercase tracking-wider flex items-center gap-5">
                                     <span>{new Date(mem.timestamp).toLocaleString()}</span>
                                     <span>ID: {mem.id.substring(0,8)}</span>
                                 </div>
                                 <button 
                                     onClick={() => handleDeleteMemory(mem.id)}
-                                    className="absolute top-4 right-4 text-purple-900 hover:text-red-400 transition-colors"
+                                    className="absolute top-5 right-5 text-zinc-600 hover:text-red-500 transition-colors p-1 rounded-md hover:bg-red-500/10"
                                     title="Delete Memory"
                                 >
                                     <Trash2 size={16} />
@@ -200,42 +207,53 @@ const VaultExplorer = () => {
     // VIEW 2: STANDARD VAULT EXPLORER
     // ==========================================
     return (
-        <div className="p-6 h-full flex flex-col font-mono text-cyan-500">
-            <div className="flex items-center justify-between mb-6 border-b border-cyan-900/50 pb-4">
-                <div className="flex items-center gap-3">
-                    <HardDrive size={24} className="text-cyan-400" />
-                    <h2 className="text-lg font-black tracking-widest uppercase">Nexus Secure Vault</h2>
+        <div className="p-8 h-full flex flex-col font-sans text-zinc-300 bg-zinc-950">
+            <div className="flex items-center justify-between mb-6 border-b border-zinc-800 pb-5">
+                <div className="flex items-center gap-4">
+                    <div className="p-2 bg-blue-500/10 rounded-md">
+                        <HardDrive size={20} className="text-blue-500" />
+                    </div>
+                    <div>
+                        <h2 className="text-[14px] font-bold tracking-widest uppercase text-zinc-100">{t('vault.title', 'Nexus Secure Vault')}</h2>
+                        <div className="text-[11px] font-semibold text-zinc-500 tracking-wider uppercase mt-1">{t('vault.subtitle', 'Local Encrypted Storage')}</div>
+                    </div>
                 </div>
-                <button onClick={loadFiles} className="text-cyan-600 hover:text-cyan-400 transition-colors p-2 hover:bg-cyan-900/30 rounded-full">
-                    <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
+                <button onClick={loadFiles} className="text-zinc-500 hover:text-white transition-colors p-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 rounded-md shadow-sm">
+                    <RefreshCw size={16} className={loading ? "animate-spin text-blue-500" : ""} />
                 </button>
             </div>
             
-            <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-2">
+            <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-3">
                 {loading ? (
-                    <div className="text-cyan-600/50 text-xs uppercase animate-pulse">Scanning Vault Directory...</div>
+                    <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider animate-pulse flex items-center gap-2">
+                        <RefreshCw size={14} className="animate-spin" /> {t('vault.scanning', 'Scanning Vault Directory...')}
+                    </div>
                 ) : files.length === 0 ? (
-                    <div className="text-cyan-600/50 text-xs uppercase text-center mt-10">The vault is currently empty.</div>
+                    <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider text-center mt-10">{t('vault.empty', 'The vault is currently empty.')}</div>
                 ) : (
                     files.map((file, i) => (
                         <div 
                             key={i} 
                             onClick={() => handleOpenFile(file)}
-                            className="flex items-center justify-between bg-cyan-950/20 border border-cyan-900/30 p-3 rounded hover:bg-cyan-900/60 hover:border-cyan-500 cursor-pointer transition-all group"
+                            className="flex items-center justify-between bg-zinc-900 border border-zinc-800 p-4 rounded-lg hover:bg-zinc-800 hover:border-zinc-700 cursor-pointer transition-all group shadow-sm"
                         >
-                            <div className="flex items-center gap-3">
+                            <div className="flex items-center gap-4">
                                 {/* ⚡ Give vector_memory a special glowing Brain icon */}
                                 {file === 'vector_memory.json' ? (
-                                    <BrainCircuit size={16} className="text-purple-500 group-hover:text-purple-300 animate-pulse" />
+                                    <div className="p-1.5 bg-purple-500/10 rounded-md">
+                                        <BrainCircuit size={18} className="text-purple-500" />
+                                    </div>
                                 ) : (
-                                    <File size={16} className="text-cyan-600 group-hover:text-cyan-300 transition-colors" />
+                                    <div className="p-1.5 bg-zinc-800 rounded-md">
+                                        <File size={18} className="text-zinc-400 group-hover:text-blue-400 transition-colors" />
+                                    </div>
                                 )}
                                 
-                                <span className={`text-sm ${file === 'vector_memory.json' ? 'text-purple-300 font-bold' : 'text-cyan-100'} group-hover:text-white transition-colors`}>
+                                <span className={`text-[13px] font-semibold tracking-wide ${file === 'vector_memory.json' ? 'text-purple-400' : 'text-zinc-300'} group-hover:text-white transition-colors`}>
                                     {file}
                                 </span>
                             </div>
-                            <ExternalLink size={14} className="text-cyan-800 group-hover:text-cyan-400 opacity-0 group-hover:opacity-100 transition-all" />
+                            <ExternalLink size={16} className="text-zinc-600 group-hover:text-zinc-300 opacity-0 group-hover:opacity-100 transition-all" />
                         </div>
                     ))
                 )}

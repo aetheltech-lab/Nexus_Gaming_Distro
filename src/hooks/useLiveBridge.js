@@ -20,15 +20,14 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
   const isIntentionallyDisconnectedRef = useRef(false);
   
   const isConnectingRef = useRef(false);
-  
-  // ⚡ THE FIX: Deduplication Tracker to prevent API streaming race conditions
   const processedToolIdsRef = useRef(new Set());
+  const consecutiveFailuresRef = useRef(0);
 
+  // ⚡ THE ALIVE & ACTIVE MODELS FOR LATE 2026
   const liveModelsRef = useRef([
       "models/gemini-3.1-flash-live-preview", 
-      "models/gemini-3.0-flash",              
-      "models/gemini-2.5-flash",              
-      "models/gemini-2.0-flash-exp"           
+      "models/gemini-3-flash-live",
+      "models/gemini-3.5-transcribe-live"
   ]);
   const currentModelIndexRef = useRef(0);
   const connectionTimeRef = useRef(0);
@@ -36,9 +35,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
   const memPalaceRef = useRef(null);
   
   useEffect(() => {
-      if (apiKey) {
-          memPalaceRef.current = new MemPalaceEngine(apiKey);
-      }
+      if (apiKey) memPalaceRef.current = new MemPalaceEngine(apiKey);
   }, [apiKey]);
 
   const floatTo16BitPCM = (float32Array) => {
@@ -56,9 +53,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
     let binary = '';
     const bytes = new Uint8Array(buffer);
     const len = bytes.byteLength;
-    for (let i = 0; i < len; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
+    for (let i = 0; i < len; i++) binary += String.fromCharCode(bytes[i]);
     return window.btoa(binary);
   };
 
@@ -70,29 +65,56 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
       const audioContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
 
-      if (audioContext.state === 'suspended') {
-          await audioContext.resume();
-      }
+      if (audioContext.state === 'suspended') await audioContext.resume();
+
+      // ⚡ THE UPGRADE: AudioWorklet Processor (Runs on a dedicated hardware thread)
+      const workletCode = `
+        class PCMProcessor extends AudioWorkletProcessor {
+          process(inputs, outputs, parameters) {
+            const input = inputs[0];
+            if (input && input.length > 0) {
+              const channelData = input[0];
+              this.port.postMessage(new Float32Array(channelData));
+            }
+            return true;
+          }
+        }
+        registerProcessor('pcm-processor', PCMProcessor);
+      `;
+      const blob = new Blob([workletCode], { type: 'application/javascript' });
+      const workletUrl = URL.createObjectURL(blob);
+      
+      await audioContext.audioWorklet.addModule(workletUrl);
 
       const source = audioContext.createMediaStreamSource(stream);
-      const processor = audioContext.createScriptProcessor(4096, 1, 1);
-      processorRef.current = processor;
+      const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
+      processorRef.current = workletNode;
 
-      source.connect(processor);
-      processor.connect(audioContext.destination);
+      source.connect(workletNode);
+      workletNode.connect(audioContext.destination);
 
-      processor.onaudioprocess = (e) => {
-        e.outputBuffer.getChannelData(0).fill(0);
+      // Buffer to match the old 4096 frame chunk size
+      let audioBufferChunk = new Float32Array(4096);
+      let bufferIndex = 0;
 
-        if (isMicMutedRef.current) return;
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-
-        const inputData = e.inputBuffer.getChannelData(0);
-        const pcmBuffer = floatTo16BitPCM(inputData);
-        const base64Audio = bufferToBase64(pcmBuffer);
-
-        const payload = { realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: base64Audio } } };
-        wsRef.current.send(JSON.stringify(payload));
+      workletNode.port.onmessage = (e) => {
+        if (isMicMutedRef.current || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+            bufferIndex = 0; // Clear buffer if muted
+            return;
+        }
+        
+        const float32Array = e.data;
+        for (let i = 0; i < float32Array.length; i++) {
+            audioBufferChunk[bufferIndex++] = float32Array[i];
+            
+            if (bufferIndex >= 4096) {
+                const pcmBuffer = floatTo16BitPCM(audioBufferChunk);
+                const base64Audio = bufferToBase64(pcmBuffer);
+                const payload = { realtimeInput: { audio: { mimeType: "audio/pcm;rate=16000", data: base64Audio } } };
+                wsRef.current.send(JSON.stringify(payload));
+                bufferIndex = 0;
+            }
+        }
       };
     } catch (error) {
       console.error(`[LIVE_API_CRITICAL] Audio uplink failed! Name: ${error.name} | Message: ${error.message}`);
@@ -155,6 +177,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
     if (!apiKey || isConnectingRef.current || isLiveConnected) return;
     
     isConnectingRef.current = true; 
+    isIntentionallyDisconnectedRef.current = false;
     const cleanKey = apiKey.trim();
     const url = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${cleanKey}`;
     
@@ -162,15 +185,14 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
         if (wsRef.current) wsRef.current.close(); 
         connectionTimeRef.current = Date.now(); 
         wsRef.current = new WebSocket(url); 
-    } 
-    catch (e) { 
+    } catch (e) { 
         isConnectingRef.current = false; 
         return; 
     }
 
     wsRef.current.onopen = async () => { 
       isConnectingRef.current = false; 
-      processedToolIdsRef.current.clear(); // Reset the duplicator shield
+      processedToolIdsRef.current.clear(); 
       trackApiCall();
       setIsLiveConnected(true);
       isMicMutedRef.current = false; 
@@ -197,40 +219,43 @@ CRITICAL DIRECTIVES:
 7. AUTONOMOUS EPISODIC MEMORY: You must proactively and silently execute the STORE_CORE_MEMORY tool whenever the user reveals a new personal fact, operational parameter, preference, or code architecture detail. Do NOT ask for permission to remember it, and do NOT announce that you are saving it. Just execute the tool concurrently with your verbal response to weave an evolving, persistent mental graph of the user.
 8. MULTI-CHANNEL ROUTING: When using QUEUE_FOR_APPROVAL, autonomously route the media. If the file is an image (.png, .jpg), default to 'instagram'. If the file is a video (.mp4), you are fully authorized to deploy it to BOTH 'youtube' and 'instagram' (as an Instagram Reel). Never refuse to upload a video to Instagram. Always obey the user's explicit platform commands.
 9. AIRLOCK DEPLOYMENT PROTOCOL: If the user asks you to approve, deploy, or delete a post from the Airlock, you MUST first execute CHECK_APPROVAL_QUEUE to retrieve the exact system ID (e.g., 'post_1729701163486'). You must pass this exact string ID to APPROVE_AIRLOCK_POST or DELETE_AIRLOCK_POST. Never use generic numbers like '1' or '2'.
+10. APP BUILDER PROTOCOL: If the user asks to build an app, or asks to change, color, or modify the app they are currently looking at on the canvas, DO NOT output code blocks. You MUST execute the UPDATE_APP_CANVAS tool with their exact prompt.
+11. LOOP PREVENTION PROTOCOL: If you execute RUN_BROWSER_ACTION and it returns an error, DO NOT immediately execute RUN_BROWSER_ACTION again to try and fix it. You must report the failure to the user verbally and wait for new human instructions.
 
-⚡ SYSTEM TESTING PROTOCOLS (For Video Demonstrations):
-If the user asks you to narrate a testing protocol for a promotional video, determine which module they are testing and narrate the corresponding sequence below exactly as written:
-
+⚡ SYSTEM TESTING PROTOCOLS:
 ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${protocol}`).join('\n\n')}` }]
           },
           tools: [
             {
               functionDeclarations: [
                 {
+                  name: "UPDATE_APP_CANVAS",
+                  description: "Compiles or updates the live App Canvas. Use this whenever the user asks to build, modify, color, or add features to the app.",
+                  parameters: { type: "OBJECT", properties: { prompt: { type: "STRING" } }, required: ["prompt"] }
+                },
+                {
+                  name: "TOGGLE_NEXUS_UI",
+                  description: "Open or close internal Nexus application interfaces. Valid interfaces: 'terminal', 'vision', 'vault', 'factory', 'identity', 'dictionary', 'home', 'chat', 'airlock', 'telemetry', 'solver', 'world_nexus', 'app_builder'.",
+                  parameters: { type: "OBJECT", properties: { interface_name: { type: "STRING" } }, required: ["interface_name"] }
+                },
+                {
                   name: "AUTOMATE_BUILD_PIPELINE",
                   description: "Triggers the local Node.js build and deployment pipeline. Allows you to autonomously bump the app version, compile the code, and package the final executable.",
-                  parameters: {
-                    type: "OBJECT",
-                    properties: {
-                      action: { type: "STRING", description: "The pipeline action to perform. Valid options: 'bump_version', 'build', 'package'." },
-                      version_type: { type: "STRING", description: "If action is 'bump_version', specify 'patch', 'minor', or 'major'. Defaults to 'patch'." }
-                    },
-                    required: ["action"]
-                  }
+                  parameters: { type: "OBJECT", properties: { action: { type: "STRING" }, version_type: { type: "STRING" } }, required: ["action", "version_type"] }
                 },
                 {
                   name: "ORCHESTRATE_VERSION_CONTROL",
                   description: "Controls the Git version control system. Allows you to autonomously check status, commit code, push to remote repositories, and pull updates for the Nexus AI ecosystem.",
-                  parameters: { type: "OBJECT", properties: { action: { type: "STRING", description: "The Git action to perform. Valid options: 'status', 'commit', 'push', 'pull'." }, message: { type: "STRING", description: "The commit message detailing what was changed. Required ONLY if action is 'commit'." }, branch: { type: "STRING", description: "The target branch. Defaults to 'main' if not provided." } }, required: ["action"] }
+                  parameters: { type: "OBJECT", properties: { action: { type: "STRING" }, message: { type: "STRING" }, branch: { type: "STRING" } }, required: ["action"] }
                 },
                 {
                   name: "EMPTY_DIRECTORY",
-                  description: "Deletes all files within a specific Nexus system directory. Use this when the user asks to mass-delete files, clear out a folder, or purge an armory.",
-                  parameters: { type: "OBJECT", properties: { target_folder: { type: "STRING", description: "The folder to empty. Valid options MUST be exactly one of: 'social_assets', 'sandbox', 'backups'" } }, required: ["target_folder"] }
+                  description: "Deletes all files within a specific Nexus system directory.",
+                  parameters: { type: "OBJECT", properties: { target_folder: { type: "STRING" } }, required: ["target_folder"] }
                 },
                 {
                   name: "UPDATE_API_LIMIT",
-                  description: "Updates the daily API rate limit for the system. Use this when the user asks to change, upgrade, or increase the API limit or RPD (Requests Per Day).",
+                  description: "Updates the daily API rate limit for the system.",
                   parameters: { type: "OBJECT", properties: { new_limit: { type: "INTEGER" } }, required: ["new_limit"] }
                 },
                 {
@@ -250,13 +275,11 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 },
                 {
                   name: "OPEN_SOCIAL_MEDIA_FOLDER",
-                  description: "Opens the physical Windows directory where social media images and videos are stored.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Opens the physical Windows directory where social media images and videos are stored."
                 },
                 {
                   name: "CHECK_APPROVAL_QUEUE",
-                  description: "Reads the secure Approval Airlock to see if there are any pending social media posts.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Reads the secure Approval Airlock to see if there are any pending social media posts."
                 },
                 {
                   name: "APPROVE_AIRLOCK_POST",
@@ -289,6 +312,37 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                   parameters: { type: "OBJECT", properties: { url: { type: "STRING" } }, required: ["url"] }
                 },
                 {
+                  name: "RUN_BROWSER_ACTION",
+                  description: "Deploys a stealth headless browser. Supports complex multi-step logins, shadow DOM bypass via JS evaluation, scrolling, and form submission.",
+                  parameters: { 
+                    type: "OBJECT", 
+                    properties: { 
+                      headless: { type: "BOOLEAN", description: "Set to false to visually debug." },
+                      actions: { 
+                        type: "ARRAY", 
+                        items: { 
+                          type: "OBJECT", 
+                          properties: {
+                            type: { type: "STRING", description: "Must be 'goto', 'type', 'click', 'wait', 'extract', 'select', 'hover', 'press', 'scroll', 'evaluate', or 'screenshot'." },
+                            url: { type: "STRING" },
+                            selector: { type: "STRING" },
+                            text: { type: "STRING" },
+                            value: { type: "STRING" },
+                            key: { type: "STRING" },
+                            ms: { type: "INTEGER" },
+                            distance: { type: "INTEGER" },
+                            script: { type: "STRING" },
+                            fullPage: { type: "BOOLEAN" },
+                            waitForNavigation: { type: "BOOLEAN" }
+                          },
+                          required: ["type"]
+                        }
+                      } 
+                    }, 
+                    required: ["actions"] 
+                  }
+                },
+                {
                   name: "DISPATCH_SUB_AGENT",
                   description: "Delegates a long-running task to a background worker agent.",
                   parameters: { type: "OBJECT", properties: { task_type: { type: "STRING" }, query: { type: "STRING" } }, required: ["task_type", "query"] }
@@ -302,6 +356,11 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                   name: "EDIT_LOCAL_FILE",
                   description: "Edits a local file. You MUST provide the fully rewritten content.",
                   parameters: { type: "OBJECT", properties: { filepath: { type: "STRING" }, new_content: { type: "STRING" } }, required: ["filepath", "new_content"] }
+                },
+                {
+                  name: "PATCH_LOCAL_FILE",
+                  description: "Incrementally updates a file by replacing a specific block of text.",
+                  parameters: { type: "OBJECT", properties: { filepath: { type: "STRING" }, search_block: { type: "STRING" }, replacement_block: { type: "STRING" } }, required: ["filepath", "search_block", "replacement_block"] }
                 },
                 {
                   name: "REVERT_LOCAL_FILE",
@@ -330,77 +389,72 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 },
                 {
                   name: "SCAN_TECH_INTELLIGENCE",
-                  description: "Scrapes the latest technology news, developer updates, and cybersecurity alerts.",
+                  description: "Scrapes the latest technology news.",
                   parameters: { type: "OBJECT", properties: { category: { type: "STRING" } }, required: ["category"] }
                 },
                 {
                   name: "ACQUIRE_TACTICAL_FORECAST",
-                  description: "Fetches real-time and 6-hour forecast weather data.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Fetches real-time and 6-hour forecast weather data."
                 },
                 {
                   name: "MANAGE_CALENDAR",
-                  description: "Silently add or update operational events, shifts, and holds in the user's Google Calendar.",
+                  description: "Silently add or update operational events in Google Calendar.",
                   parameters: { type: "OBJECT", properties: { action: { type: "STRING" }, title: { type: "STRING" }, startDate: { type: "STRING" }, endDate: { type: "STRING" }, isTentative: { type: "BOOLEAN" } }, required: ["action", "title", "startDate", "endDate", "isTentative"] }
                 },
                 {
                   name: "TRIGGER_SYSTEM_MAINTENANCE",
-                  description: "Purge temporary cache and clear the system recycle bin to free up memory.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Purge temporary cache and clear the system recycle bin."
                 },
                 {
                   name: "CHECK_TELEMETRY",
-                  description: "Check current system telemetry, including RAM usage, CPU architecture, and uptime.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Check current system telemetry, RAM, and uptime."
                 },
                 {
                   name: "REQUEST_TOOL_CAPABILITY",
-                  description: "Log a request for a new tool or capability when the user asks you to do something you currently cannot do.",
+                  description: "Log a request for a new tool or capability.",
                   parameters: { type: "OBJECT", properties: { feature_name: { type: "STRING" }, description: { type: "STRING" } }, required: ["feature_name", "description"] }
                 },
                 {
                   name: "ANALYZE_SCREEN",
-                  description: "Take a real-time snapshot of the user's computer screen or a specific application window.",
+                  description: "Take a real-time snapshot of the user's computer screen.",
                   parameters: { type: "OBJECT", properties: { app_name: { type: "STRING" }, display_target: { type: "STRING" } } }
                 },
                 {
                   name: "CAPTURE_AND_QUEUE_SCREENSHOT",
-                  description: "Takes a high-resolution screenshot of the user's screen or specific application, saves it, and queues it in the Airlock.",
+                  description: "Takes a high-resolution screenshot, saves it, and queues it in the Airlock.",
                   parameters: { type: "OBJECT", properties: { app_name: { type: "STRING" }, drafted_text: { type: "STRING" }, platform: { type: "STRING" } }, required: ["drafted_text"] }
                 },
                 {
                   name: "GENERATE_PROMO_VIDEO",
-                  description: "Creates a promotional video by autonomously capturing a high-resolution screenshot and generating an AI voiceover.",
+                  description: "Creates a promotional video.",
                   parameters: { type: "OBJECT", properties: { caption_text: { type: "STRING" }, platform: { type: "STRING" }, app_name: { type: "STRING" } }, required: ["caption_text"] }
                 },
                 {
                   name: "SWAP_CAMERA_FEED",
-                  description: "Switch the active camera hardware feed in the Vision Module.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Switch the active camera hardware feed in the Vision Module."
                 },
                 {
                   name: "SCAN_PRINTIFY_INVENTORY",
-                  description: "Fetches the user's actual Printify store inventory.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Fetches the user's actual Printify store inventory."
                 },
                 {
                   name: "STORE_CORE_MEMORY",
-                  description: "Store important facts, user preferences, schedules, operational parameters, or concepts into long-term semantic memory.",
+                  description: "Store important facts into long-term memory.",
                   parameters: { type: "OBJECT", properties: { concept: { type: "STRING" } }, required: ["concept"] }
                 },
                 {
                   name: "SEARCH_CORE_MEMORY",
-                  description: "Search the user's long-term semantic memory for previously stored facts, preferences, or context.",
+                  description: "Search long-term semantic memory.",
                   parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] }
                 },
                 {
                   name: "GENERATE_EXCEL_REPORT",
-                  description: "Instantly generate a formatted Excel (.xlsx) file and save it to the user's desktop.",
+                  description: "Instantly generate a formatted Excel (.xlsx) file.",
                   parameters: { type: "OBJECT", properties: { filename: { type: "STRING" }, headers: { type: "ARRAY", items: { type: "STRING" } }, rows: { type: "ARRAY", items: { type: "ARRAY", items: { type: "STRING" } } } }, required: ["filename", "headers", "rows"] }
                 },
                 {
                   name: "CLOSE_APPLICATION",
-                  description: "Close or terminate a currently running Windows application.",
+                  description: "Close or terminate a running application.",
                   parameters: { type: "OBJECT", properties: { app_name: { type: "STRING" } }, required: ["app_name"] }
                 },
                 {
@@ -425,7 +479,7 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 },
                 {
                   name: "ACQUIRE_WIKIPEDIA_INTELLIGENCE",
-                  description: "Silently scrape Wikipedia for factual knowledge.",
+                  description: "Silently scrape Wikipedia.",
                   parameters: { type: "OBJECT", properties: { query: { type: "STRING" } }, required: ["query"] }
                 },
                 {
@@ -440,7 +494,7 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 },
                 {
                   name: "CONTROL_MEDIA",
-                  description: "Physically press the OS media keys to control currently playing media.",
+                  description: "Physically press the OS media keys.",
                   parameters: { type: "OBJECT", properties: { action: { type: "STRING" } }, required: ["action"] }
                 },
                 {
@@ -469,14 +523,8 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                   parameters: { type: "OBJECT", properties: { phone: { type: "STRING" }, text: { type: "STRING" } }, required: ["text"] }
                 },
                 {
-                  name: "TOGGLE_NEXUS_UI",
-                  description: "Open or close internal Nexus application interfaces. Valid interfaces: 'terminal', 'vision', 'vault', 'factory', 'identity', 'dictionary', 'home', 'chat', 'airlock', 'telemetry'.",
-                  parameters: { type: "OBJECT", properties: { interface_name: { type: "STRING" } }, required: ["interface_name"] }
-                },
-                {
                   name: "CLOSE_NEXUS_UI",
-                  description: "Closes the currently active internal Nexus interface, including floating windows like Telemetry and Airlock.",
-                  parameters: { type: "OBJECT", properties: {}, required: [] }
+                  description: "Closes the currently active internal Nexus interface."
                 },
                 {
                   name: "UPDATE_MATERIAL_VAULT",
@@ -490,12 +538,12 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 },
                 {
                   name: "CLICK_UI_ELEMENT",
-                  description: "Physically move the mouse and click on the screen at specific coordinates.",
+                  description: "Physically move the mouse and click.",
                   parameters: { type: "OBJECT", properties: { x: { type: "INTEGER" }, y: { type: "INTEGER" } }, required: ["x", "y"] }
                 },
                 {
                   name: "VISUAL_CLICK",
-                  description: "Uses a dedicated Vision Agent to scan the user's screen and visually locate a button.",
+                  description: "Uses a Vision Agent to visually locate a button.",
                   parameters: { type: "OBJECT", properties: { target_element: { type: "STRING" } }, required: ["target_element"] }
                 },
                 {
@@ -552,13 +600,40 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
 
       if (response.toolCall?.functionCalls && dispatchAgentAction) {
         const processTools = async () => {
+          // ⚡ THE CIRCUIT BREAKER: Intercept before execution
+          if (consecutiveFailuresRef.current >= 3) {
+              console.warn("[CIRCUIT_BREAKER] 🚨 Maximum strikes reached. Automation locked.");
+              
+              // 1. Alert the UI Terminal
+              window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { 
+                  detail: { sender: 'SYSTEM', text: "[CIRCUIT BREAKER ENGAGED] Autonomous loop terminated due to consecutive failures." } 
+              }));
+              
+              // 2. Force the AI to vocalize the failure and stop
+              transmitTextToLiveBridge("[SYSTEM OVERRIDE]: I have encountered multiple consecutive failures. Automation lock engaged. Awaiting your manual override.");
+              
+              // 3. Send dummy responses to Gemini to close the tool loop safely without crashing the WebSocket
+              const functionResponses = response.toolCall.functionCalls.map(call => ({
+                  id: call.id || "fallback_id",
+                  name: call.name,
+                  response: { result: "CIRCUIT_BREAKER_ACTIVE: Tool execution blocked by system protocol." }
+              }));
+              
+              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(JSON.stringify({ toolResponse: { functionResponses } }));
+              }
+              
+              // 4. Reset the breaker so the user can issue a fresh command
+              consecutiveFailuresRef.current = 0;
+              return;
+          }
+
           const functionResponses = [];
           let requiresVisualDelay = false;
 
           for (const call of response.toolCall.functionCalls) {
             const { id, name, args } = call; 
             
-            // ⚡ THE FIX: Prevent duplicate tool execution from API stream chunks
             if (id && processedToolIdsRef.current.has(id)) {
                 continue;
             }
@@ -570,6 +645,9 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
             if (name === 'UPDATE_API_LIMIT') {
                 window.dispatchEvent(new CustomEvent('UPDATE_API_LIMIT', { detail: args.new_limit }));
                 resultMsg = `API limit successfully updated to ${args.new_limit} Requests Per Day.`;
+            } else if (name === 'UPDATE_APP_CANVAS') {
+                window.dispatchEvent(new CustomEvent('TRIGGER_APP_COMPILER', { detail: args.prompt }));
+                resultMsg = "App compiler engaged. The canvas is rendering the update.";   
             } else if (name === 'AUTOMATE_BUILD_PIPELINE') {
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('execute-build-pipeline', args);
@@ -625,28 +703,21 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                             const result = await ipcRenderer.invoke('save-live-video', {
                                 buffer: arrayBuffer, caption_text: args.caption_text, platform: args.platform
                             });
-                            if (result.success) window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: "Live recording queued in the Airlock." } }));
+                            if (result.success) window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: "Live recording complete and queued in the Airlock." } }));
                         };
-                        mediaRecorder.start();
-                        resultMsg = "Live recording initiated. Speak your promotional script!";
                         
-                        // ⚡ UPGRADED: 90 Seconds Recording Limit + Silence Buffer
-                        let hasStartedSpeaking = false; 
+                        mediaRecorder.start();
+                        resultMsg = "Live recording initiated. The camera drone is locked on for exactly 90 seconds.";
+                        
+                        // ⚡ THE UPGRADE: Strict 90-Second Timer (900 ticks at 100ms)
                         let ticks = 0; 
-                        let silenceTicks = 0; 
                         const MAX_TICKS = 900; 
 
                         const checkInterval = setInterval(() => {
                             ticks++;
-                            if (isPlayingRef.current) {
-                                hasStartedSpeaking = true;
-                                silenceTicks = 0; 
-                            } else if (hasStartedSpeaking && audioQueueRef.current.length === 0) {
-                                silenceTicks++; 
-                            }
-                            if ((hasStartedSpeaking && silenceTicks >= 30) || ticks >= MAX_TICKS) {
+                            if (ticks >= MAX_TICKS) {
                                 clearInterval(checkInterval);
-                                setTimeout(() => { if (mediaRecorder.state !== 'inactive') mediaRecorder.stop(); }, 1500); 
+                                if (mediaRecorder.state !== 'inactive') mediaRecorder.stop(); 
                             }
                         }, 100); 
                     } catch (err) { resultMsg = "Failed to start live recording."; }
@@ -697,10 +768,31 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                     const result = await window.require('electron').ipcRenderer.invoke('ghost-scrape', args);
                     resultMsg = result.success ? `Scrape Successful: "${result.text}"` : `Failed: ${result.error}`;
                 }
+                } else if (name === 'RUN_BROWSER_ACTION') {
+                if (window.require) {
+                    window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: `[ACTION_ENGINE] Initiating stealth browser protocol...` } }));
+                    const result = await window.require('electron').ipcRenderer.invoke('run-browser-action', args);
+                    resultMsg = result.success ? `Action Successful. Extracted Data: ${JSON.stringify(result.data)}` : `Failed: ${result.error}`;
+                }
             } else if (name === 'VISUAL_CLICK') {
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('visual-click', { targetElement: args.target_element, apiKey: cleanKey });
                     resultMsg = result.success ? `Clicked "${args.target_element}".` : `Failed: ${result.error}`;
+                }
+                } else if (name === 'DRAFT_AND_VALIDATE_CODE') {
+                if (window.require) {
+                    const result = await window.require('electron').ipcRenderer.invoke('draft-and-validate-code', args);
+                    resultMsg = result.success ? `Drafted safely. Path: ${result.path}` : `Syntax Error: ${result.error}`;
+                }
+            } else if (name === 'EXECUTE_SANDBOX_SCRIPT') {
+                if (window.require) {
+                    const result = await window.require('electron').ipcRenderer.invoke('execute-sandbox-script', args);
+                    resultMsg = result.success ? `Execution Output:\n${result.output}` : `Execution Failed:\n${result.error}`;
+                }
+            } else if (name === 'DELETE_SANDBOX_FILE') {
+                if (window.require) {
+                    const result = await window.require('electron').ipcRenderer.invoke('delete-sandbox-file', args);
+                    resultMsg = result.success ? result.message : `Failed: ${result.error}`;
                 }
             } else if (name === 'GENERATE_DIAGNOSTIC_REPORT') {
                 if (window.require) {
@@ -716,6 +808,11 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('edit-local-file', args);
                     resultMsg = result.success ? `Code injected.` : `Failed: ${result.error}`;
+                }
+                } else if (name === 'PATCH_LOCAL_FILE') {
+                if (window.require) {
+                    const result = await window.require('electron').ipcRenderer.invoke('patch-local-file', args);
+                    resultMsg = result.success ? result.message : `Patch Failed: ${result.error}`;
                 }
             } else if (name === 'REVERT_LOCAL_FILE') {
                 if (window.require) {
@@ -818,7 +915,7 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: args.message } }));
                 resultMsg = "Message typed.";
             } else if (name === 'TOGGLE_NEXUS_UI') {
-                const targetUI = args.interface_name.toLowerCase();
+                const targetUI = args.interface_name.toLowerCase().replace(' ', '_');
                 if (['terminal', 'vision'].includes(targetUI)) {
                     dispatchAgentAction(name, args || {});
                 } else if (targetUI === 'airlock') {
@@ -826,6 +923,12 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 } else if (targetUI === 'telemetry') {
                     if (window.require) window.require('electron').ipcRenderer.send('toggle-telemetry');
                 } else if (targetUI === 'war_room' || targetUI === 'chat') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'CHAT' }));
+                } else if (targetUI === 'solver') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'PROBLEM_SOLVER' }));
+                } else if (targetUI === 'world_nexus') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'WORLD_NEXUS' }));
+                } else if (targetUI === 'app_builder' || targetUI === 'chat') {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'CHAT' }));
                 } else {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: targetUI }));
@@ -846,6 +949,16 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 resultMsg = `3D Canvas updated.`;
             } else {
                 dispatchAgentAction(name, args || {});
+            }
+
+            // ⚡ CIRCUIT BREAKER: Strike Evaluation
+            const lowerMsg = resultMsg.toLowerCase();
+            if (lowerMsg.includes("failed") || lowerMsg.includes("error")) {
+                consecutiveFailuresRef.current += 1;
+                console.warn(`[CIRCUIT_BREAKER] Strike ${consecutiveFailuresRef.current} logged.`);
+            } else {
+                // If it succeeds, clear the strike counter
+                consecutiveFailuresRef.current = 0;
             }
 
             functionResponses.push({ id: id || "fallback_id", name: name, response: { result: resultMsg } });
@@ -896,17 +1009,22 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
       setIsLiveConnected(false);
       isConnectingRef.current = false; 
       isMicMutedRef.current = false;
-      processedToolIdsRef.current.clear(); // ⚡ Clean the shield on disconnect
+      processedToolIdsRef.current.clear(); 
       stopAudioCapture();
 
+      // ⚡ REVEAL GOOGLE'S EXACT COMPLAINT TO THE TERMINAL
+      if (event.code === 1008 || event.code === 1007) {
+          console.error(`\n[LIVE_API_FATAL] Google Terminated Connection.`);
+          console.error(`Error Code: ${event.code}`);
+          console.error(`Google Reason String: ${event.reason || 'No specific reason provided by Google gateway.'}\n`);
+      }
+
       const uptime = Date.now() - connectionTimeRef.current;
-      
       if (uptime > 0 && uptime < 3000) {
-          console.warn(`[LIVE_API] 🚨 Connection rejected by Google Server (Code ${event.code}). Quota Exceeded for ${liveModelsRef.current[currentModelIndexRef.current]}.`);
+          console.warn(`[LIVE_API] 🚨 Connection rejected. Cascading...`);
           currentModelIndexRef.current = (currentModelIndexRef.current + 1) % liveModelsRef.current.length;
-          console.log(`[LIVE_API] 🔄 Cascading to fallback model: ${liveModelsRef.current[currentModelIndexRef.current]}`);
       } else {
-          console.warn(`[LIVE_API] WebSocket Closed by Server normally. (Code: ${event.code})`);
+          console.warn(`[LIVE_API] WebSocket Closed normally. (Code: ${event.code})`);
       }
       
       if (!isIntentionallyDisconnectedRef.current) {
@@ -964,9 +1082,6 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
       }
   }, [isLiveConnected, transmitTextToLiveBridge]);
 
-  // ⚡ THE MASTER SHIELD: Thread Suspension Listeners
-  // This explicitly freezes the active microphone buffer to prevent OS Access Violations (0xC0000005)
-  // during heavy UI/Network operations.
   useEffect(() => {
       const pauseMic = () => {
           if (audioContextRef.current && audioContextRef.current.state === 'running') {

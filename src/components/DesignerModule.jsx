@@ -2,9 +2,11 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Database, CheckCircle2, Circle, FolderOpen, User, Cpu, Box, Play, ExternalLink } from 'lucide-react';
 import HologramCanvas from './HologramCanvas';
 import { useNexus } from '../context/NexusContext';
+import { useTranslation } from 'react-i18next'; // ⚡ ADDED IMPORT
 
 const DesignerModule = ({ onClose }) => {
   const { commsLog, transmitTextToLiveBridge, isLiveConnected, speak, geminiKey, botName } = useNexus();
+  const { t } = useTranslation(); // ⚡ ADDED HOOK
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const messagesEndRef = useRef(null);
 
@@ -155,49 +157,51 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
   const aiNameDisplay = botName || 'Nexus';
 
   return (
-    <div className="flex h-screen w-screen bg-[#050505] text-white overflow-hidden font-mono relative z-[200]">
+    <div className="flex h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[200]">
       
       <button 
         onClick={onClose}
-        className="absolute top-4 right-4 z-50 text-cyan-500 hover:text-cyan-300 bg-black/50 p-2 rounded-full border border-cyan-900/50 hover:border-cyan-400 transition-all hover:shadow-[0_0_15px_rgba(6,182,212,0.5)]"
+        className="absolute top-4 right-4 z-50 text-zinc-400 hover:text-white bg-zinc-900/80 p-2 rounded-md border border-zinc-800 hover:bg-red-500/20 hover:border-red-500/50 transition-all shadow-sm"
       >
         <X size={20} />
       </button>
 
       {/* LEFT PANEL: Hardware Vault & B.O.M. */}
-      <div className="w-80 h-full border-r border-cyan-900/50 bg-black/80 p-4 flex flex-col z-20 shadow-[10px_0_30px_rgba(0,0,0,0.8)]">
+      <div className="w-80 h-full border-r border-zinc-800 bg-zinc-950 p-5 flex flex-col z-20">
         
-        <div className="flex flex-col space-y-3 mb-4 border-b border-cyan-900/50 pb-4">
+        <div className="flex flex-col space-y-4 mb-5 border-b border-zinc-800 pb-5">
            <div className="flex justify-between items-center">
-             <div className="flex items-center space-x-2 text-cyan-400">
-              <Database size={20} />
-              <h2 className="text-sm font-bold tracking-widest uppercase">Logistics</h2>
+             <div className="flex items-center space-x-2 text-zinc-100">
+              <Database size={18} className="text-blue-500" />
+              <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('designer.title', 'Logistics')}</h2> {/* ⚡ TRANSLATED */}
             </div>
-            <span className="text-[10px] text-cyan-600 uppercase tracking-widest border border-cyan-800 px-2 rounded">
+            <span className="text-[11px] text-zinc-400 uppercase font-medium bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded">
               {project.materials.filter(i => i.acquired).length} / {project.materials.length}
             </span>
           </div>
-          <div className="flex items-center space-x-2 bg-cyan-950/30 p-2 border border-cyan-900/50 rounded">
-            <FolderOpen size={14} className="text-cyan-600" />
-            <span className="text-[10px] text-cyan-300 uppercase font-bold">{project.projectName}</span>
+          <div className="flex items-center space-x-3 bg-zinc-900/50 p-3 border border-zinc-800 rounded-md">
+            <FolderOpen size={16} className="text-zinc-500" />
+            <span className="text-[12px] text-zinc-300 font-medium">{project.projectName}</span>
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
-          <h3 className="text-xs text-cyan-200 font-bold mb-4 tracking-wider uppercase border-b border-cyan-900/30 pb-2">
-            Bill of Materials
+          <h3 className="text-[11px] text-zinc-500 font-semibold mb-4 tracking-wider uppercase pb-2">
+            {t('designer.materials', 'Bill of Materials')} {/* ⚡ TRANSLATED */}
           </h3>
-          <ul className="space-y-3">
+          <ul className="space-y-2">
             {project.materials.map((item) => {
               // Universal Product Search Route
               const searchUrl = `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(item.name)}`;
 
               return (
-                <li key={item.id} className={`flex items-start space-x-3 p-2 rounded transition-colors duration-200 ${item.acquired ? 'bg-cyan-950/20 opacity-50' : 'hover:bg-cyan-900/20'}`}>
+                <li key={item.id} className={`flex items-center space-x-3 p-2.5 rounded-md border transition-all duration-200 ${
+                  item.acquired ? 'bg-zinc-900/30 border-transparent opacity-60' : 'bg-zinc-900 border-zinc-800 hover:border-zinc-700'
+                }`}>
                   
                   {/* The Checkmark Toggle */}
-                  <div onClick={() => toggleItem(item.id)} className="mt-0.5 flex-shrink-0 cursor-pointer hover:scale-110 transition-transform">
-                    {item.acquired ? <CheckCircle2 size={14} className="text-cyan-500 drop-shadow-[0_0_5px_cyan]" /> : <Circle size={14} className="text-cyan-700 hover:text-cyan-400" />}
+                  <div onClick={() => toggleItem(item.id)} className="flex-shrink-0 cursor-pointer">
+                    {item.acquired ? <CheckCircle2 size={16} className="text-green-500" /> : <Circle size={16} className="text-zinc-600 hover:text-blue-400 transition-colors" />}
                   </div>
 
                   {/* Clickable Search Link - Routed to Native OS Browser */}
@@ -209,13 +213,13 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
                             window.require('electron').shell.openExternal(searchUrl);
                         }
                     }}
-                    className={`flex-1 text-xs tracking-wider transition-all duration-300 group flex items-center justify-between ${
-                      item.acquired ? 'line-through text-gray-500 pointer-events-none' : 'text-cyan-100 hover:text-white'
+                    className={`flex-1 text-[12px] transition-all duration-300 group flex items-center justify-between ${
+                      item.acquired ? 'line-through text-zinc-500 pointer-events-none' : 'text-zinc-300 hover:text-zinc-100'
                     }`}
                   >
-                    <span>{item.name}</span>
+                    <span className="truncate">{item.name}</span>
                     {!item.acquired && (
-                      <ExternalLink size={10} className="text-transparent group-hover:text-cyan-500 transition-colors" />
+                      <ExternalLink size={12} className="text-transparent group-hover:text-zinc-400 transition-colors flex-shrink-0 ml-2" />
                     )}
                   </a>
                 </li>
@@ -225,57 +229,56 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
         </div>
       </div>
 
-      {/* CENTER PANEL: 3D Holographic Canvas */}
-      <div className="flex-1 h-full relative bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-cyan-950/20 via-[#050505] to-black z-10 overflow-hidden">
-        <div className="absolute top-4 left-4 z-10 flex items-center space-x-2 text-cyan-500/50">
-          <Box size={16} />
-          <span className="text-xs tracking-widest uppercase">
-            {isAnalyzing ? 'Reverse-Engineering Geometry...' : 'Core Rendering Engine'}
+      {/* CENTER PANEL: 3D Canvas */}
+      <div className="flex-1 h-full relative bg-zinc-900 z-10 overflow-hidden">
+        <div className="absolute top-5 left-6 z-10 flex items-center space-x-3 text-zinc-500 bg-zinc-950/80 px-4 py-2 rounded-md border border-zinc-800 backdrop-blur-sm">
+          <Box size={14} className={isAnalyzing ? "text-blue-500" : ""} />
+          <span className="text-[11px] font-semibold tracking-wider uppercase">
+            {isAnalyzing ? 'Analyzing Geometry...' : 'Rendering Engine'}
           </span>
-          {isAnalyzing && <div className="w-2 h-2 rounded-full bg-cyan-400 animate-ping ml-2"></div>}
+          {isAnalyzing && <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping ml-1"></div>}
         </div>
         <div className="absolute inset-0">
           <HologramCanvas onAnalyzeModel={handleModelAnalysis} />
         </div>
       </div>
 
-      {/* RIGHT PANEL: Live Engineer Chat */}
-      <div className="w-96 h-full border-l border-cyan-900/50 bg-black/80 p-4 flex flex-col z-20 shadow-[-10px_0_30px_rgba(0,0,0,0.8)]">
+      {/* RIGHT PANEL: Live Chat */}
+      <div className="w-96 h-full border-l border-zinc-800 bg-zinc-950 p-5 flex flex-col z-20">
         
-        <div className="flex flex-col mb-4 border-b border-cyan-900/50 pb-4">
-          <div className="flex items-center space-x-2 text-cyan-400">
-            <Play size={20} className={isLiveConnected ? "text-cyan-400 animate-pulse" : "text-cyan-900"} />
-            <h2 className="text-sm font-bold tracking-widest uppercase">Live Engineering Link</h2>
+        <div className="flex flex-col mb-5 border-b border-zinc-800 pb-5">
+          <div className="flex items-center space-x-2 text-zinc-100">
+            <Play size={18} className={isLiveConnected ? "text-blue-500 animate-pulse" : "text-zinc-600"} />
+            <h2 className="text-[13px] font-semibold tracking-wider uppercase">Live Connection</h2>
           </div>
-          <p className="text-[9px] text-cyan-700 mt-2 uppercase tracking-widest">
-            {isLiveConnected ? "Neural Bridge Established. Speak to interact." : "Live Bridge is Offline."}
+          <p className="text-[11px] text-zinc-500 mt-2 font-medium">
+            {isLiveConnected ? "Audio bridge established. Speak to interact." : "Live Bridge is currently offline."}
           </p>
         </div>
         
-        <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-4">
+        <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-5">
           {commsLog && commsLog.length > 0 ? commsLog.map((msg, idx) => {
-             // Universal Sender ID check
              const isUser = msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR' || msg.sender === 'USER' || msg.sender === 'JIM';
              
              return (
                <div key={idx} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>
-                 <div className={`flex items-center space-x-2 mb-1 ${isUser ? 'flex-row-reverse space-x-reverse' : ''}`}>
-                   {isUser ? <User size={12} className="text-cyan-600" /> : <Cpu size={12} className="text-cyan-400" />}
-                   <span className="text-[9px] uppercase tracking-widest text-cyan-700 font-bold">
+                 <div className={`flex items-center space-x-2 mb-1.5 ${isUser ? 'flex-row-reverse space-x-reverse' : ''}`}>
+                   {isUser ? <User size={12} className="text-zinc-500" /> : <Cpu size={12} className="text-blue-500" />}
+                   <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-500">
                      {isUser ? 'Commander' : aiNameDisplay}
                    </span>
                  </div>
-                 <div className={`text-xs p-3 rounded-lg max-w-[90%] leading-relaxed tracking-wide shadow-md ${
+                 <div className={`text-[13px] p-3.5 rounded-lg max-w-[90%] leading-relaxed shadow-sm ${
                    isUser
-                     ? 'bg-cyan-900/40 text-cyan-100 border border-cyan-800/50 rounded-tr-none' 
-                     : 'bg-black/60 text-cyan-300 border border-cyan-900/50 rounded-tl-none'
+                     ? 'bg-blue-900/20 text-blue-100 border border-blue-800/50 rounded-tr-sm' 
+                     : 'bg-zinc-900 text-zinc-300 border border-zinc-800 rounded-tl-sm'
                  }`}>
                    {msg.text}
                  </div>
                </div>
              );
           }) : (
-            <div className="text-[10px] text-cyan-900 text-center uppercase tracking-widest mt-10">
+            <div className="text-[11px] text-zinc-600 text-center uppercase tracking-wider font-semibold mt-10">
               No recent comms in the central log.
             </div>
           )}

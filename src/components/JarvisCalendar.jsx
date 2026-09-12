@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const JarvisCalendar = ({ onDateSelect, onClose }) => {
+  const { t } = useTranslation();
   const [currentDate, setCurrentDate] = useState(new Date());
 
   const getDaysInMonth = (date) => {
@@ -35,9 +38,6 @@ const JarvisCalendar = ({ onDateSelect, onClose }) => {
 
   const daysInMonth = getDaysInMonth(currentDate);
   const firstDay = getFirstDayOfMonth(currentDate);
-  // Adjust firstDay: US starts Sun (0), EU starts Mon (1). Let's assume Mon start for Greece/EU standards? 
-  // Actually, standard JS 0=Sunday. Let's render standard Sunday start for simplicity, or rotate for Monday.
-  // Let's stick to standard layout (Sun-Sat) for grid alignment.
 
   const days = [];
   for (let i = 0; i < firstDay; i++) {
@@ -55,8 +55,11 @@ const JarvisCalendar = ({ onDateSelect, onClose }) => {
         key={i} 
         onClick={(e) => handleDayClick(e, i)}
         className={`
-          h-8 flex items-center justify-center text-xs font-mono cursor-pointer border border-transparent hover:border-cyan/50 rounded
-          ${isToday ? 'bg-cyan text-black font-bold shadow-[0_0_10px_cyan]' : 'text-cyan/70 hover:bg-cyan/10'}
+          h-8 flex items-center justify-center text-[13px] cursor-pointer rounded-md transition-colors
+          ${isToday 
+            ? 'bg-blue-600 text-white font-bold shadow-sm' 
+            : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
+          }
         `}
       >
         {i}
@@ -64,40 +67,55 @@ const JarvisCalendar = ({ onDateSelect, onClose }) => {
     );
   }
 
-  const monthNames = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+  // ⚡ DYNAMIC TRANSLATION ARRAYS
+  const monthNames = [
+      t('calendar.months.jan', 'January'), t('calendar.months.feb', 'February'), t('calendar.months.mar', 'March'), 
+      t('calendar.months.apr', 'April'), t('calendar.months.may', 'May'), t('calendar.months.jun', 'June'), 
+      t('calendar.months.jul', 'July'), t('calendar.months.aug', 'August'), t('calendar.months.sep', 'September'), 
+      t('calendar.months.oct', 'October'), t('calendar.months.nov', 'November'), t('calendar.months.dec', 'December')
+  ];
+
+  const dayNames = [
+      t('calendar.days.su', 'Su'), t('calendar.days.mo', 'Mo'), t('calendar.days.tu', 'Tu'), 
+      t('calendar.days.we', 'We'), t('calendar.days.th', 'Th'), t('calendar.days.fr', 'Fr'), t('calendar.days.sa', 'Sa')
+  ];
 
   return (
     <div 
-        className="absolute bottom-[160px] left-1/2 transform -translate-x-1/2 w-64 bg-black border border-cyan/50 shadow-[0_0_30px_rgba(0,229,255,0.3)] rounded-lg p-3 z-[150]"
+        className="absolute bottom-[160px] left-1/2 transform -translate-x-1/2 w-72 bg-zinc-950 border border-zinc-800 shadow-2xl rounded-xl p-4 z-[150] font-sans"
         onClick={(e) => e.stopPropagation()}
     >
-        {/* Header */}
-        <div className="flex justify-between items-center mb-2 pb-2 border-b border-cyan/30">
-            <button onClick={handlePrevMonth} className="text-cyan hover:text-white px-2"><i className="fas fa-chevron-left"></i></button>
-            <span className="font-orbitron font-bold text-cyan tracking-widest">
+        {/* Civic Header */}
+        <div className="flex justify-between items-center mb-4 pb-3 border-b border-zinc-800">
+            <button onClick={handlePrevMonth} className="text-zinc-400 hover:text-white p-1 rounded hover:bg-zinc-800 transition-colors">
+              <ChevronLeft size={18} />
+            </button>
+            <span className="font-semibold text-zinc-100 tracking-wide text-sm">
                 {monthNames[currentDate.getMonth()]} {currentDate.getFullYear()}
             </span>
-            <button onClick={handleNextMonth} className="text-cyan hover:text-white px-2"><i className="fas fa-chevron-right"></i></button>
+            <button onClick={handleNextMonth} className="text-zinc-400 hover:text-white p-1 rounded hover:bg-zinc-800 transition-colors">
+              <ChevronRight size={18} />
+            </button>
         </div>
 
         {/* Days Header */}
-        <div className="grid grid-cols-7 text-center mb-1">
-            {['S','M','T','W','T','F','S'].map((d, i) => (
-                <div key={i} className="text-[10px] text-cyan/40 font-bold">{d}</div>
+        <div className="grid grid-cols-7 text-center mb-2">
+            {dayNames.map((d, i) => (
+                <div key={i} className="text-[11px] text-zinc-500 font-semibold uppercase">{d}</div>
             ))}
         </div>
 
         {/* Grid */}
-        <div className="grid grid-cols-7 gap-1">
+        <div className="grid grid-cols-7 gap-1 mb-2">
             {days}
         </div>
 
         {/* Close */}
         <button 
             onClick={(e) => { e.stopPropagation(); onClose(); }}
-            className="w-full mt-3 bg-red-900/20 text-red-500 text-[10px] py-1 hover:bg-red-900/40 border border-transparent hover:border-red-500/50 rounded"
+            className="w-full mt-2 bg-transparent text-zinc-500 text-[11px] py-2 font-bold uppercase tracking-wider hover:bg-zinc-900 hover:text-zinc-300 rounded-md transition-colors"
         >
-            CLOSE CALENDAR
+            {t('calendar.cancel', 'Cancel')}
         </button>
     </div>
   );

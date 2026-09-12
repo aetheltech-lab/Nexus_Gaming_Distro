@@ -1,0 +1,79 @@
+{
+  "system": {
+    "loading": "System Architecture Locked. Awaiting Commander.",
+    "initialize": "Initialize System",
+    "core": "NEXUS CORE"
+  },
+  "hud": {
+    "sectors": "ORBITAL SECTORS",
+    "voice_commands": "VOICE PROTOCOLS",
+    "dictionary": "Dictionary",
+    "settings": "Settings",
+    "vault": "Secure Vault",
+    "designer": "Designer",
+    "support": "Support",
+    "problem_solver": "Problem Solver",
+    "world_nexus": "World Nexus",
+    "logs": "System Logs",
+    "media": "Media Grid",
+    "anti_virus": "Nexus AV",
+    "calendar": "Calendar"
+  },
+  "av": {
+    "title": "Nexus AV Core",
+    "subtitle": "Autonomous Threat Neutralization",
+    "dashboard": "Dashboard",
+    "intelligence": "Intelligence",
+    "firewall": "Firewall",
+    "quarantine": "Quarantine",
+    "settings": "Settings",
+    "cpu_load": "CPU Load",
+    "ram_alloc": "RAM Allocation",
+    "scan_progress": "Scan in Progress",
+    "threat_detected": "Threat Detected",
+    "system_protected": "System Protected",
+    "deep_heuristics": "Deep Heuristics Scan Active - Please Wait...",
+    "quick_scan": "Quick Scan",
+    "full_scan": "Full Deep Scan",
+    "custom_scan": "Targeted Scan"
+  },
+  "settings": {
+    "identity": "Identity",
+    "database": "Database",
+    "neural": "Neural",
+    "memory": "Memory",
+    "system": "System",
+    "support": "Support",
+    "admin_profile": "Admin Profile",
+    "admin_name": "Admin Name",
+    "protocol_title": "Protocol Title",
+    "assistant_id": "Assistant ID",
+    "dob": "Date of Birth",
+    "authority": "Authority Clearance",
+    "save": "Save Configuration"
+  },
+  "calendar": {
+    "title": "Tactical Calendar",
+    "upcoming": "Upcoming Directives",
+    "no_events": "No immediate events.",
+    "sync": "Sync with Google Calendar"
+  },
+  "media": {
+    "title": "Media Grid",
+    "now_playing": "Now Playing",
+    "playlist": "Active Playlist",
+    "volume": "Volume Control"
+  },
+  "logs": {
+    "title": "System Logs",
+    "clear": "Clear Archive",
+    "timestamp": "Timestamp",
+    "event": "Event Record"
+  },
+  "solver": {
+    "title": "Problem Solver",
+    "analyze": "Analyze Parameter",
+    "placeholder": "Enter system anomaly or objective...",
+    "status_ready": "Awaiting Input"
+  }
+}

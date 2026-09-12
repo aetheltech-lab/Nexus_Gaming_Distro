@@ -35,44 +35,43 @@ const CommLinkWindow = ({ draft, userEmail, appPassword, onCancel, onSuccess }) 
 
     return (
         // ⚡ Reduced background opacity so you can see your HUD underneath
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm font-mono pointer-events-none">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm font-sans pointer-events-none">
             
             {/* ⚡ THE DRAG ENGINE */}
             <motion.div 
                 drag 
                 dragMomentum={false}
-                className="w-full max-w-2xl bg-gray-950 border border-cyan-500/50 rounded-lg shadow-[0_0_50px_rgba(6,182,212,0.2)] flex flex-col overflow-hidden pointer-events-auto absolute"
+                className="w-full max-w-2xl bg-zinc-950 border border-zinc-800 rounded-xl shadow-2xl flex flex-col overflow-hidden pointer-events-auto absolute"
             >
                 
-                {/* ⚡ THE GRAB HANDLE */}
-                <div className="flex items-center justify-between px-4 py-3 bg-cyan-950/50 border-b border-cyan-900/50 cursor-grab active:cursor-grabbing">
-                    <div className="flex items-center gap-2 text-cyan-400 pointer-events-none">
-                        <GripHorizontal size={16} className="opacity-50" />
-                        <ShieldCheck size={16} />
-                        <span className="text-xs tracking-[0.2em] uppercase font-bold">Secure Comm-Link :: Awaiting Authorization</span>
+                {/* ⚡ CIVIC SECURITY HEADER */}
+                <div className="flex items-center justify-between px-5 py-4 bg-zinc-900 border-b border-zinc-800 cursor-grab active:cursor-grabbing">
+                    <div className="flex items-center gap-3 text-zinc-100 pointer-events-none">
+                        <GripHorizontal size={16} className="text-zinc-500" />
+                        <ShieldCheck size={18} className="text-blue-500" />
+                        <span className="text-[13px] tracking-wide uppercase font-semibold">Transmission Authorization Required</span>
                     </div>
-                    {/* onPointerDown stops the drag event from interfering with clicking X */}
-                    <button onClick={onCancel} onPointerDown={(e) => e.stopPropagation()} className="text-cyan-600 hover:text-red-500 transition-colors cursor-pointer p-1">
-                        <X size={18} />
+                    <button onClick={onCancel} onPointerDown={(e) => e.stopPropagation()} className="text-zinc-500 hover:text-red-400 transition-colors cursor-pointer p-1 rounded hover:bg-red-500/10">
+                        <X size={20} />
                     </button>
                 </div>
 
                 {/* Body */}
-                <div className="p-6 flex flex-col gap-4 bg-black/80">
-                    <div className="flex flex-col gap-1">
-                        <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Target Identity (To)</span>
-                        <div className="text-sm text-cyan-100 bg-black/50 p-2 rounded border border-cyan-900/30">{draft?.to || "Unknown"}</div>
+                <div className="p-8 flex flex-col gap-5 bg-zinc-950">
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider">Recipient (To)</span>
+                        <div className="text-[13px] text-zinc-200 bg-zinc-900/50 p-3 rounded-md border border-zinc-800">{draft?.to || "Unknown"}</div>
                     </div>
 
-                    <div className="flex flex-col gap-1">
-                        <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Subject Directive</span>
-                        <div className="text-sm text-cyan-100 bg-black/50 p-2 rounded border border-cyan-900/30">{draft?.subject || "No Subject"}</div>
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider">Subject</span>
+                        <div className="text-[13px] text-zinc-200 bg-zinc-900/50 p-3 rounded-md border border-zinc-800">{draft?.subject || "No Subject"}</div>
                     </div>
 
-                    <div className="flex flex-col gap-1 flex-1">
-                        <span className="text-[10px] text-cyan-700 uppercase tracking-wider">Transmission Payload (Body)</span>
+                    <div className="flex flex-col gap-1.5 flex-1">
+                        <span className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider">Message Payload</span>
                         <textarea 
-                            className="w-full h-48 bg-black/50 text-cyan-100 border border-cyan-900/30 rounded p-3 text-sm focus:outline-none focus:border-cyan-500 custom-scrollbar resize-none"
+                            className="w-full h-48 bg-zinc-900/50 text-zinc-200 border border-zinc-800 rounded-md p-4 text-[13px] leading-relaxed focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 custom-scrollbar resize-none transition-all"
                             value={bodyText}
                             onChange={(e) => setBodyText(e.target.value)}
                             onPointerDown={(e) => e.stopPropagation()} // Allows clicking inside the text box without dragging
@@ -102,12 +101,12 @@ const CommLinkWindow = ({ draft, userEmail, appPassword, onCancel, onSuccess }) 
                 </div>
 
                 {/* Footer Action */}
-                <div className="px-6 py-4 bg-gray-950 border-t border-cyan-900/50 flex justify-end">
+                <div className="px-6 py-5 bg-zinc-950 border-t border-zinc-800 flex justify-end">
                     <button 
                         onClick={handleAuthorize}
                         onPointerDown={(e) => e.stopPropagation()}
                         disabled={isTransmitting}
-                        className="flex items-center gap-2 bg-cyan-600 hover:bg-cyan-500 text-black px-6 py-2 rounded font-bold tracking-wider uppercase text-sm transition-all disabled:opacity-50 shadow-[0_0_15px_rgba(6,182,212,0.3)] hover:shadow-[0_0_20px_rgba(6,182,212,0.6)]"
+                        className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-6 py-2.5 rounded-md font-bold tracking-wide uppercase text-[12px] transition-all disabled:opacity-50 shadow-sm"
                     >
                         {isTransmitting ? (
                             <span className="animate-pulse">Transmitting...</span>

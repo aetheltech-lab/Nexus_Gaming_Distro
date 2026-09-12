@@ -17,12 +17,13 @@ const DatabasePanel = () => {
   // 🛡️ CLICK SHIELD
   const blockClicks = (e) => e.stopPropagation();
 
-  // 🎨 SOLID STYLE
+  // 🎨 CIVIC SOLID STYLE
   const solidWindowStyle = {
-    backgroundColor: '#000000', 
+    backgroundColor: '#09090b', // zinc-950
     opacity: 1,                 
     zIndex: 60,                 
-    position: 'relative'        
+    position: 'relative',
+    borderRadius: '12px'
   };
 
   // Helper: Open Edit Mode
@@ -104,16 +105,16 @@ const DatabasePanel = () => {
   };
 
   return (
-    // 🌑 FULL SCREEN DIMMER & SHIELD
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+    // 🌑 CIVIC FULL SCREEN DIMMER
+    <div className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm font-sans">
       
       <div 
         className="w-full max-w-4xl p-4 pointer-events-auto"
         onClick={blockClicks}
       >
-        {/* 🧱 THE SOLID BOX */}
+        {/* 🧱 THE CIVIC BOX */}
         <div 
-           className="border-2 border-cyan/40 shadow-[0_0_100px_rgba(0,0,0,1)] relative overflow-hidden flex flex-col h-[80vh]"
+           className="border border-zinc-800 shadow-2xl relative overflow-hidden flex flex-col h-[80vh]"
            style={solidWindowStyle}
         >
             {/* Corner Accents */}
@@ -122,38 +123,38 @@ const DatabasePanel = () => {
             <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-cyan"></div>
             <div className="absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 border-cyan"></div>
 
-            {/* HEADER */}
-            <div className="flex justify-between items-center p-6 border-b border-cyan/30 bg-black z-10">
+            {/* CIVIC HEADER */}
+            <div className="flex justify-between items-center px-6 py-5 border-b border-zinc-800 bg-zinc-950 z-10">
                 <div className="flex items-center gap-3">
-                    <i className="fas fa-database text-cyan text-xl animate-pulse"></i>
-                    <h2 className="text-cyan font-orbitron text-xl tracking-widest">
-                        {viewMode === 'LIST' ? 'IDENTITY RECORDS' : viewMode === 'ADD' ? 'NEW ENTRY' : 'EDIT RECORD'}
+                    <i className="fas fa-database text-blue-500 text-xl"></i>
+                    <h2 className="text-zinc-100 font-semibold text-lg tracking-wide uppercase">
+                        {viewMode === 'LIST' ? 'Identity Records' : viewMode === 'ADD' ? 'New Entry' : 'Edit Record'}
                     </h2>
                 </div>
                 <button 
                 onClick={() => { playSound('click'); viewMode === 'LIST' ? setActiveMode("HOME") : setViewMode('LIST'); }}
-                className="text-cyan hover:text-white"
+                className="text-zinc-400 hover:text-zinc-100 transition-colors font-medium text-sm"
                 >
-                    {viewMode === 'LIST' ? 'CLOSE' : 'BACK'}
+                    {viewMode === 'LIST' ? 'Close' : 'Back'}
                 </button>
             </div>
 
             {/* --- LIST MODE --- */}
             {viewMode === 'LIST' && (
                 <>
-                    <div className="p-4 border-b border-cyan/10 flex justify-between bg-black">
-                        <span className="text-cyan-dim font-mono text-xs pt-2">RECORDS: {faceDatabase.length}</span>
+                    <div className="px-6 py-4 border-b border-zinc-800 flex justify-between items-center bg-zinc-900/50">
+                        <span className="text-zinc-500 font-semibold uppercase tracking-wider text-[11px]">Total Records: {faceDatabase.length}</span>
                         <button 
                             onClick={() => { playSound('click'); handleAddClick(); }}
-                            className="px-4 py-2 bg-cyan/10 border border-cyan text-cyan font-orbitron text-xs hover:bg-cyan/30"
+                            className="px-5 py-2 bg-blue-600 border border-transparent text-white font-bold tracking-wider text-[11px] uppercase rounded-md hover:bg-blue-500 transition-colors shadow-sm"
                         >
-                            + ADD MANUAL ENTRY
+                            + Add Manual Entry
                         </button>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto p-4 custom-scrollbar flex flex-col gap-3 bg-black">
+                    <div className="flex-1 overflow-y-auto p-6 custom-scrollbar flex flex-col gap-3 bg-zinc-950">
                         {faceDatabase.length === 0 ? (
-                            <div className="text-center text-cyan-dim mt-20 opacity-50">DATABASE EMPTY</div>
+                            <div className="text-center text-zinc-600 font-semibold tracking-wider uppercase text-sm mt-20">Database Empty</div>
                         ) : (
                             faceDatabase.map((person, index) => (
                                 <div key={index} className={`p-4 border rounded-lg flex justify-between items-center ${getAccessColor(person.accessLevel)}`}>
@@ -179,78 +180,78 @@ const DatabasePanel = () => {
 
             {/* --- EDIT / ADD MODE --- */}
             {viewMode !== 'LIST' && (
-                <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-6 bg-black custom-scrollbar">
+                <div className="flex-1 overflow-y-auto p-8 flex flex-col gap-8 bg-zinc-950 custom-scrollbar">
                     
                     {/* 1. PHOTO UPLOAD SECTION */}
-                    <div className="p-4 border border-cyan/30 rounded bg-cyan/5 text-center">
-                        <div className={`w-20 h-20 mx-auto rounded-full border-2 flex items-center justify-center mb-2 ${hasBiometrics ? 'border-green-500 text-green-500' : 'border-cyan/30 text-cyan/30'}`}>
+                    <div className="p-6 border border-zinc-800 rounded-lg bg-zinc-900/30 text-center">
+                        <div className={`w-20 h-20 mx-auto rounded-full border-2 flex items-center justify-center mb-3 ${hasBiometrics ? 'border-green-500 text-green-500 bg-green-500/10' : 'border-zinc-700 text-zinc-500 bg-zinc-800'}`}>
                             {isProcessingPhoto ? <i className="fas fa-circle-notch fa-spin text-2xl"></i> : <i className="fas fa-fingerprint text-3xl"></i>}
                         </div>
-                        <div className="font-mono text-xs mb-3">
-                            {hasBiometrics ? "BIOMETRIC DATA LINKED" : "NO BIOMETRIC DATA"}
+                        <div className="font-semibold tracking-wider uppercase text-[11px] mb-4 text-zinc-400">
+                            {hasBiometrics ? "Biometric Data Linked" : "No Biometric Data"}
                         </div>
                         
                         <input type="file" id="face-upload" accept="image/*" className="hidden" onChange={handlePhotoUpload} />
                         <button 
                             onClick={() => document.getElementById('face-upload').click()}
                             disabled={isProcessingPhoto}
-                            className="px-4 py-2 border border-cyan text-cyan font-mono text-xs hover:bg-cyan/10"
+                            className="px-5 py-2.5 bg-zinc-800 border border-zinc-700 rounded-md text-zinc-300 font-bold text-[11px] uppercase tracking-wider hover:bg-zinc-700 hover:text-white transition-colors shadow-sm"
                         >
-                            {hasBiometrics ? "UPDATE PHOTO" : "UPLOAD PHOTO FOR SCAN"}
+                            {hasBiometrics ? "Update Photo" : "Upload Photo For Scan"}
                         </button>
-                        <div className="text-[10px] text-cyan-dim mt-2">
-                            * Uploading a clear face photo allows JARVIS to recognize this person in the field.
+                        <div className="text-[11px] text-zinc-500 mt-3 font-medium">
+                            * Uploading a clear face photo allows the system to recognize this person in the field.
                         </div>
                     </div>
 
                     {/* 2. TEXT FIELDS */}
-                    <div className="flex flex-col gap-4">
+                    <div className="flex flex-col gap-5">
                         <div>
-                            <label className="block text-cyan-dim font-mono text-xs mb-1">FULL NAME</label>
+                            <label className="block text-zinc-500 font-semibold tracking-wider text-[11px] uppercase mb-1.5">Full Name</label>
                             <input 
                                 type="text" 
                                 value={formData.name}
                                 onChange={e => setFormData({...formData, name: e.target.value})}
-                                className="w-full bg-black border border-cyan/30 p-3 text-cyan font-orbitron focus:border-cyan outline-none"
-                                placeholder="ENTER NAME"
+                                className="w-full bg-zinc-900 border border-zinc-800 rounded-md p-3 text-[13px] text-zinc-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 outline-none transition-all"
+                                placeholder="Enter Name"
                             />
                         </div>
 
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-2 gap-5">
                             <div>
-                                <label className="block text-cyan-dim font-mono text-xs mb-1">GENDER</label>
+                                <label className="block text-zinc-500 font-semibold tracking-wider text-[11px] uppercase mb-1.5">Gender</label>
                                 <select 
                                     value={formData.gender}
                                     onChange={e => setFormData({...formData, gender: e.target.value})}
-                                    className="w-full bg-black border border-cyan/30 p-3 text-cyan font-mono outline-none"
+                                    className="w-full bg-zinc-900 border border-zinc-800 rounded-md p-3 text-[13px] text-zinc-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 outline-none transition-all appearance-none"
                                 >
-                                    <option value="Male">MALE</option>
-                                    <option value="Female">FEMALE</option>
+                                    <option value="Male">Male</option>
+                                    <option value="Female">Female</option>
                                 </select>
                             </div>
                             <div>
-                                <label className="block text-cyan-dim font-mono text-xs mb-1">AGE</label>
+                                <label className="block text-zinc-500 font-semibold tracking-wider text-[11px] uppercase mb-1.5">Age</label>
                                 <input 
                                     type="number" 
                                     value={formData.age}
                                     onChange={e => setFormData({...formData, age: e.target.value})}
-                                    className="w-full bg-black border border-cyan/30 p-3 text-cyan font-mono outline-none"
+                                    className="w-full bg-zinc-900 border border-zinc-800 rounded-md p-3 text-[13px] text-zinc-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 outline-none transition-all"
                                     placeholder="00"
                                 />
                             </div>
                         </div>
 
                         <div>
-                            <label className="block text-cyan-dim font-mono text-xs mb-1">ACCESS LEVEL</label>
+                            <label className="block text-zinc-500 font-semibold tracking-wider text-[11px] uppercase mb-1.5">Access Level</label>
                             <select 
                                 value={formData.accessLevel}
                                 onChange={e => setFormData({...formData, accessLevel: e.target.value})}
-                                className="w-full bg-black border border-cyan/30 p-3 text-cyan font-mono outline-none"
+                                className="w-full bg-zinc-900 border border-zinc-800 rounded-md p-3 text-[13px] text-zinc-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 outline-none transition-all appearance-none"
                             >
-                                <option value="No Access">NO ACCESS (GREY)</option>
-                                <option value="Medium">MEDIUM (ORANGE)</option>
-                                <option value="Admin">ADMIN (GREEN)</option>
-                                <option value="Missing">MISSING PERSON (BLUE)</option>
+                                <option value="No Access">No Access (Grey)</option>
+                                <option value="Medium">Medium (Orange)</option>
+                                <option value="Admin">Admin (Green)</option>
+                                <option value="Missing">Missing Person (Blue)</option>
                             </select>
                         </div>
                     </div>
@@ -258,9 +259,9 @@ const DatabasePanel = () => {
                     {/* SAVE BUTTON */}
                     <button 
                         onClick={handleSave}
-                        className="mt-4 w-full py-4 bg-cyan/20 border border-cyan text-cyan font-bold font-orbitron tracking-widest hover:bg-cyan/40"
+                        className="mt-2 w-full py-3.5 bg-blue-600 text-white font-bold tracking-widest uppercase text-[12px] rounded-md hover:bg-blue-500 transition-colors shadow-sm"
                     >
-                        SAVE RECORD
+                        Save Record
                     </button>
                 </div>
             )}

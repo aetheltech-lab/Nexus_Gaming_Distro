@@ -76,7 +76,7 @@ const CommandInput = () => {
       case 'ENGINEER': return 'text-orange-400';
       case 'GUARDIAN': return 'text-red-500';
       case 'ORCHESTRATOR': return 'text-blue-400';
-      default: return 'text-cyan-600';
+      default: return 'text-zinc-500';
     }
   };
 
@@ -90,7 +90,7 @@ const CommandInput = () => {
             <span className={`font-bold ${getAgentColor(log.agent)} w-24 text-right`}>
               [{log.agent}]
             </span>
-            <span className="text-cyan-100/80 border-l border-cyan-900/50 pl-2">
+            <span className="text-zinc-300 border-l border-zinc-700 pl-3">
               {log.message}
             </span>
           </div>
@@ -100,10 +100,10 @@ const CommandInput = () => {
 
       {/* 2. FINAL RESPONSE CARD */}
       {finalResponse && (
-        <div className="mb-4 p-4 bg-black/80 backdrop-blur-xl border border-cyan-500/50 rounded-lg text-cyan-100 shadow-[0_0_20px_rgba(6,182,212,0.2)] animate-scale-in">
-          <div className="text-[10px] text-cyan-500 mb-2 uppercase tracking-widest border-b border-cyan-900/50 pb-1">
-            Mission Report
-          </div>
+        <div className="mb-4 p-5 bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 shadow-sm animate-scale-in">
+  <div className="text-[11px] font-semibold text-zinc-400 mb-3 uppercase tracking-wider border-b border-zinc-800 pb-2">
+    Execution Report
+  </div>
           <div className="font-sans whitespace-pre-wrap leading-relaxed">
             {finalResponse}
           </div>
@@ -111,21 +111,20 @@ const CommandInput = () => {
       )}
 
       {/* 3. INPUT FIELD */}
-      <div className="relative group mt-2">
-        <div className="absolute -inset-0.5 bg-gradient-to-r from-cyan-600 to-blue-600 rounded-lg blur opacity-30 group-hover:opacity-60 transition duration-300"></div>
+      <div className="relative mt-2">
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleCommand}
           disabled={isLoading}
-          placeholder={isLoading ? "AGENTS ACTIVE..." : "ENTER COMMAND..."}
-          className="relative w-full bg-black/90 text-cyan-400 placeholder-cyan-800 border border-cyan-500/30 rounded-lg py-3 px-4 focus:outline-none focus:ring-1 focus:ring-cyan-400 font-mono shadow-inner tracking-wider"
+          placeholder={isLoading ? "Agents processing..." : "Enter directive..."}
+          className="w-full bg-zinc-950 text-zinc-100 placeholder-zinc-500 border border-zinc-800 rounded-md py-3 px-4 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 font-sans shadow-sm transition-all"
           autoFocus
         />
         {isLoading && (
-          <div className="absolute right-3 top-3.5">
-             <div className="animate-spin h-4 w-4 border-2 border-cyan-500 border-t-transparent rounded-full"></div>
+          <div className="absolute right-4 top-3.5">
+             <div className="animate-spin h-4 w-4 border-2 border-blue-500 border-t-transparent rounded-full"></div>
           </div>
         )}
       </div>

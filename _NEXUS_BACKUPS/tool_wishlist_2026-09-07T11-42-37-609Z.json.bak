@@ -1,0 +1,14 @@
+[
+    {
+        "timestamp": "9/2/2026, 2:30:21 PM",
+        "feature_name": "Close Internal UI Element",
+        "description": "User asked why I cannot close the chat window, indicating a need for a tool to manage or close specific UI elements of our own interface.",
+        "status": "PENDING_DEVELOPMENT"
+    },
+    {
+        "timestamp": "9/3/2026, 1:24:02 PM",
+        "feature_name": "mass_file_deletion",
+        "description": "The user wants me to delete all files within their social media assets folder. I currently lack a dedicated tool to mass delete or individually delete files within a specified directory.",
+        "status": "PENDING_DEVELOPMENT"
+    }
+]

@@ -3,15 +3,17 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
 import { UploadCloud, Maximize, Minimize, Scan } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 const HologramCanvas = ({ onAnalyzeModel }) => {
   const mountRef = useRef(null);
+  const { t } = useTranslation();
   const [isDragging, setIsDragging] = useState(false);
   const [modelLoaded, setModelLoaded] = useState(false);
   const [isExploded, setIsExploded] = useState(false);
-  const [shaderMode, setShaderMode] = useState('hologram'); // ⚡ DEFAULT TO HOLOGRAM
+  const [shaderMode, setShaderMode] = useState('realistic'); // ⚡ Clean professional default
 
-// ⚡ NEXUS PROTOCOL: Listen for Jarvis's direct neural overrides to the 3D Engine
+  // ⚡ NEXUS PROTOCOL: Listen for Jarvis's direct neural overrides to the 3D Engine
   useEffect(() => {
     const handleHologramControl = (e) => {
       const { explosion_state, shader_mode } = e.detail;
@@ -29,7 +31,7 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
 
     window.addEventListener('HOLOGRAM_CONTROL', handleHologramControl);
     return () => window.removeEventListener('HOLOGRAM_CONTROL', handleHologramControl);
-  }, [isExploded]); // Dependency array needs isExploded so the toggle knows the current state
+  }, [isExploded]);
 
   const sceneRef = useRef(null);
   const cameraRef = useRef(null);
@@ -39,10 +41,11 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
 
   useEffect(() => {
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x09090b); // Match zinc-950
     sceneRef.current = scene;
 
-    const gridHelper = new THREE.GridHelper(40, 80, 0x06b6d4, 0x06b6d4);
-    gridHelper.material.opacity = 0.15;
+    const gridHelper = new THREE.GridHelper(40, 80, 0x3f3f46, 0x27272a);
+    gridHelper.material.opacity = 0.5;
     gridHelper.material.transparent = true;
     gridHelper.position.y = -2;
     scene.add(gridHelper);
@@ -60,7 +63,7 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
     mountRef.current.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    // ⚡ ENHANCED STUDIO LIGHTING FOR METALLIC REFLECTIONS
+    // ⚡ STUDIO LIGHTING
     const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
     scene.add(ambientLight);
 
@@ -72,7 +75,7 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
     dirLight.position.set(5, 10, 7);
     scene.add(dirLight);
 
-    const backLight = new THREE.DirectionalLight(0x06b6d4, 3);
+    const backLight = new THREE.DirectionalLight(0x3b82f6, 2);
     backLight.position.set(-5, -5, -5);
     scene.add(backLight);
 
@@ -113,22 +116,21 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
         data.mesh.material = data.originalMaterial;
       } else if (shaderMode === 'hologram') {
         data.mesh.material = new THREE.MeshStandardMaterial({
-          color: 0x050505,
-          emissive: 0x06b6d4,
-          emissiveIntensity: 0.6,
+          color: 0x18181b,
+          emissive: 0x3b82f6,
+          emissiveIntensity: 0.4,
           transparent: true,
           opacity: 0.9,
           wireframe: false
         });
       } else if (shaderMode === 'wireframe') {
         data.mesh.material = new THREE.MeshBasicMaterial({
-          color: 0x06b6d4,
+          color: 0x3b82f6,
           wireframe: true,
           transparent: true,
-          opacity: 0.3
+          opacity: 0.5
         });
       }
-      // Force engine to recognize material swap
       data.mesh.material.needsUpdate = true;
     });
   }, [shaderMode, modelLoaded]);
@@ -140,7 +142,6 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
     const file = e.dataTransfer.files[0];
     if (!file) return;
 
-    // ⚡ 1. 3D MODEL LOADER (.glb / .gltf)
     if (file.name.endsWith('.glb') || file.name.endsWith('.gltf')) {
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -182,19 +183,16 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
           sceneRef.current.add(group);
           modelGroupRef.current = group;
           
-          setShaderMode('hologram');
+          setShaderMode('realistic');
           setModelLoaded(true);
           setIsExploded(false);
         });
       };
       reader.readAsArrayBuffer(file);
-    }
-
-    // ⚡ 2. 2D HOLOGRAPHIC BLUEPRINT PROJECTION (.png / .jpg / .jpeg / .webp)
-    else if (file.type.startsWith('image/')) {
+    } else if (file.type.startsWith('image/')) {
       const reader = new FileReader();
       reader.onload = (event) => {
-        const texture = new THREE.TextureLoader().load(event.target.result, (tex) => {
+        new THREE.TextureLoader().load(event.target.result, (tex) => {
           if (modelGroupRef.current) sceneRef.current.remove(modelGroupRef.current);
           meshDataRef.current = [];
 
@@ -250,54 +248,54 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
       <div ref={mountRef} className="w-full h-full" />
 
       {isDragging && (
-        <div className="absolute inset-0 bg-cyan-950/40 border-2 border-cyan-400 border-dashed flex flex-col items-center justify-center z-50 pointer-events-none">
-          <UploadCloud size={48} className="text-cyan-400 animate-bounce mb-2" />
-          <span className="text-cyan-400 font-bold tracking-widest uppercase">Drop 3D Model or Photo Schematic to Project</span>
+        <div className="absolute inset-0 bg-zinc-950/80 border-2 border-blue-500 border-dashed flex flex-col items-center justify-center z-50 pointer-events-none backdrop-blur-sm">
+          <UploadCloud size={48} className="text-blue-500 animate-bounce mb-3" />
+          <span className="text-zinc-100 font-semibold tracking-wide uppercase text-sm">{t('designer.drop', 'Drop 3D Model or Schematic to Project')}</span> {/* ⚡ TRANSLATED */}
         </div>
       )}
 
       {modelLoaded && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center space-x-4 bg-black/80 border border-cyan-900/50 p-2 rounded-lg backdrop-blur-sm z-40">
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center space-x-3 bg-zinc-900 border border-zinc-800 p-2 rounded-lg shadow-xl z-40">
           
-          <div className="flex items-center space-x-1 bg-black/50 p-1 rounded border border-cyan-900/30">
+          <div className="flex items-center space-x-1 bg-zinc-950 p-1 rounded border border-zinc-800">
             <button 
               onClick={() => setShaderMode('realistic')} 
-              className={`px-3 py-1.5 rounded text-[10px] uppercase tracking-widest font-bold transition-colors ${shaderMode === 'realistic' ? 'bg-cyan-500 text-black' : 'text-cyan-600 hover:text-cyan-300'}`}
+              className={`px-3 py-1.5 rounded text-[11px] uppercase font-semibold tracking-wider transition-colors ${shaderMode === 'realistic' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}`}
             >
-              Realistic
+              {t('designer.realistic', 'Realistic')} {/* ⚡ TRANSLATED */}
             </button>
             <button 
               onClick={() => setShaderMode('hologram')} 
-              className={`px-3 py-1.5 rounded text-[10px] uppercase tracking-widest font-bold transition-colors ${shaderMode === 'hologram' ? 'bg-cyan-500 text-black' : 'text-cyan-600 hover:text-cyan-300'}`}
+              className={`px-3 py-1.5 rounded text-[11px] uppercase font-semibold tracking-wider transition-colors ${shaderMode === 'hologram' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}`}
             >
-              Hologram
+              {t('designer.hologram', 'Hologram')} {/* ⚡ TRANSLATED */}
             </button>
             <button 
               onClick={() => setShaderMode('wireframe')} 
-              className={`px-3 py-1.5 rounded text-[10px] uppercase tracking-widest font-bold transition-colors ${shaderMode === 'wireframe' ? 'bg-cyan-500 text-black' : 'text-cyan-600 hover:text-cyan-300'}`}
+              className={`px-3 py-1.5 rounded text-[11px] uppercase font-semibold tracking-wider transition-colors ${shaderMode === 'wireframe' ? 'bg-zinc-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'}`}
             >
-              Wireframe
+              {t('designer.wireframe', 'Wireframe')} {/* ⚡ TRANSLATED */}
             </button>
           </div>
 
-          <div className="w-px h-6 bg-cyan-900/50"></div>
+          <div className="w-px h-6 bg-zinc-800"></div>
 
           <button 
             onClick={toggleExplosion}
-            className="flex items-center space-x-2 text-xs text-cyan-400 hover:text-cyan-200 hover:bg-cyan-900/30 px-3 py-1.5 rounded transition-all"
+            className="flex items-center space-x-2 text-[11px] text-zinc-300 hover:text-white hover:bg-zinc-800 px-3 py-2 rounded-md transition-all font-semibold uppercase tracking-wider"
           >
             {isExploded ? <Minimize size={14} /> : <Maximize size={14} />}
-            <span className="tracking-widest uppercase">{isExploded ? "Assemble" : "Explode"}</span>
+            <span>{isExploded ? t('designer.assemble', 'Assemble') : t('designer.explode', 'Explode')}</span> {/* ⚡ TRANSLATED */}
           </button>
 
-          <div className="w-px h-6 bg-cyan-900/50"></div>
+          <div className="w-px h-6 bg-zinc-800"></div>
 
           <button 
             onClick={captureAndAnalyze}
-            className="flex items-center space-x-2 text-xs text-black bg-cyan-500 hover:bg-cyan-400 px-3 py-1.5 rounded font-bold transition-all shadow-[0_0_15px_rgba(6,182,212,0.5)]"
+            className="flex items-center space-x-2 text-[11px] text-white bg-blue-600 hover:bg-blue-500 px-4 py-2 rounded-md font-bold tracking-wider uppercase transition-all shadow-sm"
           >
             <Scan size={14} />
-            <span className="tracking-widest uppercase">Analyze Model</span>
+            <span>{t('designer.analyze', 'Analyze Model')}</span> {/* ⚡ TRANSLATED */}
           </button>
           
         </div>

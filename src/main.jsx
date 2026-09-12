@@ -2,7 +2,8 @@ import 'regenerator-runtime/runtime';
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
-import { NexusProvider } from './context/NexusContext' // Rebranded import
+import { NexusProvider } from './context/NexusContext'
+import './i18n';
 import './index.css'
 
 ReactDOM.createRoot(document.getElementById('root')).render(

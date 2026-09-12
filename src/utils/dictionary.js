@@ -81,6 +81,20 @@ export const systemDictionary = {
       type: "system", 
       path: "OPEN_SOLVER", 
       response: "Initializing Global Problem Solver matrix." 
+    },
+    { 
+      command: "open world nexus", 
+      action: "Execute Command: SYSTEM >> WORLD NEXUS", 
+      type: "system", 
+      path: "OPEN_WORLD_NEXUS", 
+      response: "Initializing Global Topography Grid. Welcome to World Nexus." 
+    },
+    { 
+      command: "open app builder", 
+      action: "Execute Command: SYSTEM >> APP BUILDER", 
+      type: "system", 
+      path: "OPEN_APP_BUILDER", 
+      response: "Initializing App Builder." 
     }
   ]
 };

@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronsUp, Power, RefreshCw, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart } from 'lucide-react';
+import { ChevronsUp, Power, RefreshCw, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart, Code, Map, Grid, Send, Box, Target, Shield } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNexus } from '../context/NexusContext';
+import { useTranslation } from 'react-i18next';
 
 const NexusHUD = ({ onCommand, onReplayTour }) => { 
   const nexus = useNexus();
+  const { t } = useTranslation();
   
   const { 
     isListening = true, 
@@ -36,7 +38,7 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
 
   const containerRef = useRef(null);
 
-  // ⚡ CLOCK ENGINE: Ticks every 1 second
+  // ⚡ CLOCK ENGINE
   useEffect(() => {
       const timer = setInterval(() => {
           setTime(new Date().toLocaleTimeString());
@@ -44,22 +46,20 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
       return () => clearInterval(timer);
   }, []);
 
-  // ⚡ QUOTA ENGINE: Tracks usage and resets at midnight
+  // ⚡ QUOTA ENGINE
   useEffect(() => {
-      const MAX_SECONDS = 3600; // 1 Hour of free Live Bridge per day
+      const MAX_SECONDS = 3600; 
       
       const updateQuota = () => {
           const today = new Date().toDateString();
           const savedDate = localStorage.getItem('nexus_quota_date');
           let used = parseInt(localStorage.getItem('nexus_quota_used') || '0', 10);
 
-          // Reset if it's a new day
           if (savedDate !== today) {
               used = 0;
               localStorage.setItem('nexus_quota_date', today);
           }
 
-          // Drain battery if Live Bridge is active
           if (isLiveConnected) {
               used += 1;
               localStorage.setItem('nexus_quota_used', used.toString());
@@ -72,7 +72,7 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
       updateQuota(); 
       let interval = null;
       if (isLiveConnected) {
-          interval = setInterval(updateQuota, 1000); // Tick every second
+          interval = setInterval(updateQuota, 1000); 
       }
       return () => { if (interval) clearInterval(interval); };
   }, [isLiveConnected]);
@@ -84,25 +84,47 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
   const SUB_INNER_RADIUS = 260; 
   const SUB_OUTER_RADIUS = 310; 
 
+  // ⚡ THE UPDATED RADIAL MENU: DYNAMICALLY TRANSLATED
   const SECTORS = [
-    { id: 'SYSTEM', label: 'SYSTEM', subItems: [{ label: 'REBOOT', icon: RefreshCw, action: 'SYS_REBOOT' }, { label: 'OFF', icon: Power, action: 'SYS_OFF' }] },    
-    { id: 'UTILITY', label: 'UTILITY', subItems: [{ label: 'EMAIL', icon: Mail, action: 'OPEN_EMAIL' }, { label: 'WEB', icon: Globe, action: 'OPEN_WEB' }] },   
-    { id: 'MEDIA', label: 'MEDIA', subItems: [{ label: 'PLAY', icon: Play, action: 'MEDIA_PLAY' }, { label: 'PAUSE', icon: Pause, action: 'MEDIA_PAUSE' }] },      
-    { id: 'NETWORK', label: 'NETWORK', subItems: [{ label: 'WIFI', icon: Wifi, action: 'TOGGLE_WIFI' }, { label: 'BT', icon: Bluetooth, action: 'OPEN_BLUETOOTH' }] },    
-    { id: 'SECURITY', label: 'SECURITY', subItems: [{ label: 'LOCK', icon: Lock, action: 'SYS_LOCK' }, { label: 'VISION', icon: Eye, action: 'OPEN_VISION' }] },    
+    { id: 'SYSTEM', label: 'SYSTEM', subItems: [
+      { label: 'REBOOT', icon: RefreshCw, action: 'SYS_REBOOT' }, 
+      { label: 'OFF', icon: Power, action: 'SYS_OFF' },
+      { label: 'SLEEP', icon: Moon, action: 'SYS_SLEEP' }
+    ]},    
+    { id: 'ENGINE', label: 'ENGINE', subItems: [
+      { label: 'APP FORGE', icon: Code, action: 'OPEN_APP_BUILDER' }, 
+      { label: t('hud.designer'), icon: Box, action: 'OPEN_DESIGNER' },
+      { label: t('hud.anti_virus'), icon: Shield, action: 'OPEN_AV' }
+    ]},   
+    { id: 'COMMS', label: 'COMMS', subItems: [
+      { label: 'EMAIL', icon: Mail, action: 'OPEN_EMAIL' }, 
+      { label: 'AIRLOCK', icon: Send, action: 'OPEN_APPROVAL_AIRLOCK' }
+    ]},      
+    { id: 'NETWORK', label: 'NETWORK', subItems: [
+      { label: 'WIFI', icon: Wifi, action: 'TOGGLE_WIFI' }, 
+      { label: 'BT', icon: Bluetooth, action: 'OPEN_BLUETOOTH' }, 
+      { label: t('hud.world_nexus'), icon: Map, action: 'OPEN_WORLD_NEXUS' } 
+    ]},    
+    { id: 'SECURITY', label: 'SECURITY', subItems: [
+      { label: 'LOCK', icon: Lock, action: 'SYS_LOCK' }, 
+      { label: 'VISION', icon: Eye, action: 'OPEN_VISION' }
+    ]},    
     { id: 'DATABASE', label: 'DATABASE', subItems: [
-        { label: 'VAULT', icon: Folder, action: 'OPEN_VAULT' }, 
-        // ⚡ NEW: Problem Solver integration replaces the old FACTORY
-        { label: 'SOLVE', icon: Globe, action: 'OPEN_SOLVER' },
+        { label: t('hud.vault'), icon: Folder, action: 'OPEN_VAULT' }, 
+        { label: t('hud.logs'), icon: Database, action: 'OPEN_LOGS' },
         { label: 'TERM', icon: Terminal, action: 'OPEN_TERMINAL' }, 
         { label: 'CLEAN', icon: Trash2, action: 'SYS_CLEAN' }
     ]},    
-    { id: 'SETTINGS', label: 'SETTINGS', subItems: [
-        { label: 'DICT', icon: Book, action: 'OPEN_DICTIONARY' }, 
-        { label: 'CONFIG', icon: Settings, action: 'OPEN_SETTINGS' },
-        { label: 'HELP', icon: HelpCircle, action: 'TOGGLE_HELP' }
+    { id: 'CIVIC', label: 'CIVIC', subItems: [
+        { label: t('hud.problem_solver'), icon: Target, action: 'OPEN_SOLVER' },
+        { label: t('hud.calendar'), icon: Calendar, action: 'OPEN_CALENDAR' },
+        { label: 'WEB', icon: Globe, action: 'OPEN_WEB' }
     ]},    
-    { id: 'POWER', label: 'POWER', subItems: [{ label: 'SLEEP', icon: Moon, action: 'SYS_SLEEP' }, { label: 'BOOST', icon: Zap, action: 'SYS_BOOST' }] }
+    { id: 'SETTINGS', label: 'SETTINGS', subItems: [
+        { label: t('hud.dictionary'), icon: Book, action: 'OPEN_DICTIONARY' }, 
+        { label: t('hud.settings'), icon: Settings, action: 'OPEN_SETTINGS' },
+        { label: 'HELP', icon: HelpCircle, action: 'TOGGLE_HELP' }
+    ]}
   ];
 
   const handleMouseMove = (e) => {
@@ -162,7 +184,6 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
     return () => clearInterval(interval);
   }, []);
 
-  // ⚡ THE MILITARY-GRADE IGNITION SWITCH (Menu Only)
   const toggleSystem = () => {
     setIsOpen(!isOpen);
     if (isOpen) {
@@ -376,7 +397,6 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
       {/* ⚡ CENTRAL REACTOR CORE */}
       <div id="reactor-core" data-solid="true" className="relative z-10 cursor-pointer group" onClick={toggleSystem}>
         
-        {/* ⚡ UPDATED: The Spinning Outer Ring (Now Supercharged Cyan) */}
         <div 
           className={`absolute inset-0 border-[8px] border-r-transparent border-l-transparent rounded-full w-72 h-72 -m-12 transition-all duration-500
             ${isLiveConnected 
@@ -385,7 +405,6 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
           style={{ transform: `rotate(${rotation}deg)` }}
         ></div>
 
-        {/* ⚡ UPDATED: The Segmented Quota Battery (Now Cyan) */}
         <div className="absolute inset-0 -m-12 w-72 h-72 pointer-events-none z-0">
             <svg width="288" height="288" className="overflow-visible">
                 {[...Array(10)].map((_, i) => {
@@ -453,7 +472,6 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
               {time}
             </div>
 
-            {/* ⚡ UPDATED: LIVE BRIDGE TOGGLE BUTTON */}
             <button 
                 onClick={(e) => {
                     e.stopPropagation();
@@ -469,7 +487,6 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
             </button>
         </div>
 
-        {/* ⚡ RELOCATED TELEMETRY */}
         <AnimatePresence>
           {isLiveConnected && (
             <motion.div 

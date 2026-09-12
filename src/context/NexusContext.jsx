@@ -391,6 +391,10 @@ export const NexusProvider = ({ children }) => {
           else if (mode === 'FACTORY' || mode === 'DESIGNER_MODULE') setActiveMode('DESIGNER_MODULE');
           else if (mode === 'HOME') setActiveMode('HOME');
           else if (mode === 'CHAT' || mode === 'WAR_ROOM') setActiveMode('CHAT'); 
+          // ⚡ THE NEW FIREWALL EXEMPTIONS ⚡
+          else if (mode === 'PROBLEM_SOLVER') setActiveMode('PROBLEM_SOLVER');
+          else if (mode === 'WORLD_NEXUS') setActiveMode('WORLD_NEXUS');
+          else if (mode === 'APP_BUILDER') setActiveMode('APP_BUILDER');
       };
       
       window.addEventListener('SWITCH_NEXUS_MODE', handleModeSwitch);

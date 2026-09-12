@@ -1,0 +1,83 @@
+=============================================================================
+NEXUS AI: STANDARD OPERATING PROCEDURE (SOP)
+PROTOCOL: ADDING A NEW FULL-SCREEN UI MODULE / CANVAS
+=============================================================================
+
+When creating a new UI interface (e.g., App Builder, Canvas, Hub) for Nexus AI, the system MUST be updated in the following 5 precise architectural steps to ensure the Voice Agent, Context Firewall, and React Router all stay perfectly synchronized.
+
+STEP 1: THE COMPONENT CREATION (src/components/NewModule.jsx)
+-----------------------------------------------------------------------------
+1. Create the physical React component file.
+2. It MUST accept an `onClose` prop (e.g., `const NewModule = ({ onClose }) => { ... }`).
+3. Include an exit button inside the component that triggers the `onClose()` function to prevent the user from being trapped in the UI.
+
+STEP 2: THE DICTIONARY REGISTRATION (src/utils/dictionary.js)
+-----------------------------------------------------------------------------
+1. Locate the `systemDictionary.shell` array.
+2. Add a new command object to map natural language to an internal path.
+   Example:
+   { 
+      command: "open genesis canvas", 
+      action: "Execute Command: SYSTEM >> GENESIS CANVAS", 
+      type: "system", 
+      path: "OPEN_GENESIS_CANVAS", 
+      response: "Initializing Genesis App Forge." 
+   }
+
+STEP 3: THE CONTEXT FIREWALL (src/context/NexusContext.jsx)
+-----------------------------------------------------------------------------
+1. Locate the `handleModeSwitch` function inside the `useEffect` at the bottom of the file.
+2. Add an `else if` statement to whitelist the new mode so the Context Provider allows the UI state to transition.
+   Example:
+   else if (mode === 'GENESIS_CANVAS') setActiveMode('GENESIS_CANVAS');
+
+STEP 4: THE NEURAL BRIDGE AUTHORIZATION (src/hooks/useLiveBridge.js)
+-----------------------------------------------------------------------------
+You must update TWO separate locations in this file:
+
+PART A (The Prompt/Tool Definition): 
+1. Locate the `TOGGLE_NEXUS_UI` tool inside the `tools` array of the `setupMessage`.
+2. Add the new UI alias to the comma-separated list inside the `description` string so the AI knows it is authorized to open it.
+   Example: "...'airlock', 'telemetry', 'solver', 'world_nexus', 'genesis_canvas'."
+
+PART B (The Execution Router):
+1. Locate the `else if (name === 'TOGGLE_NEXUS_UI')` block down in the execution handlers.
+2. Add a routing rule to translate the AI's alias into a `SWITCH_NEXUS_MODE` dispatch.
+   Example:
+   else if (targetUI === 'genesis_canvas') {
+       window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'GENESIS_CANVAS' }));
+   }
+
+STEP 5: THE VISUAL RENDERER (src/App.jsx)
+-----------------------------------------------------------------------------
+You must update THREE separate locations in this file:
+
+1. IMPORT: At the top of the file, import the new component.
+   Example: `import GenesisCanvas from './components/GenesisCanvas';`
+
+2. BLUR STATE: Locate the `isModalOpen` boolean variable. Add the new state to the condition so the background properly blurs.
+   Example: `|| activeMode === 'GENESIS_CANVAS'`
+
+3. ROUTER: Locate the `handleHudCommand` function. Add the Dictionary path (from Step 2) to trigger the `activeMode`.
+   Example: `else if (cmd === 'OPEN_GENESIS_CANVAS') setActiveMode('GENESIS_CANVAS');`
+
+4. RENDER BLOCK: Locate the `<AnimatePresence>` block in the return statement. Add the conditional rendering block.
+   Example:
+   {activeMode === 'GENESIS_CANVAS' && (
+       <div data-solid="true" className="pointer-events-auto absolute inset-0 z-[200] flex items-center justify-center bg-black/90 backdrop-blur-md">
+           <ErrorBoundary>
+               <GenesisCanvas onClose={() => setActiveMode('HOME')} />
+           </ErrorBoundary>
+       </div>
+   )}
+
+STEP 6: THE HUD INTEGRATION (src/components/NexusHUD.jsx)
+-----------------------------------------------------------------------------
+1. Import the appropriate icon from 'lucide-react' at the top of the file.
+2. Locate the `SECTORS` array that defines the circular holographic menu.
+3. Choose the most logical sector (e.g., UTILITY, DATABASE, SETTINGS) and add the new UI object into its `subItems` array.
+   Example: { label: 'BUILD', icon: Code, action: 'OPEN_APP_BUILDER' }
+
+=============================================================================
+END OF PROTOCOL
+=============================================================================

@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import path from 'path'; // 🟢 THIS WAS MISSING
+import path from 'path';
 
 export default defineConfig({
   base: './', // Ensures relative paths for Electron

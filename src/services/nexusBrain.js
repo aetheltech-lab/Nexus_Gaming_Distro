@@ -23,6 +23,25 @@ export const sendToBrain = async (
     COMMANDS YOU KNOW:
     { "action": "set_mode", "value": "HOME" | "OPS" | "AI" }
     { "action": "set_compact", "value": true | false }
+    { 
+      "action": "run-browser-action", 
+      "parameters": { 
+        "headless": true, 
+        "actions": [ 
+           { "type": "goto", "url": "https://example.com" }, 
+           { "type": "type", "selector": "#user", "text": "admin" },
+           { "type": "press", "key": "Enter", "waitForNavigation": true },
+           { "type": "wait", "ms": 2000 },
+           { "type": "click", "selector": "#btn", "waitForNavigation": true },
+           { "type": "scroll", "distance": 800 },
+           { "type": "hover", "selector": ".menu-item" },
+           { "type": "select", "selector": "#dropdown", "value": "option1" },
+           { "type": "evaluate", "script": "document.title", "key": "page_title" },
+           { "type": "extract", "selector": ".data", "key": "info" },
+           { "type": "screenshot", "fullPage": true, "key": "evidence" }
+        ] 
+      } 
+    }
     
     If the user just asks a question, reply with text only. Do NOT change the mode.
   `;

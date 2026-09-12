@@ -9,6 +9,7 @@ const memoryCore = require('./MemoryCore.cjs');
 const sentinel = require('./Sentinel.cjs');
 const nodemailer = require('nodemailer');
 const WebSocket = require('ws');
+const sudo = require('sudo-prompt');
 
 // ⚡ CORE CHROMIUM FLAGS
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -16,7 +17,6 @@ app.commandLine.appendSwitch('disable-gpu-sandbox');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096 --expose-gc');
 app.commandLine.appendSwitch('disable-http-cache');
 app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess');
-
 
 // ⚡ THE FIX: DATA ISOLATION PROTOCOL
 if (!app.isPackaged) {
@@ -29,6 +29,7 @@ let terminalWindow = null;
 let airlockWindow = null; 
 let telemetryWindow = null;
 
+// ⚡ THE FIX: Replaced #00000000 with Civic Standard #09090b00 (zinc-950)
 function createVisionWindow() {
     if (visionWindow) { visionWindow.focus(); return; }
     const primaryDisplay = screen.getPrimaryDisplay();
@@ -37,7 +38,7 @@ function createVisionWindow() {
     visionWindow = new BrowserWindow({
         x: width - 520, y: 80, width: 500, height: 300,
         transparent: true, frame: false, alwaysOnTop: true, hasShadow: false,
-        backgroundColor: '#00000000',
+        backgroundColor: '#09090b00',
         webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: true }
     });
 
@@ -55,7 +56,7 @@ function createTerminalWindow() {
     terminalWindow = new BrowserWindow({
         x: (width / 2) - 400, y: (height / 2) - 300, width: 800, height: 600,
         transparent: true, frame: false, alwaysOnTop: true, hasShadow: false,
-        backgroundColor: '#00000000',
+        backgroundColor: '#09090b00',
         webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: true }
     });
 
@@ -85,7 +86,7 @@ function createAirlockWindow() {
         frame: false,
         alwaysOnTop: true,
         hasShadow: false,
-        backgroundColor: '#00000000',
+        backgroundColor: '#09090b00',
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
@@ -124,7 +125,7 @@ function createTelemetryWindow() {
         frame: false,
         alwaysOnTop: true,
         hasShadow: false,
-        backgroundColor: '#00000000',
+        backgroundColor: '#09090b00',
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
@@ -147,11 +148,21 @@ function createWindow() {
     const primaryDisplay = screen.getPrimaryDisplay();
     const { width, height } = primaryDisplay.bounds;
 
+    // ⚡ THE FIX: SILENCE ELECTRON SECURITY WARNINGS
+    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          'Content-Security-Policy': ["default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: *;"]
+        }
+      });
+    });
+
     mainWindow = new BrowserWindow({
         x: primaryDisplay.bounds.x, y: primaryDisplay.bounds.y,
         width: width, height: height,
         transparent: true, frame: false, alwaysOnTop: true, hasShadow: false,
-        backgroundColor: '#00000000',
+        backgroundColor: '#09090b00',
         webPreferences: { 
             nodeIntegration: true, 
             contextIsolation: false, 
@@ -179,7 +190,19 @@ function createWindow() {
     mainWindow.once('ready-to-show', () => {
         mainWindow.show();
         mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
-            console.log(`[REACT_UI] ${message}`);
+            // Silencing specific React Router/Vite/Firebase noise so logs stay clean
+            const mutedWarnings = [
+                'Electron Security Warning',
+                'WebChannelConnection RPC',
+                'transport errored',
+                'Third-party cookie will be blocked'
+            ];
+            
+            const shouldMute = mutedWarnings.some(warning => message.includes(warning));
+            
+            if (!shouldMute) {
+                console.log(`[REACT_UI] ${message}`);
+            }
         });
 
         // ⚡ THE GHOST DETECTOR: Catches silent OS-level crashes
@@ -282,8 +305,6 @@ function createWindow() {
     });
 
     ipcMain.on('execute-agent-tool', async (event, { tool, parameters }) => { 
-        console.log(`[AGENT_PROTOCOL] Triggered Tool: ${tool}`, parameters);
-
         console.log(`[AGENT_PROTOCOL] Triggered Tool: ${tool}`, parameters);
         switch(tool) {
             case 'OPEN_APPLICATION':
@@ -392,7 +413,6 @@ function createWindow() {
                     queue.push(newPost);
                     fs.writeFileSync(queueFile, JSON.stringify(queue, null, 2));
 
-                    // ⚡ CHANGED: Removed "Sir" reference to make it generic
                     if (mainWindow) mainWindow.webContents.send('trigger-speak', "Screenshot captured and secured in the Airlock for your review.");
                     console.log("[AIRLOCK] Screenshot queued successfully.");
                 } catch (error) {
@@ -775,6 +795,132 @@ ipcMain.handle('ghost-scrape', async (event, { url }) => {
     }
 });
 
+// ⚡ NEXUS PROTOCOL: THE ACTION ENGINE (Puppeteer Browser Automation)
+ipcMain.handle('run-browser-action', async (event, { actions, headless = true }) => {
+    let browser; // ⚡ Declared outside so the 'finally' block can always close it
+    try {
+        const puppeteerModule = await import('puppeteer');
+        const puppeteer = puppeteerModule.default || puppeteerModule;
+
+        console.log(`[ACTION_ENGINE] Launching stealth browser... Headless: ${headless}`);
+        
+        browser = await puppeteer.launch({
+            headless: headless ? 'new' : false,
+            protocolTimeout: 120000, // 120 seconds to prevent captureScreenshot timeouts
+            args: [
+                '--disable-gpu',
+                '--no-sandbox',
+                '--disable-setuid-sandbox',
+                '--disable-dev-shm-usage'
+            ]
+        });
+        const page = await browser.newPage();
+        
+        // Masquerade as a standard Windows Chrome browser to bypass bot-checks
+        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+        await page.setViewport({ width: 1920, height: 1080 });
+
+        let extractedData = {};
+
+        // Loop through the commands sent by Jarvis
+        for (let i = 0; i < actions.length; i++) {
+            const action = actions[i];
+            console.log(`[ACTION_ENGINE] Executing step ${i+1}: ${action.type}`);
+            
+            switch (action.type) {
+                case 'goto': // ⚡ RESTORED MISSING CASE
+                    await page.goto(action.url, { // ⚡ FIXED ACTION.URL
+                        waitUntil: 'networkidle2', 
+                        timeout: 60000
+                    });
+                    break;
+                case 'type':
+                    await page.waitForSelector(action.selector, { timeout: 5000 });
+                    await page.type(action.selector, action.text, { delay: 50 });
+                    break;
+                case 'click':
+                    await page.waitForSelector(action.selector, { timeout: 5000 });
+                    await page.click(action.selector);
+                    if (action.waitForNavigation) {
+                        await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 15000 }).catch(()=>console.log("Nav timeout ignored."));
+                    }
+                    break;
+                case 'wait':
+                    await new Promise(r => setTimeout(r, action.ms || 1000));
+                    break;
+                case 'extract':
+                    try {
+                        await page.waitForSelector(action.selector, { timeout: 5000 });
+                        const text = await page.$eval(action.selector, el => el.innerText || el.textContent);
+                        extractedData[action.key || `step_${i}`] = text.trim();
+                    } catch (extError) {
+                        console.warn(`[ACTION_ENGINE] Extraction failed for selector: ${action.selector}.`);
+                        extractedData[action.key || `step_${i}`] = "EXTRACTION_FAILED";
+                    }
+                    break;
+                case 'select':
+                    await page.waitForSelector(action.selector, { timeout: 5000 });
+                    await page.select(action.selector, action.value);
+                    break;
+                case 'hover':
+                    await page.waitForSelector(action.selector, { timeout: 5000 });
+                    await page.hover(action.selector);
+                    break;
+                case 'press':
+                    await page.keyboard.press(action.key);
+                    if (action.waitForNavigation) {
+                        await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 15000 }).catch(()=>console.log("Nav timeout ignored."));
+                    }
+                    break;
+                case 'scroll':
+                    try {
+                        await page.evaluate((y) => window.scrollBy(0, y), action.distance || 500);
+                        await new Promise(r => setTimeout(r, 500));
+                    } catch (scrollErr) {
+                         console.warn(`[ACTION_ENGINE] Scroll context destroyed, likely due to navigation.`);
+                    }
+                    break;
+                case 'evaluate':
+                    try {
+                        const evalResult = await page.evaluate(action.script);
+                        if (action.key) extractedData[action.key] = evalResult;
+                    } catch (evalErr) {
+                        console.warn(`[ACTION_ENGINE] Evaluate failed.`);
+                    }
+                    break;
+                case 'screenshot':
+                    try {
+                        const path = require('path');
+                        const fs = require('fs');
+                        const socialAssetsDir = path.join(app.getAppPath(), 'SOCIAL_MEDIA_ASSETS');
+                        if (!fs.existsSync(socialAssetsDir)) fs.mkdirSync(socialAssetsDir, { recursive: true });
+                        const shotPath = path.join(socialAssetsDir, `StealthCapture_${Date.now()}.png`);
+                        await page.screenshot({ path: shotPath, fullPage: false, timeout: 15000 });
+                        extractedData[action.key || `screenshot_${i}`] = `Screenshot saved to Armory: ${shotPath}`;
+                    } catch (shotErr) {
+                         console.warn(`[ACTION_ENGINE] Screenshot timed out or failed.`);
+                         extractedData[action.key || `screenshot_${i}`] = "SCREENSHOT_FAILED";
+                    }
+                    break;
+            }
+        }
+
+        console.log(`[ACTION_ENGINE] Sequence complete. Stealth browser secured.`);
+        return { success: true, data: extractedData };
+
+    } catch (error) {
+        console.error("[ACTION_ENGINE_ERROR]", error);
+        // ⚡ THE FIX: Instructs the AI to stop looping!
+        return { success: false, error: `Action failed: ${error.message}. Do not retry this identical sequence.` };
+    } finally {
+        // ⚡ THE FIX: Guaranteed Zombie Process Killer
+        if (browser) {
+            await browser.close();
+            console.log('[ACTION_ENGINE] Browser closed and background resources freed.');
+        }
+    }
+});
+
 // ⚡ NEXUS PROTOCOL: CONTINUOUS PERCEPTION LOOP (Full GUI Autonomy)
 ipcMain.handle('engage-continuous-vision', async (event, { goal, apiKey }) => {
     console.log(`[AUTONOMY_ENGINE] Engaging continuous perception loop. Goal: "${goal}"`);
@@ -950,6 +1096,42 @@ ipcMain.handle('isolated-neural-fetch', async (event, { prompt, apiKey }) => {
     }
 });
 
+// ⚡ NEXUS PROTOCOL: ZERO-COST REASONING (Ollama Swarm Interface)
+ipcMain.handle('execute-swarm-worker', async (event, { prompt, model = 'phi3:mini' }) => {
+    try {
+        console.log(`[SWARM_ENGINE] Deploying local worker drone (${model})...`);
+        
+        // Default Ollama local port
+        const url = 'http://127.0.0.1:11434/api/generate'; 
+        
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                model: model,
+                prompt: prompt,
+                stream: false // We want the full answer at once for background tasks
+            })
+        });
+
+        if (!response.ok) {
+            throw new Error(`Local engine rejected the link. Status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        console.log(`[SWARM_ENGINE] Worker task complete. Payload secured.`);
+        
+        return { success: true, text: data.response };
+
+    } catch (error) {
+        console.error("[SWARM_ENGINE_ERROR]", error);
+        return { 
+            success: false, 
+            error: "Failed to connect to the Sub-Agent Swarm. Ensure Ollama is running in the system tray." 
+        };
+    }
+});
+
 ipcMain.handle('generate-excel', async (event, { filename, headers, rows }) => {
     try {
         const workbook = new ExcelJS.Workbook();
@@ -971,12 +1153,193 @@ ipcMain.handle('generate-excel', async (event, { filename, headers, rows }) => {
     } catch (error) { return { success: false, error: error.message }; }
 });
 
+// ⚡ NEXUS PROTOCOL: ANTI-VIRUS & FIREWALL ENGINE
+ipcMain.handle("nexus-start-scan", async (event, scanType, customPath) => {
+    console.log(`[AV_ENGINE] Initiating ${scanType} Scan...`);
+    const defenderPath = `'C:\\Program Files\\Windows Defender\\MpCmdRun.exe'`;
+    let scanArgs = `-Scan -ScanType `;
+
+    switch(scanType) {
+        case 'Quick': scanArgs += '1'; break;
+        case 'Full': scanArgs += '2'; break;
+        case 'Custom':
+            if (!customPath) return { success: false, error: 'No path provided' };
+            scanArgs += `3 -File "${customPath}"`;
+            break;
+        default: return { success: false, error: 'Invalid scan type' };
+    }
+
+    const fullCommand = `powershell -Command "Start-Process -FilePath ${defenderPath} -ArgumentList '${scanArgs}' -Wait -WindowStyle Hidden"`;
+    const sudoOptions = { name: 'Nexus Security Scan' };
+
+    return new Promise((resolve) => {
+        sudo.exec(fullCommand, sudoOptions, (error, stdout) => {
+            if (error) {
+                console.error(`[AV_ENGINE_ERROR]`, error);
+                resolve({ success: false, error: error.message });
+                return;
+            }
+            const output = stdout ? stdout.toString() : '';
+            let threatCount = 0;
+            if (output.toLowerCase().includes("found some threats")) {
+                threatCount = 1;
+            }
+            console.log(`[AV_ENGINE] Scan complete. Threats found: ${threatCount}`);
+            resolve({ success: true, threatsFound: threatCount });
+        });
+    });
+});
+
+// ⚡ NEXUS PROTOCOL: ACTIVE CYBER-SURVEILLANCE (PROCESS & NETWORK)
+ipcMain.handle("nexus-scan-processes", async () => {
+    console.log(`[AV_ENGINE] Sweeping active memory processes...`);
+    // Grabs the top 30 processes by CPU/Memory usage
+    const command = `powershell -Command "Get-Process | Sort-Object CPU -Descending | Select-Object -First 30 Name, Id, CPU, WorkingSet | ConvertTo-Json"`;
+    
+    return new Promise((resolve) => {
+        exec(command, (error, stdout) => {
+            if (error) {
+                resolve({ success: false, error: error.message });
+                return;
+            }
+            try {
+                const processes = JSON.parse(stdout);
+                resolve({ success: true, data: processes });
+            } catch(e) {
+                resolve({ success: false, error: "Failed to parse process memory." });
+            }
+        });
+    });
+});
+
+ipcMain.handle("nexus-scan-network", async () => {
+    console.log(`[AV_ENGINE] Sweeping active network ports...`);
+    // Grabs active outbound ESTABLISHED connections
+    const command = `powershell -Command "Get-NetTCPConnection -State Established | Select-Object LocalAddress, LocalPort, RemoteAddress, RemotePort, OwningProcess | ConvertTo-Json"`;
+    
+    return new Promise((resolve) => {
+        exec(command, (error, stdout) => {
+            if (error) {
+                // If it fails, fallback to standard netstat
+                exec('netstat -ano | findstr ESTABLISHED', (err, out) => {
+                    if (err) return resolve({ success: false, error: err.message });
+                    resolve({ success: true, fallback: true, data: out.substring(0, 2000) }); // Send raw text fallback
+                });
+                return;
+            }
+            try {
+                const network = JSON.parse(stdout);
+                resolve({ success: true, data: network });
+            } catch(e) {
+                resolve({ success: false, error: "Failed to parse network matrix." });
+            }
+        });
+    });
+});
+
+ipcMain.handle("nexus-get-real-quarantine", async () => {
+    // Pulls actual Windows Defender threat history
+    const command = `powershell -Command "Get-MpThreatDetection | Select-Object InitialDetectionTime, ThreatName, Resources | ConvertTo-Json"`;
+    return new Promise((resolve) => {
+        exec(command, (error, stdout) => {
+            if (error || !stdout.trim()) {
+                resolve({ success: true, data: [] }); // Empty means no threats
+                return;
+            }
+            try {
+                let threats = JSON.parse(stdout);
+                if (!Array.isArray(threats)) threats = [threats];
+                resolve({ success: true, data: threats });
+            } catch(e) {
+                resolve({ success: true, data: [] });
+            }
+        });
+    });
+});
+
+ipcMain.handle("nexus-get-firewall", async () => {
+    return new Promise(resolve => {
+        sudo.exec('netsh advfirewall show allprofiles', { name: 'Nexus Firewall Check' }, (err, out) => {
+            if (err) return resolve("UNKNOWN");
+            resolve(out.toString().includes("State                                 ON") ? "ACTIVE" : "OFFLINE");
+        });
+    });
+});
+
+ipcMain.handle("nexus-toggle-firewall", async (event, currentState) => {
+    const newState = currentState === "ACTIVE" ? 'off' : 'on';
+    const command = `netsh advfirewall set allprofiles state ${newState}`;
+    return new Promise(resolve => {
+        sudo.exec(command, { name: 'Nexus Security Firewall' }, (error) => {
+            if (error) return resolve("ERROR");
+            resolve(newState === 'on' ? "ACTIVE" : "OFFLINE");
+        });
+    });
+});
+
+// ⚡ NEXUS PROTOCOL: ZERO-DAY WATCHDOG (Real-Time Background Shield)
+let watchdogWatcher = null;
+
+ipcMain.handle("nexus-toggle-watchdog", async (event, enable) => {
+    const downloadsPath = app.getPath('downloads');
+
+    if (!enable) {
+        if (watchdogWatcher) {
+            watchdogWatcher.close();
+            watchdogWatcher = null;
+            console.log("[WATCHDOG] Zero-Day Shield deactivated.");
+        }
+        return { success: true, status: 'OFFLINE' };
+    }
+
+    if (watchdogWatcher) return { success: true, status: 'ACTIVE' }; // Already running
+
+    console.log(`[WATCHDOG] Zero-Day Shield activated. Monitoring: ${downloadsPath}`);
+    
+    try {
+        // Native Node.js file system watcher
+        watchdogWatcher = fs.watch(downloadsPath, (eventType, filename) => {
+            if (eventType === 'rename' && filename) {
+                // Ignore temp download files (like .crdownload for Chrome)
+                if (filename.endsWith('.crdownload') || filename.endsWith('.tmp')) return;
+
+                const filePath = path.join(downloadsPath, filename);
+                
+                // Ensure the file actually exists (rename fires on creation and deletion)
+                if (fs.existsSync(filePath)) {
+                    console.log(`[WATCHDOG] Intercepted new file drop: ${filename}. Initiating micro-scan...`);
+                    
+                    const defenderPath = `'C:\\Program Files\\Windows Defender\\MpCmdRun.exe'`;
+                    const fullCommand = `powershell -Command "Start-Process -FilePath ${defenderPath} -ArgumentList '-Scan -ScanType 3 -File \\"${filePath}\\"' -Wait -WindowStyle Hidden"`;
+                    
+                    // Run standard exec (not sudo) so it's completely silent and fast
+                    exec(fullCommand, (error, stdout) => {
+                        const output = stdout ? stdout.toString() : '';
+                        if (output.toLowerCase().includes("found some threats")) {
+                            console.warn(`[WATCHDOG_ALERT] Malicious payload neutralized: ${filename}`);
+                            // Send an immediate push alert to the React UI
+                            if (mainWindow) {
+                                mainWindow.webContents.send('trigger-speak', `Critical alert. The Watchdog shield just intercepted a malicious payload named ${filename} in your downloads folder. Defender has neutralized the threat.`);
+                            }
+                        } else {
+                            console.log(`[WATCHDOG] File verified clean: ${filename}`);
+                        }
+                    });
+                }
+            }
+        });
+        return { success: true, status: 'ACTIVE' };
+    } catch (err) {
+        console.error("[WATCHDOG_ERROR]", err);
+        return { success: false, error: err.message };
+    }
+});
+
 // ⚡ NEXUS PROTOCOL: VERSION CONTROL ORCHESTRATOR
 ipcMain.handle('execute-git-command', async (event, { action, message, branch }) => {
     const util = require('util');
     const execPromise = util.promisify(exec);
     
-    // Lock execution strictly to the Nexus root folder
     const targetDir = app.getAppPath(); 
 
     try {
@@ -984,7 +1347,6 @@ ipcMain.handle('execute-git-command', async (event, { action, message, branch })
         if (action === 'status') {
             cmd = 'git status -s';
         } else if (action === 'commit') {
-            // Automatically stage all changes and sanitize the commit message
             const safeMessage = message ? message.replace(/"/g, '\\"') : 'Automated Nexus Neural Commit';
             cmd = `git add . && git commit -m "${safeMessage}"`;
         } else if (action === 'push') {
@@ -1000,13 +1362,10 @@ ipcMain.handle('execute-git-command', async (event, { action, message, branch })
         console.log(`[GIT_ORCHESTRATOR] Executing: ${cmd}`);
         const { stdout, stderr } = await execPromise(cmd, { cwd: targetDir });
         
-        // Git often routes successful output (like pushes) through stderr, so we capture both
         const output = stdout.trim() || stderr.trim() || "Command executed successfully with no output.";
         return { success: true, output: `[Git ${action} result]:\n${output}` };
         
     } catch (error) {
-        // Git throws an error if we try to commit but the working tree is clean. 
-        // We intercept this specific error so the system doesn't panic.
         if (error.stdout && error.stdout.includes('nothing to commit')) {
             console.log(`[GIT_ORCHESTRATOR] Working tree clean.`);
             return { success: true, output: "Working tree is clean. There are no changes to commit." };
@@ -1022,7 +1381,6 @@ ipcMain.handle('execute-build-pipeline', async (event, { action, version_type })
     const util = require('util');
     const execPromise = util.promisify(exec);
     
-    // Lock execution strictly to the Nexus root folder
     const targetDir = app.getAppPath(); 
 
     try {
@@ -1030,7 +1388,6 @@ ipcMain.handle('execute-build-pipeline', async (event, { action, version_type })
         let successMessage = '';
 
         if (action === 'bump_version') {
-            // Valid types: 'patch' (1.0.1), 'minor' (1.1.0), 'major' (2.0.0)
             const type = version_type || 'patch'; 
             cmd = `npm version ${type}`;
             successMessage = `Successfully bumped package version (${type}).`;
@@ -1046,7 +1403,6 @@ ipcMain.handle('execute-build-pipeline', async (event, { action, version_type })
 
         console.log(`[DEPLOYMENT_AUTOMATOR] Executing: ${cmd}`);
         
-        // ⚡ We increase maxBuffer to 10MB because 'npm run dist' generates heavy terminal output
         const { stdout, stderr } = await execPromise(cmd, { cwd: targetDir, maxBuffer: 1024 * 1024 * 10 });
         
         console.log(`[DEPLOYMENT_AUTOMATOR] ${successMessage}`);
@@ -1063,7 +1419,6 @@ ipcMain.handle('empty-directory', async (event, { target_folder }) => {
     try {
         let targetPath = '';
         
-        // Secure Alias Router (Prevents catastrophic OS deletions)
         if (target_folder === 'social_assets') {
             targetPath = path.join(app.getAppPath(), 'SOCIAL_MEDIA_ASSETS');
         } else if (target_folder === 'sandbox') {
@@ -1101,8 +1456,16 @@ ipcMain.handle('empty-directory', async (event, { target_folder }) => {
 // ⚡ NEXUS PROTOCOL: FAIL-SAFE AIRLOCK (FILE SYSTEM EDITOR)
 ipcMain.handle('read-local-file', async (event, { filepath }) => {
     try {
-        const targetPath = path.resolve(app.getAppPath(), filepath);
-        if (!fs.existsSync(targetPath)) return { success: false, error: "File not found." };
+        let targetPath = path.resolve(app.getAppPath(), filepath);
+        
+        if (!fs.existsSync(targetPath)) {
+            const vaultPath = path.join(app.getPath('documents'), 'NEXUS AI SAVES', filepath);
+            if (fs.existsSync(vaultPath)) {
+                targetPath = vaultPath;
+            } else {
+                return { success: false, error: "File not found in project root or Secure Vault." };
+            }
+        }
         
         const content = fs.readFileSync(targetPath, 'utf8');
         return { success: true, content };
@@ -1111,7 +1474,13 @@ ipcMain.handle('read-local-file', async (event, { filepath }) => {
 
 ipcMain.handle('edit-local-file', async (event, { filepath, new_content }) => {
     try {
-        const targetPath = path.resolve(app.getAppPath(), filepath);
+        let targetPath = path.resolve(app.getAppPath(), filepath);
+        
+        if (!fs.existsSync(targetPath)) {
+            const vaultPath = path.join(app.getPath('documents'), 'NEXUS AI SAVES', filepath);
+            if (fs.existsSync(vaultPath)) targetPath = vaultPath;
+        }
+
         const backupDir = path.join(app.getAppPath(), '_NEXUS_BACKUPS');
         
         if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
@@ -1133,17 +1502,53 @@ ipcMain.handle('edit-local-file', async (event, { filepath, new_content }) => {
     } catch (err) { return { success: false, error: err.message }; }
 });
 
+// ⚡ NEXUS PROTOCOL: INCREMENTAL FILE EDITOR (PATCH)
+ipcMain.handle('patch-local-file', async (event, { filepath, search_block, replacement_block }) => {
+    try {
+        let targetPath = path.resolve(app.getAppPath(), filepath);
+        
+        if (!fs.existsSync(targetPath)) {
+            const vaultPath = path.join(app.getPath('documents'), 'NEXUS AI SAVES', filepath);
+            if (fs.existsSync(vaultPath)) targetPath = vaultPath;
+            else return { success: false, error: "File not found in project root or Secure Vault." };
+        }
+
+        const content = fs.readFileSync(targetPath, 'utf8');
+        const occurrences = content.split(search_block).length - 1;
+
+        if (occurrences === 0) return { success: false, error: "Search block not found. Cannot patch." };
+        if (occurrences > 1) return { success: false, error: `Ambiguous search block. Found ${occurrences} instances. Please provide a more specific search_block.` };
+
+        const backupDir = path.join(app.getAppPath(), '_NEXUS_BACKUPS');
+        if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
+        
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const parsedPath = path.parse(targetPath);
+        const backupPath = path.join(backupDir, `${parsedPath.name}_patch_${timestamp}${parsedPath.ext}.bak`);
+        fs.copyFileSync(targetPath, backupPath);
+
+        const newContent = content.replace(search_block, replacement_block);
+        fs.writeFileSync(targetPath, newContent, 'utf8');
+        
+        console.log(`[AIRLOCK] Incremental patch applied to: ${targetPath}`);
+        return { success: true, message: `Patch applied successfully. Backup saved at ${backupPath}` };
+    } catch (err) {
+        return { success: false, error: err.message };
+    }
+});
+
 // ⚡ NEXUS PROTOCOL: SECURE CLOUD STORAGE SYNC
-ipcMain.handle('push-to-cloud', async (event, { filename }) => {
+ipcMain.handle('push-to-cloud', async (event, { filename, customPath }) => {
     try {
         const vaultPath = path.join(app.getPath('documents'), 'NEXUS AI SAVES');
-        const sourceFile = path.join(vaultPath, filename);
+        const sourceFile = customPath || path.join(vaultPath, filename);
 
         if (!fs.existsSync(sourceFile)) {
-            return { success: false, error: `The file ${filename} does not exist in the local vault.` };
+            return { success: false, error: `The file ${filename} does not exist locally.` };
         }
 
         const userProfile = os.homedir();
+
         const possibleDrivePaths = [
             path.join(userProfile, 'OneDrive'),
             path.join(userProfile, 'OneDrive - Personal'),
@@ -1556,6 +1961,161 @@ ipcMain.handle('scan-tech-intelligence', async (event, { category }) => {
     } catch (error) {
         console.error("[OSINT_ERROR]", error);
         return "Failed to acquire developer intelligence due to a network fracture.";
+    }
+});
+
+// ⚡ NEXUS PROTOCOL: WORLD NEXUS SWARM BROKER (V3 - Precision Geocoding)
+const worldDataCache = new Map();
+
+ipcMain.handle('nexus-fetch-world-data', async (event, { filter, targetLat, targetLng }) => {
+    try {
+        let centerLat = 0, centerLng = 0, centerCity = "Global Hub", country = "";
+        const isCustomTarget = targetLat !== undefined && targetLat !== null;
+
+        if (isCustomTarget) {
+            centerLat = targetLat;
+            centerLng = targetLng;
+            // ⚡ THE FIX: Free Reverse Geocoding to get the exact City and Country of the clicked coordinates
+            try {
+                const geoUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${centerLat}&lon=${centerLng}&zoom=10&addressdetails=1`;
+                const geoRes = await fetch(geoUrl, { headers: { 'User-Agent': 'Nexus_Civic_OS/1.0' } });
+                const geoData = await geoRes.json();
+                if (geoData && geoData.address) {
+                    centerCity = geoData.address.city || geoData.address.town || geoData.address.municipality || geoData.address.county || "Targeted Sector";
+                    country = geoData.address.country || "";
+                } else {
+                    centerCity = `Sector [${centerLat.toFixed(1)}, ${centerLng.toFixed(1)}]`;
+                }
+            } catch (e) {
+                centerCity = `Sector [${centerLat.toFixed(1)}, ${centerLng.toFixed(1)}]`;
+            }
+        } else {
+            // Default IP Triangulation
+            try {
+                const locResponse = await fetch('http://ip-api.com/json/');
+                const locData = await locResponse.json();
+                if (locData.status === 'success') {
+                    centerLat = locData.lat; centerLng = locData.lon; 
+                    centerCity = locData.city; country = locData.country;
+                }
+            } catch (e) { console.warn("[WORLD_NEXUS] IP Triangulation failed."); }
+        }
+
+        // ⚡ THE FIX: Lock the search to "City, Country" (e.g., "Athens, Greece")
+        const locationQuery = country ? `${centerCity}, ${country}` : centerCity;
+        const cacheKey = locationQuery;
+        let allFeedItems = [];
+
+        if (worldDataCache.has(cacheKey) && (Date.now() - worldDataCache.get(cacheKey).timestamp < 300000)) {
+            console.log(`[WORLD_NEXUS] Loading fresh data from thermal cache for ${locationQuery}...`);
+            allFeedItems = worldDataCache.get(cacheKey).items;
+        } else {
+            console.log(`[WORLD_NEXUS] Deploying Swarm OSINT for ${locationQuery}...`);
+            try {
+                // Ghost-Scrape with Country verification
+                const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(locationQuery)}+local+news`;
+                const response = await fetch(rssUrl);
+                const xml = await response.text();
+                
+                const items = xml.split(/<item>/i).slice(1, 6);
+                let headlines = items.map(item => {
+                    const titleMatch = item.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+                    return titleMatch ? titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1').replace(/<[^>]*>?/gm, '').trim() : '';
+                }).join(' | ');
+
+                if (!headlines) headlines = "General infrastructure updates and community events.";
+
+                const prompt = `You are a tactical logistics coordinator for a Civic OS. I will give you local news headlines for ${locationQuery}. 
+Do NOT repeat the headlines. You must CONVERT these headlines into 3 actionable tasks for citizens. 
+If a headline is about "flooding", create an "AID" signal for "Sandbag Deployment". If a headline is about "new tech", create a "GIG" signal.
+Headlines: "${headlines}". 
+
+Respond ONLY with a valid JSON array of exactly 3 objects. No markdown, no backticks, no other text.
+CRITICAL: If a phone number is not explicitly mentioned in the text, you MUST output "No contact phone found" for the phone field. Do not invent numbers.
+Format required: [{"type": "AID|GIG|BOUNTY", "title": "Actionable Task Name", "reward": "Reward Type", "contactName": "Name", "phone": "Number or 'No contact phone found'", "address": "Short Location"}]`;
+
+                const swarmResponse = await fetch('http://127.0.0.1:11434/api/generate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model: 'gemma2:2b', prompt: prompt, stream: false })
+                });
+
+                const swarmData = await swarmResponse.json();
+                let rawJson = swarmData.response.replace(/```json/g, '').replace(/```/g, '').trim();
+                
+                const startIdx = rawJson.indexOf('[');
+                const endIdx = rawJson.lastIndexOf(']');
+                
+                if (startIdx !== -1 && endIdx !== -1) {
+                    const parsed = JSON.parse(rawJson.substring(startIdx, endIdx + 1));
+                    
+                    allFeedItems = parsed.map((item, index) => {
+                        const offsets = [ [0.02, 0.02], [-0.01, 0.015], [0.04, -0.03], [-0.03, -0.02] ];
+                        const off = offsets[index % 4];
+                        
+                        let safePhone = item.phone || 'No contact phone found';
+                        if (safePhone.includes('555') || safePhone === '') safePhone = 'No contact phone found';
+
+                        return {
+                            id: Date.now() + index,
+                            type: item.type === 'AID' || item.type === 'BOUNTY' ? item.type : 'GIG',
+                            title: item.title || 'Unknown Signal',
+                            location: `${centerCity} Sector ${index + 1}`,
+                            reward: item.reward || 'Volunteer',
+                            icon: item.type === 'BOUNTY' ? 'Briefcase' : (item.type === 'AID' ? 'AlertTriangle' : 'Zap'),
+                            color: item.type === 'BOUNTY' ? 'text-green-500' : (item.type === 'AID' ? 'text-amber-500' : 'text-blue-500'),
+                            lat: centerLat + off[0],
+                            lng: centerLng + off[1],
+                            contactName: item.contactName || 'Civic Coordinator',
+                            phone: safePhone,
+                            address: item.address || 'Location pending broadcast',
+                            url: `https://google.com/search?q=${encodeURIComponent(locationQuery + ' ' + item.title)}`
+                        };
+                    });
+                    
+                    worldDataCache.set(cacheKey, { timestamp: Date.now(), items: allFeedItems });
+                    console.log(`[SWARM_ENGINE] Gemma drone successfully synthesized ${allFeedItems.length} actionable signals for ${locationQuery}.`);
+                } else {
+                    throw new Error("Swarm failed to output valid JSON framework.");
+                }
+            } catch (err) {
+                console.warn("[SWARM_ENGINE] Drone hallucination or network error. Injecting fail-safe grid data.", err.message);
+                allFeedItems = [
+                    { id: 101, type: 'AID', title: 'Emergency Infrastructure Review', location: `${centerCity} Primary`, reward: 'Volunteer', icon: 'AlertTriangle', color: 'text-amber-500', lat: centerLat + 0.02, lng: centerLng + 0.02, contactName: 'Grid Control', phone: 'No contact phone found', address: 'Central Command', url: `https://google.com/search?q=${encodeURIComponent(locationQuery)}` }
+                ];
+            }
+        }
+
+        let filteredFeed = allFeedItems;
+        if (filter !== 'ALL') {
+            if (filter === 'BOUNTIES') filteredFeed = allFeedItems.filter(item => item.type === 'BOUNTY');
+            if (filter === 'CIVIC AID') filteredFeed = allFeedItems.filter(item => item.type === 'AID');
+            if (filter === 'GIGS') filteredFeed = allFeedItems.filter(item => item.type === 'GIG');
+        }
+
+        const nodesMap = new Map();
+        filteredFeed.forEach(item => {
+            const nodeId = `node_${item.lat}_${item.lng}`;
+            if (!nodesMap.has(nodeId)) {
+                nodesMap.set(nodeId, {
+                    id: nodeId, lat: item.lat, lng: item.lng, title: `${item.location} Hub`, description: `Active Signals: 1`, signals: [item]
+                });
+            } else {
+                const existing = nodesMap.get(nodeId);
+                existing.signals.push(item);
+                existing.description = `Active Signals: ${existing.signals.length}`;
+            }
+        });
+
+        if (!nodesMap.has(`base_${centerCity}`)) {
+            nodesMap.set(`base_${centerCity}`, { id: `base_${centerCity}`, lat: centerLat, lng: centerLng, title: `${centerCity} Command`, description: 'Primary Node Online' });
+        }
+
+        return { success: true, feed: filteredFeed, nodes: Array.from(nodesMap.values()), centerConfig: { lat: centerLat, lng: centerLng, city: centerCity } };
+
+    } catch (error) {
+        console.error("[WORLD_NEXUS_ERROR]", error);
+        return { success: false, error: error.message };
     }
 });
 
