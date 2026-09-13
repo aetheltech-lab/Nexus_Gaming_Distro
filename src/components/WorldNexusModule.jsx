@@ -91,10 +91,19 @@ const WorldNexusModule = ({ onClose }) => {
       fetchLiveTopography(null, null);
   };
 
-  const handleContactClick = (url) => {
-      if (!url || !window.require) return;
-      const { shell } = window.require('electron');
-      shell.openExternal(url);
+  const handleDispatchToSolver = (sig) => {
+    // 1. Switch HUD mode directly to PROBLEM_SOLVER (Passing a pure string so toUpperCase() works)
+    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { 
+      detail: 'PROBLEM_SOLVER' 
+    }));
+
+    // 2. Wait 600ms for the Problem Solver UI to finish mounting, then inject the target
+    setTimeout(() => {
+      const solverQuery = `${sig.type} Directive: ${sig.title} at ${sig.location}. Contact entity: ${sig.contactName}. Objective: formulate immediate action protocol.`;
+      window.dispatchEvent(new CustomEvent('SOLVER_AUTO_ANALYZE', { 
+        detail: { query: solverQuery } 
+      }));
+    }, 600);
   };
 
   const getIcon = (iconName, color, size = 14) => {
@@ -177,9 +186,14 @@ const WorldNexusModule = ({ onClose }) => {
                                           <div className="flex items-center gap-2"><Phone size={12} className="text-zinc-400" /> <span>{sig.phone}</span></div>
                                           <div className="flex items-center gap-2"><MapPin size={12} className="text-zinc-400" /> <span className="truncate">{sig.address}</span></div>
                                       </div>
-                                      <button onClick={(e) => { e.stopPropagation(); handleContactClick(sig.url); }} className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded text-[10px] uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-sm">
-                                          <ExternalLink size={12} /> Contact / View Official
-                                      </button>
+                                      <div className="flex gap-2">
+  <button onClick={(e) => { e.stopPropagation(); handleDispatchToSolver(sig); }} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded text-[10px] uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-sm">
+      <Zap size={12} /> Solve in Matrix
+  </button>
+  <button onClick={(e) => { e.stopPropagation(); if(sig.url && window.require) window.require('electron').shell.openExternal(sig.url); }} className="p-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded transition-colors" title="Open Source Link">
+      <ExternalLink size={12} />
+  </button>
+</div>
                                   </div>
                               ))
                           ) : ( <div className="text-[11px] text-zinc-500 italic">{node.description}</div> )}
@@ -249,12 +263,21 @@ const WorldNexusModule = ({ onClose }) => {
                             <div className="flex items-center gap-2"><Phone size={12} className="text-zinc-500" /> <span className="text-zinc-300">{item.phone}</span></div>
                             <div className="flex items-center gap-2"><MapPin size={12} className="text-zinc-500" /> <span className="text-zinc-300">{item.address}</span></div>
                         </div>
-                        <button 
-                            onClick={(e) => { e.stopPropagation(); handleContactClick(item.url); }} 
-                            className="w-full bg-blue-600/10 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/30 py-2 rounded text-[10px] uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors"
-                        >
-                            <ExternalLink size={12} /> Proceed to Target
-                        </button>
+                        <div className="flex gap-2 pt-1">
+  <button 
+      onClick={(e) => { e.stopPropagation(); handleDispatchToSolver(item); }} 
+      className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/40 py-2 rounded text-[10px] uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-sm"
+  >
+      <Zap size={12} /> Route to Problem Solver
+  </button>
+  <button 
+      onClick={(e) => { e.stopPropagation(); if(item.url && window.require) window.require('electron').shell.openExternal(item.url); }} 
+      className="p-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded border border-zinc-700 transition-colors"
+      title="Open Source Link"
+  >
+      <ExternalLink size={12} />
+  </button>
+</div>
                     </div>
                 )}
               </div>
