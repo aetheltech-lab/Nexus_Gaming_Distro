@@ -315,8 +315,56 @@ function createWindow() {
             case 'SEARCH_INTELLIGENCE':
                 if (parameters.query) {
                     const cleanSearch = parameters.query.replace(/['"]/g, '');
-                    const googleUrl = `https://google.com/search?q=${encodeURIComponent(cleanSearch)}`;
-                    exec(`powershell -ExecutionPolicy Bypass -Command "Start-Process chrome '${googleUrl}'"`);
+                    console.log(`[OSINT_ENGINE] Initiating background scrape for: ${cleanSearch}`);
+                    
+                    // 1. Alert the user that scraping has commenced
+                    if (mainWindow) {
+                        mainWindow.webContents.send('holographic-alert', `OSINT SCRAMBLE INITIATED: ${cleanSearch.toUpperCase()}`);
+                    }
+
+                    // 2. Perform silent background fetch
+                    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(cleanSearch)}`;
+                    
+                    fetch(rssUrl)
+                        .then(res => res.text())
+                        .then(xml => {
+                            const items = xml.split(/<item>/i).slice(1, 5); // Grab top 4 results
+                            if (items.length === 0) throw new Error("No intel found.");
+                            
+                            let intelReport = items.map((item, index) => {
+                                const titleMatch = item.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+                                const title = titleMatch ? titleMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1').replace(/<[^>]*>?/gm, '').trim() : '';
+                                return `INTEL DROP ${index + 1}: ${title}`;
+                            }).join('\n\n');
+
+                            console.log(`[OSINT_ENGINE] Intel acquired. Transmitting to Neural Bridge.`);
+                            
+                            // 3. Inject the scraped text silently back into the chat as a SYSTEM message 
+                            // so Gemini can read it and summarize it without the user typing anything.
+                            if (mainWindow) {
+                                mainWindow.webContents.executeJavaScript(`
+                                    window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { 
+                                        detail: { 
+                                            sender: 'SYSTEM', 
+                                            text: \`[BACKGROUND OSINT REPORT COMPILED]\\n\\nTARGET QUERY: ${cleanSearch}\\n\\n${intelReport}\\n\\n[DIRECTIVE]: Synthesize this raw intelligence into a brief, vocal situation report for the Commander.\` 
+                                        } 
+                                    }));
+                                `);
+                            }
+                        })
+                        .catch(err => {
+                            console.error("[OSINT_ENGINE_ERROR]", err);
+                            if (mainWindow) {
+                                mainWindow.webContents.executeJavaScript(`
+                                    window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { 
+                                        detail: { 
+                                            sender: 'SYSTEM', 
+                                            text: \`[OSINT FAILURE]: Unable to acquire intelligence on '${cleanSearch}'. Instruct Commander to attempt manual verification.\` 
+                                        } 
+                                    }));
+                                `);
+                            }
+                        });
                 }
                 break;
             case 'STREAM_MEDIA':
