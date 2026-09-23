@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Terminal as TerminalIcon, Send, Code, Monitor, Smartphone, Cpu, User, Zap, X, Loader2, Download, Share2 } from 'lucide-react';
+import { Terminal as TerminalIcon, Send, Code, Monitor, Smartphone, Cpu, User, Zap, X, Loader2, Download, Share2, Lock, Crown } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
 import { sendToBrain } from '../services/nexusBrain';
 import { parseIntent } from '../utils/SemanticParser';
@@ -7,13 +7,38 @@ import { useTranslation } from 'react-i18next';
 
 const Chat = ({ onClose }) => {
   // ⚡ ADDED isProUser to the context extraction
-  const { botName, userProfile, modelName, geminiKey, playSound, speak, userEmail, appPassword, calendarLink, isLiveConnected, transmitTextToLiveBridge, connectLiveBridge, disconnectLiveBridge, isProUser } = useNexus();
+  const { botName, userProfile, modelName, geminiKey, playSound, speak, userEmail, appPassword, calendarLink, isLiveConnected, transmitTextToLiveBridge, connectLiveBridge, disconnectLiveBridge, isProUser, switchSettingsTab } = useNexus();
   const { t } = useTranslation();
   const adminName = userProfile?.name || 'User';
 
   const [input, setInput] = useState("");
   const [isThinking, setIsThinking] = useState(false);
   const [previewMode, setPreviewMode] = useState('MOBILE');
+
+  const [showProForgePrompt, setShowProForgePrompt] = useState(false);
+
+  // ⚡ THE BEAM TO FORGE INTERCEPTOR
+  const triggerAppForge = (botMessage = null) => {
+      if (!isProUser) {
+          setShowProForgePrompt(true);
+          playSound('error');
+          if (typeof speak === 'function') speak("App Forge rendering requires the Nexus Pro Matrix. Please upgrade.");
+          return;
+      }
+      if (botMessage) {
+          playSound('click');
+          let code = botMessage;
+          // Extract just the code if it's wrapped in markdown blocks
+          const match = botMessage.match(/```(?:html)?\n([\s\S]*?)```/);
+          if (match) code = match[1].trim();
+          
+          currentCodeRef.current = code;
+          const blob = new Blob([code], { type: 'text/html' });
+          setPreviewUrl(URL.createObjectURL(blob));
+          if (typeof speak === 'function') speak("Code beamed to App Forge. Rendering live canvas.");
+          setLogs(prev => [...prev, { role: 'system', content: `[APP FORGE] Neural code injected and rendered successfully.` }]);
+      }
+  };
   
   const [logs, setLogs] = useState(() => {
       try {
@@ -28,25 +53,37 @@ const Chat = ({ onClose }) => {
   });
 
   const [previewUrl, setPreviewUrl] = useState(() => {
-      const standbyHtml = `
-        <!DOCTYPE html>
-        <html>
-          <body style="background-color: #09090b; color: #f4f4f5; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;">
-  <div style="border: 1px solid #27272a; padding: 24px; border-radius: 8px; text-align: center; background: #18181b;">
-    <div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px;">Canvas Standby</div>
-    <div style="font-size: 13px; color: #a1a1aa;">Use 'Compile App' or speak to Jarvis to inject render logic.</div>
-  </div>
-</body>
-        </html>
-      `;
+      try {
+          const savedCode = localStorage.getItem('nexus_forge_code');
+          if (savedCode) {
+              const blob = new Blob([savedCode], { type: 'text/html' });
+              return URL.createObjectURL(blob);
+          }
+      } catch(e) {}
+      
+      const standbyHtml = `<!DOCTYPE html><html><body style="background-color: #09090b; color: #f4f4f5; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;"><div style="border: 1px solid #27272a; padding: 24px; border-radius: 8px; text-align: center; background: #18181b;"><div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px;">Canvas Standby</div><div style="font-size: 13px; color: #a1a1aa;">Use 'Compile App' or speak to Jarvis to inject render logic.</div></div></body></html>`;
       const blob = new Blob([standbyHtml], { type: 'text/html' });
       return URL.createObjectURL(blob);
   });
 
   const endRef = useRef(null);
   
-  const currentCodeRef = useRef("");
+  const getInitialForgeCode = () => {
+      try { return localStorage.getItem('nexus_forge_code') || ""; } catch(e) { return ""; }
+  };
+  
+  const currentCodeRef = useRef(getInitialForgeCode());
   const compileRef = useRef();
+
+  // ⚡ DYNAMIC SYNC: Force override on mount
+  useEffect(() => {
+      const forgeCode = getInitialForgeCode();
+      if (forgeCode) {
+          currentCodeRef.current = forgeCode;
+          const blob = new Blob([forgeCode], { type: 'text/html' });
+          setPreviewUrl(URL.createObjectURL(blob));
+      }
+  }, []);
 
   useEffect(() => {
       endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -132,10 +169,20 @@ const Chat = ({ onClose }) => {
       compileRef.current = handleCompileApp;
   });
 
+  // ⚡ THE UNIVERSAL BRIDGE: Listen to BOTH Chat and Forge frequencies!
   useEffect(() => {
-      const handleTrigger = (e) => { if (compileRef.current) compileRef.current(e.detail); };
+      const handleTrigger = (e) => { 
+          // If the Live Bridge fires an update, instantly feed it to the Chat Compiler
+          if (compileRef.current && e.detail) compileRef.current(e.detail); 
+      };
+      
       window.addEventListener('TRIGGER_APP_COMPILER', handleTrigger);
-      return () => window.removeEventListener('TRIGGER_APP_COMPILER', handleTrigger);
+      window.addEventListener('TRIGGER_FORGE_COMPILE', handleTrigger);
+      
+      return () => {
+          window.removeEventListener('TRIGGER_APP_COMPILER', handleTrigger);
+          window.removeEventListener('TRIGGER_FORGE_COMPILE', handleTrigger);
+      };
   }, []);
 
   const handleCompileApp = async (externalPrompt = null) => {
@@ -302,8 +349,8 @@ CRITICAL RULES:
 
   return (
     <div className="w-full h-full flex bg-zinc-950 font-sans text-zinc-100 overflow-hidden">
-  <div className="w-[500px] flex flex-col border-r border-zinc-800 bg-zinc-950 relative z-10">
-    <div className="p-4 border-b border-zinc-800 bg-zinc-900/50 flex justify-between items-center">
+      <div className="w-[500px] flex flex-col border-r border-zinc-800 bg-zinc-950 relative z-10">
+        <div className="p-4 border-b border-zinc-800 bg-zinc-900/50 flex justify-between items-center">
             <div className="flex items-center gap-3">
                 <TerminalIcon className="text-cyan-400" size={20} />
                 <div>
@@ -316,7 +363,6 @@ CRITICAL RULES:
                     </div>
                 </div>
             </div>
-            {/* ⚡ YOUR NEW BUTTON: Placed safely next to the Close Window button */}
             <div className="flex items-center gap-3">
                 <button 
                     onClick={() => {
@@ -356,12 +402,22 @@ CRITICAL RULES:
                             </div>
                         )}
                         <div className="text-xs leading-relaxed whitespace-pre-wrap">{log.content}</div>
+                        
+                        {/* ⚡ THE TACTICAL "BEAM TO FORGE" BUTTON */}
+                        {log.role === 'bot' && log.content.includes('```') && (
+                            <button 
+                                onClick={() => triggerAppForge(log.content)}
+                                className="mt-3 flex w-max items-center gap-2 bg-purple-500/10 border border-purple-500/50 hover:bg-purple-500 hover:text-black text-purple-400 px-4 py-2 rounded-md text-[10px] font-bold tracking-widest uppercase transition-all shadow-sm"
+                            >
+                                <Zap className="animate-pulse" size={14}/> Beam to App Forge
+                            </button>
+                        )}
                     </div>
                 </div>
             ))}
             {isThinking && (
                 <div className="flex items-center gap-2 text-cyan-600 text-[10px] animate-pulse">
-                    <Loader2 size={12} className="animate-spin" />
+                    <Loader2 className="animate-spin" size={12}/>
                     <span>PROCESSING DIRECTIVE...</span>
                 </div>
             )}
@@ -369,92 +425,144 @@ CRITICAL RULES:
         </div>
 
         <div className="p-4 border-t border-zinc-800 bg-zinc-950">
-    <input 
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && handleTransmit()}
-        placeholder={t('chat.placeholder', 'Enter command or directive...')}
-        disabled={isThinking}
-        className="w-full bg-zinc-900 border border-zinc-800 px-4 py-3 text-sm text-zinc-100 placeholder-zinc-500 rounded-md focus:outline-none focus:border-blue-500 transition-colors mb-4 shadow-sm"
-    />
-    <div className="flex gap-3">
-        <button 
-            onClick={handleTransmit}
-            disabled={isThinking || !input.trim()}
-            className="flex-1 bg-blue-600 border border-transparent py-2.5 rounded-md text-white hover:bg-blue-500 transition-all flex items-center justify-center gap-2 text-xs font-bold uppercase disabled:opacity-50 shadow-sm"
-        >
-            <Send size={14} /> {t('chat.send', 'Transmit')}
-        </button>
-        <button 
-                    onClick={() => handleCompileApp()}
+            <input 
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleTransmit()}
+                placeholder={t('chat.placeholder', 'Enter command or directive...')}
+                disabled={isThinking}
+                className="w-full bg-zinc-900 border border-zinc-800 px-4 py-3 text-[13px] text-zinc-100 placeholder-zinc-500 rounded-md focus:outline-none focus:border-cyan-500 transition-colors mb-4 shadow-sm"
+            />
+            
+            {/* ⚡ THE SLEEK TACTICAL INPUT BUTTONS */}
+            <div className="flex gap-3">
+                <button 
+                    onClick={handleTransmit}
                     disabled={isThinking || !input.trim()}
-                    className="flex-1 bg-gray-900 border border-green-500/50 py-2 rounded text-green-400 hover:bg-green-500 hover:text-black transition-all flex items-center justify-center gap-2 text-xs font-bold uppercase disabled:opacity-50"
+                    className="flex-1 bg-blue-500/10 border border-blue-500/50 hover:bg-blue-500 hover:text-black text-blue-500 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
                 >
-                    <Code size={14} /> {t('chat.compile', 'Compile App')}
+                    <Send size={14}/> {t('chat.send', 'Transmit')}
+                </button>
+                <button 
+                    onClick={() => {
+                        if (!isProUser) triggerAppForge();
+                        else handleCompileApp();
+                    }}
+                    disabled={isThinking || (!input.trim() && isProUser)}
+                    className="flex-1 bg-green-500/10 border border-green-500/50 hover:bg-green-500 hover:text-black text-green-500 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                    <Code size={14}/> {t('chat.compile', 'Compile App')}
                 </button>
             </div>
         </div>
       </div>
 
-      <div className="flex-1 flex flex-col bg-zinc-950 relative z-0">
-    {/* ⚡ CIVIC CANVAS HEADER */}
-    <div className="h-14 border-b border-zinc-800 bg-zinc-950 flex items-center justify-between px-6">
-              <div className="flex items-center gap-2 text-[10px] text-cyan-600 font-bold uppercase tracking-widest">
-                  <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> {t('chat.app_forge', 'App Forge')}
-              </div>
-              
-              <div className="flex items-center gap-4">
-                  {/* View Toggles */}
-                  <div className="flex border border-cyan-900 rounded bg-black overflow-hidden">
-                      <button onClick={() => setPreviewMode('PC')} className={`px-3 py-1 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors ${previewMode === 'PC' ? 'bg-cyan-900 text-cyan-100' : 'text-cyan-700 hover:text-cyan-400'}`}>
-                          <Monitor size={12} /> PC
-                      </button>
-                      <button onClick={() => setPreviewMode('MOBILE')} className={`px-3 py-1 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors ${previewMode === 'MOBILE' ? 'bg-cyan-900 text-cyan-100' : 'text-cyan-700 hover:text-cyan-400'}`}>
-                          <Smartphone size={12} /> {t('chat.mobile', 'Mobile')}
-                      </button>
-                      <button onClick={() => setPreviewMode('CODE')} className={`px-3 py-1 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors ${previewMode === 'CODE' ? 'bg-cyan-900 text-cyan-100' : 'text-cyan-700 hover:text-cyan-400'}`}>
-                          <Code size={12} /> {t('chat.code', 'Code')}
-                      </button>
-                  </div>
+      <div className="flex-1 flex flex-col bg-zinc-950 relative z-0 border-l border-zinc-800">
+        
+        {/* 🚨 THE PRO UPGRADE MODAL 🚨 */}
+        {showProForgePrompt && (
+            <div className="absolute inset-0 z-[999] bg-black/90 backdrop-blur-sm flex items-center justify-center p-8 font-sans animate-in fade-in">
+                <div className="bg-zinc-950 border border-amber-500/50 p-8 rounded-2xl shadow-[0_0_40px_rgba(245,158,11,0.15)] max-w-sm w-full text-center relative overflow-hidden">
+                    <button onClick={() => setShowProForgePrompt(false)} className="absolute top-4 right-4 text-zinc-500 hover:text-red-400 transition-colors"><X size={20}/></button>
+                    <Crown className="text-amber-500 mx-auto mb-4 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]" size={48}/>
+                    <h2 className="text-xl font-bold uppercase tracking-widest text-zinc-100 mb-2">Pro Matrix Required</h2>
+                    <p className="text-[12px] text-zinc-400 leading-relaxed mb-6 font-medium">
+                        Live visual rendering, PC/Mobile previews, and instant app packaging are exclusive to the <span className="text-amber-500 font-bold">App Forge</span>.
+                    </p>
+                    <button 
+                        onClick={() => {
+                            setShowProForgePrompt(false); 
+                            switchSettingsTab('PRO'); 
+                            // ⚡ REMOVED onClose() HERE SO IT DOES NOT OVERRIDE THE ROUTE
+                        }}
+                        className="w-full bg-amber-500/10 border border-amber-500/50 hover:bg-amber-500 hover:text-black text-amber-500 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-sm"
+                    >
+                        Upgrade via Settings
+                    </button>
+                </div>
+            </div>
+        )}
 
-                  {/* Action Buttons */}
-                  <div className="flex items-center gap-2">
-                      <button onClick={handleExportApp} className="px-3 py-1 bg-cyan-950/50 border border-cyan-700 hover:bg-cyan-800 rounded text-cyan-400 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors">
-                          <Download size={12} /> {t('chat.export', 'Export')}
-                      </button>
-                      <button onClick={handleShareApp} className="px-3 py-1 bg-purple-950/50 border border-purple-700 hover:bg-purple-800 rounded text-purple-400 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors">
-                          <Share2 size={12} /> {t('chat.share', 'Share')}
-                      </button>
-                  </div>
-              </div>
-          </div>
-          
-          <div className="flex-1 flex items-center justify-center p-6 bg-zinc-900 relative">
-              
-              <div className={`relative bg-black overflow-hidden shadow-[0_0_30px_rgba(0,255,255,0.1)] ${
-                  previewMode === 'PC' || previewMode === 'CODE'
-                  ? 'w-full h-full rounded-md border border-cyan-500/40' 
-                  : 'w-[375px] h-[812px] rounded-[3rem] border-[10px] border-gray-900 shadow-[0_0_50px_rgba(0,0,0,0.5)]'
-              }`}>
-                  {previewMode === 'MOBILE' && <div className="absolute top-0 left-1/2 -translate-x-1/2 w-32 h-6 bg-gray-900 rounded-b-2xl z-50"></div>}
-                  
-                  {/* ⚡ DYNAMIC RENDERER: Code View vs Canvas View */}
-                  {previewMode === 'CODE' ? (
-                      <div className="w-full h-full p-6 bg-gray-950 overflow-auto relative z-10 custom-scrollbar">
-                          <pre className="text-green-400 text-xs font-mono whitespace-pre-wrap select-text">
-                              {currentCodeRef.current || "/* No logic compiled yet. Awaiting directives... */"}
-                          </pre>
+        {!isProUser ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-10 space-y-6 text-center">
+                <div className="relative">
+                    <div className="absolute inset-0 bg-amber-500/20 blur-3xl rounded-full"></div>
+                    <Lock className="text-amber-500 relative z-10 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]" size={64}/>
+                </div>
+                <div className="space-y-3 mb-4">
+                    <h2 className="text-3xl font-bold uppercase tracking-widest text-zinc-100">App Forge Locked</h2>
+                    <p className="text-zinc-400 font-medium tracking-wide text-[13px] max-w-md mx-auto leading-relaxed">
+                        The visual canvas and instant packaging pipeline require the <span className="text-amber-500 font-bold">Nexus Pro Matrix</span>. You can still generate raw code in the Unified Comms channel.
+                    </p>
+                </div>
+                <button 
+                    onClick={() => switchSettingsTab('PRO')}
+                    className="bg-amber-500/10 border border-amber-500/50 hover:bg-amber-500 hover:text-black text-amber-500 px-8 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+                >
+                    Upgrade via Settings
+                </button>
+            </div>
+        ) : (
+            <>
+                {/* ⚡ CIVIC CANVAS HEADER */}
+                <div className="h-14 border-b border-zinc-800 bg-zinc-950 flex items-center justify-between px-6">
+                      <div className="flex items-center gap-2 text-[10px] text-cyan-600 font-bold uppercase tracking-widest">
+                          <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> {t('chat.app_forge', 'App Forge')}
                       </div>
-                  ) : (
-                      <iframe 
-                          title="Canvas Preview"
-                          src={previewUrl}
-                          sandbox="allow-scripts allow-forms allow-modals allow-same-origin" 
-                          className="w-full h-full border-0 bg-gray-950 relative z-10"
-                      />
-                  )}
-              </div>
-          </div>
+                      
+                      <div className="flex items-center gap-4">
+                          {/* View Toggles */}
+                          <div className="flex border border-cyan-900 rounded bg-black overflow-hidden">
+                              <button onClick={() => setPreviewMode('PC')} className={`px-3 py-1 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors ${previewMode === 'PC' ? 'bg-cyan-900 text-cyan-100' : 'text-cyan-700 hover:text-cyan-400'}`}>
+                                  <Monitor size={12}/> PC
+                              </button>
+                              <button onClick={() => setPreviewMode('MOBILE')} className={`px-3 py-1 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors ${previewMode === 'MOBILE' ? 'bg-cyan-900 text-cyan-100' : 'text-cyan-700 hover:text-cyan-400'}`}>
+                                  <Smartphone size={12}/> {t('chat.mobile', 'Mobile')}
+                              </button>
+                              <button onClick={() => setPreviewMode('CODE')} className={`px-3 py-1 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors ${previewMode === 'CODE' ? 'bg-cyan-900 text-cyan-100' : 'text-cyan-700 hover:text-cyan-400'}`}>
+                                  <Code size={12}/> {t('chat.code', 'Code')}
+                              </button>
+                          </div>
+
+                          {/* Action Buttons */}
+                          <div className="flex items-center gap-2">
+                              <button onClick={handleExportApp} className="px-3 py-1 bg-cyan-950/50 border border-cyan-700 hover:bg-cyan-800 rounded text-cyan-400 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors">
+                                  <Download size={12}/> {t('chat.export', 'Export')}
+                              </button>
+                              <button onClick={handleShareApp} className="px-3 py-1 bg-purple-950/50 border border-purple-700 hover:bg-purple-800 rounded text-purple-400 flex items-center gap-2 text-[10px] uppercase font-bold transition-colors">
+                                  <Share2 size={12}/> {t('chat.share', 'Share')}
+                              </button>
+                          </div>
+                      </div>
+                  </div>
+                  
+                  <div className="flex-1 flex items-center justify-center p-6 bg-zinc-900 relative">
+                      <div className={`relative bg-black overflow-hidden shadow-[0_0_30px_rgba(0,255,255,0.1)] ${
+                          previewMode === 'PC' || previewMode === 'CODE'
+                          ? 'w-full h-full rounded-md border border-cyan-500/40' 
+                          : 'w-[375px] h-[812px] rounded-[3rem] border-[10px] border-gray-900 shadow-[0_0_50px_rgba(0,0,0,0.5)]'
+                      }`}>
+                          {previewMode === 'MOBILE' && <div className="absolute top-0 left-1/2 -translate-x-1/2 w-32 h-6 bg-gray-900 rounded-b-2xl z-50"></div>}
+                          
+                          {/* ⚡ DYNAMIC RENDERER: Code View vs Canvas View */}
+                          {previewMode === 'CODE' ? (
+                              <div className="absolute inset-0 p-6 bg-gray-950 overflow-y-auto z-10 custom-scrollbar">
+                                  <pre className="text-green-400 text-xs font-mono whitespace-pre-wrap select-text pb-20">
+                                      {currentCodeRef.current || "/* No logic compiled yet. Awaiting directives... */"}
+                                  </pre>
+                              </div>
+                          ) : (
+                              <iframe 
+                                  title="Canvas Preview"
+                                  src={previewUrl}
+                                  sandbox="allow-scripts allow-forms allow-modals allow-same-origin" 
+                                  className="w-full h-full border-0 bg-gray-950 relative z-10"
+                              />
+                          )}
+                      </div>
+                  </div>
+            </>
+        )}
       </div>
     </div>
   );

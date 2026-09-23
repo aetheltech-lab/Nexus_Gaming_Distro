@@ -5,6 +5,10 @@ import { useNeuralLink } from '../hooks/useNeuralLink';
 import { useCognitiveObserver } from '../hooks/useCognitiveObserver';
 import 'regenerator-runtime/runtime';
 
+import { auth, db } from '../firebaseConfig';
+import { onAuthStateChanged } from 'firebase/auth';
+import { doc, onSnapshot, setDoc, collection, updateDoc, deleteDoc } from 'firebase/firestore';
+
 const NexusContext = createContext();
 
 export const useNexus = () => {
@@ -18,6 +22,7 @@ export const NexusProvider = ({ children }) => {
 
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const isLiveConnectedRef = useRef(false);
   const [activeMode, setActiveMode] = useState('HOME');
   const [logs, setLogs] = useState([]);
   const [networkStats, setNetworkStats] = useState({ bandwidth: '0.0', latency: '0' });
@@ -31,6 +36,7 @@ export const NexusProvider = ({ children }) => {
   const [selectedVoiceURI, setSelectedVoiceURI] = useState(() => localStorage.getItem('nexus_voice') || '');
   const [autoLaunch, setAutoLaunch] = useState(() => localStorage.getItem('nexus_autolaunch') === 'true');
   const [isProUser, setIsProUser] = useState(() => localStorage.getItem('nexus_pro_status') === 'true' || false);
+  const [proExpiryDate, setProExpiryDate] = useState(() => parseInt(localStorage.getItem('nexus_pro_expiry')) || 0);
 
   const [userProfile, setUserProfile] = useState(() => {
     try {
@@ -41,6 +47,9 @@ export const NexusProvider = ({ children }) => {
 
   const [onlineVoice, setOnlineVoice] = useState(() => localStorage.getItem('nexus_online_voice') || 'Puck');
   const [personaBio, setPersonaBio] = useState(() => localStorage.getItem('nexus_ai_persona') || '');
+  
+  // ⚡ MOBILITY FLEET STATE FOR NEURAL LINK
+  const [mobilityFleet, setMobilityFleet] = useState([]);
 
   const [personnel, setPersonnel] = useState(() => {
     try {
@@ -51,6 +60,7 @@ export const NexusProvider = ({ children }) => {
 
   const [botName, setBotName] = useState(() => localStorage.getItem('nexus_bot_name') || 'NEXUS');
   const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('nexus_gemini_key') || '');
+  const [githubToken, setGithubToken] = useState(() => localStorage.getItem('nexus_github_token') || '');
 
   const [userEmail, setUserEmail] = useState(() => localStorage.getItem('nexus_email') || '');
   const [appPassword, setAppPassword] = useState(() => localStorage.getItem('nexus_app_pass') || '');
@@ -66,6 +76,7 @@ export const NexusProvider = ({ children }) => {
   useEffect(() => { localStorage.setItem('nexus_tiktok', tiktokUrl); }, [tiktokUrl]);
   useEffect(() => { localStorage.setItem('nexus_youtube', youtubeUrl); }, [youtubeUrl]);
   useEffect(() => { localStorage.setItem('nexus_instagram', instagramUrl); }, [instagramUrl]);
+  useEffect(() => { localStorage.setItem('nexus_github_token', githubToken); }, [githubToken]);
 
   const [modelName, setModelName] = useState(() => localStorage.getItem('nexus_model_name') || 'gemini-2.5-flash');
   
@@ -131,6 +142,101 @@ export const NexusProvider = ({ children }) => {
   const usagePercentage = (apiUsage / dailyLimit) * 100;
   // -------------------------------------------
 
+  // ⚡ AUTHENTICATION STATE
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  // --- 🚨 PHASE 3: SECURE CLOUD UPLINK (FIREBASE) 🚨 ---
+  useEffect(() => {
+      const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+          setCurrentUser(user);
+          setAuthLoading(false);
+          
+          if (user) {
+              console.log(`[FIREBASE_AUTH] Uplink established for UID: ${user.uid}`);
+              const userRef = doc(db, 'users', user.uid);
+              const unsubscribeDoc = onSnapshot(userRef, (docSnap) => {
+                  if (docSnap.exists()) {
+                      const data = docSnap.data();
+                      if (data.isProUser !== undefined) setIsProUser(data.isProUser);
+                      if (data.proExpiryDate !== undefined) setProExpiryDate(data.proExpiryDate);
+                  } else {
+                      setDoc(userRef, {
+                          isProUser: false,
+                          proExpiryDate: 0,
+                          accountCreated: new Date().toISOString()
+                      }, { merge: true });
+                  }
+              }, (error) => {
+                  console.error("[FIREBASE_FRACTURE] Firestore listener failed:", error);
+              });
+              return () => unsubscribeDoc();
+          } else {
+              console.log("[FIREBASE_AUTH] No active user. Enforcing Paywall.");
+              setIsProUser(false);
+              setProExpiryDate(0);
+          }
+      });
+      return () => unsubscribeAuth();
+  }, []);
+
+  // --- 🚨 PHASE 3: GLOBAL MOBILITY LISTENER 🚨 ---
+  // This ensures the AI always has the latest e-bike data even if the Director Hub is closed.
+  useEffect(() => {
+      if (!currentUser) return; // Only listen if authenticated
+      const fleetRef = collection(db, 'mobility_fleet');
+      const unsubscribe = onSnapshot(fleetRef, (snapshot) => {
+          const fleetData = [];
+          snapshot.forEach(doc => {
+              fleetData.push({ id: doc.id, ...doc.data() });
+          });
+          fleetData.sort((a, b) => a.id.localeCompare(b.id));
+          setMobilityFleet(fleetData);
+      }, (error) => {
+          console.error("[FIREBASE_GLOBAL] Fleet sync fracture:", error);
+      });
+      return () => unsubscribe();
+  }, [currentUser]);
+
+  // ⚡ AUTONOMOUS FLEET MANAGEMENT (JARVIS COMMANDS)
+  useEffect(() => {
+      const handleFleetManagement = async (e) => {
+          const { action, asset_id, status, maintenance_notes, maintenance_cost } = e.detail;
+          if (!asset_id) return;
+          
+          const cleanId = asset_id.toUpperCase();
+          const bikeRef = doc(db, 'mobility_fleet', cleanId);
+          
+          try {
+              if (action === 'ADD') {
+                  await setDoc(bikeRef, {
+                      status: status || 'STANDBY', battery: 100, speed: '0 km/h', rider: 'None', contact: '', returnDate: '', revenue: 0,
+                      maintenanceNotes: maintenance_notes || '',
+                      maintenanceCost: maintenance_cost || 0
+                  });
+                  speak(`Asset ${cleanId} registered to the cloud.`);
+              } else if (action === 'UPDATE') {
+                  const updates = {};
+                  if (status) updates.status = status;
+                  if (maintenance_notes) updates.maintenanceNotes = maintenance_notes;
+                  if (maintenance_cost !== undefined) updates.maintenanceCost = maintenance_cost;
+                  
+                  await updateDoc(bikeRef, updates);
+                  speak(`Asset ${cleanId} updated. ${status === 'MAINTENANCE' ? 'Grounded for repairs.' : ''}`);
+              } else if (action === 'DELETE') {
+                  await deleteDoc(bikeRef);
+                  speak(`Asset ${cleanId} decommissioned and wiped from the cloud.`);
+              }
+          } catch (error) {
+              console.error("Jarvis failed to manage fleet:", error);
+              speak(`Error updating asset ${cleanId}.`);
+          }
+      };
+      
+      window.addEventListener('MANAGE_MOBILITY_FLEET', handleFleetManagement);
+      return () => window.removeEventListener('MANAGE_MOBILITY_FLEET', handleFleetManagement);
+  }, []);
+
   const addLog = (msg) => setLogs(prev => [`[${new Date().toLocaleTimeString()}] ${msg}`, ...prev].slice(0, 50));
 
   const dispatchAgentAction = (toolName, parameters) => {
@@ -141,7 +247,12 @@ export const NexusProvider = ({ children }) => {
   };
 
   // ⚡ Live Bridge is the core of Nexus communication
-  const { isLiveConnected, connectLiveBridge, disconnectLiveBridge, transmitTextToLiveBridge, toggleMicMute } = useLiveBridge(geminiKey, dispatchAgentAction, botName, onlineVoice, personaBio, transmitToMobile, userEmail, appPassword, calendarLink, trackApiCall);
+  // Pass the mobilityFleet directly into the hook's arguments
+  const { isLiveConnected, connectLiveBridge, disconnectLiveBridge, transmitTextToLiveBridge, toggleMicMute } = useLiveBridge(geminiKey, dispatchAgentAction, botName, onlineVoice, personaBio, transmitToMobile, userEmail, appPassword, calendarLink, trackApiCall, mobilityFleet);
+
+  useEffect(() => {
+      isLiveConnectedRef.current = isLiveConnected;
+  }, [isLiveConnected]);
 
   // ⚡ THE SUBCONSCIOUS MIND IS IGNITED HERE
   useCognitiveObserver(geminiKey, isLiveConnected, transmitTextToLiveBridge, commsLog);
@@ -177,7 +288,38 @@ export const NexusProvider = ({ children }) => {
     localStorage.setItem('nexus_model_name', modelName);
     localStorage.setItem('nexus_online_voice', onlineVoice); 
     localStorage.setItem('nexus_ai_persona', personaBio);
-  }, [userProfile, personnel, searchKeys, dictionary, botName, geminiKey, modelName, onlineVoice, personaBio]);
+    localStorage.setItem('nexus_pro_status', String(isProUser));
+    localStorage.setItem('nexus_pro_expiry', proExpiryDate.toString());
+  }, [userProfile, personnel, searchKeys, dictionary, botName, geminiKey, modelName, onlineVoice, personaBio, isProUser, proExpiryDate]);
+
+// --- ⏳ AUTONOMOUS NEXUS PRO CLOCK ---
+  useEffect(() => {
+      // If they are not pro, or the expiry date is 0, do nothing.
+      if (!isProUser || !proExpiryDate) return;
+
+      const checkExpiry = () => {
+          const now = Date.now();
+          const timeRemaining = proExpiryDate - now;
+          const daysRemaining = Math.ceil(timeRemaining / (1000 * 60 * 60 * 24));
+
+          if (daysRemaining <= 0) {
+              console.log("[NEXUS_PRO] Subscription expired. System locked to Free Tier.");
+              setIsProUser(false);
+              setProExpiryDate(0);
+          } else if (daysRemaining <= 5) {
+              // 4-second delay allows the UI and Audio Subsystem to boot up first
+              setTimeout(() => {
+                  const activeName = userProfile?.name || 'Jim';
+                  speak(`${activeName}, your Nexus Pro uplink expires in ${daysRemaining} days. Please ensure your payment matrix is updated to maintain access to the Bounty Swarm.`);
+                  setAgentNotification(`⚠️ PRO UPLINK EXPIRING: ${daysRemaining} DAYS REMAINING`);
+                  playSound('error');
+              }, 4000);
+          }
+      };
+      
+      checkExpiry();
+  }, [isProUser, proExpiryDate, userProfile?.name]); 
+  // ------------------------------------
 
   useEffect(() => {
     let retryInterval;
@@ -261,7 +403,7 @@ export const NexusProvider = ({ children }) => {
       
       transmitToMobile(t, 'NEXUS_PC');
 
-      if (isLiveConnected) {
+      if (isLiveConnectedRef.current) {
           return; 
       }
 
@@ -352,18 +494,6 @@ export const NexusProvider = ({ children }) => {
     }
   }, [dictionary, isLiveConnected, transmitToMobile]); 
 
-  // ⚡ FIX: Only auto-open the chat ONCE per session. Let the user close it!
-  const hasAutoOpenedChat = useRef(false);
-
-  useEffect(() => {
-      if (isLiveConnected && !hasAutoOpenedChat.current) {
-          setActiveMode('CHAT');
-          hasAutoOpenedChat.current = true;
-      } else if (!isLiveConnected) {
-          hasAutoOpenedChat.current = false;
-      }
-  }, [isLiveConnected]); // NEVER put activeMode in this array!
-
   useEffect(() => {
       const checkForUpdates = async () => {
           try {
@@ -395,6 +525,8 @@ export const NexusProvider = ({ children }) => {
           else if (mode === 'PROBLEM_SOLVER') setActiveMode('PROBLEM_SOLVER');
           else if (mode === 'WORLD_NEXUS') setActiveMode('WORLD_NEXUS');
           else if (mode === 'APP_BUILDER') setActiveMode('APP_BUILDER');
+          else if (mode === 'OPEN_BOUNTY_HUNTER' || mode === 'BOUNTY_HUNTER') setActiveMode('BOUNTY_HUNTER');
+          else if (mode === 'OPEN_DIRECTOR_HUB' || mode === 'DIRECTOR_HUB') setActiveMode('DIRECTOR_HUB');
       };
       
       window.addEventListener('SWITCH_NEXUS_MODE', handleModeSwitch);
@@ -408,7 +540,7 @@ export const NexusProvider = ({ children }) => {
       userProfile, updateUserProfile: (d) => setUserProfile(prev => ({...prev, ...d})),
       personnel, setPersonnel, deleteUser,
       dictionary, setDictionary, 
-      botName, setBotName, geminiKey, setGeminiKey, modelName, setModelName,
+      botName, setBotName, geminiKey, setGeminiKey, githubToken, setGithubToken, modelName, setModelName,
       searchKeys, setSearchKeys, playSound, processVoiceInput,
       isLiveConnected, connectLiveBridge, disconnectLiveBridge, transmitTextToLiveBridge,
       onlineVoice, setOnlineVoice, 
@@ -416,10 +548,12 @@ export const NexusProvider = ({ children }) => {
       autoLaunch, toggleAutoLaunch, networkStats, personaBio, setPersonaBio,
       commsLog, transmitToMobile,
       userEmail, setUserEmail, appPassword, setAppPassword, calendarLink, setCalendarLink,
-      isProUser, toggleMicMute,
+      isProUser, setIsProUser, proExpiryDate, setProExpiryDate, toggleMicMute,
       tiktokUrl, setTiktokUrl, youtubeUrl, setYoutubeUrl, instagramUrl, setInstagramUrl,
       // ⚡ ITT EXPORTS
-      apiUsage, dailyLimit, setDailyLimit, usagePercentage, trackApiCall, resetApiUsage
+      apiUsage, dailyLimit, setDailyLimit, usagePercentage, trackApiCall, resetApiUsage,
+      // ⚡ AUTH EXPORTS
+      currentUser, authLoading
     }}>
       
       {agentNotification && (

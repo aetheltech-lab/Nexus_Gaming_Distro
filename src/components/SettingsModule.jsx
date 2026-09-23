@@ -1,10 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNexus } from '../context/NexusContext';
+import { auth, db } from '../firebaseConfig';
+import { doc, setDoc } from 'firebase/firestore';
 import { 
-  Save, User, Mail, Music, Calendar, ShieldCheck, 
+  Save, User, Mail, Music, Calendar, ShieldCheck, ShieldAlert, 
   Database, Trash2, Brain, Power, Mic,
   Key, Cpu, ScanFace, X, CheckCircle,
-  Heart, DollarSign, Info, Smartphone, ScanLine, Globe
+  Heart, DollarSign, Info, Smartphone, ScanLine, Globe, Zap, CreditCard, Crown
 } from 'lucide-react';
 import * as faceapi from 'face-api.js'; 
 import { QRCodeSVG } from 'qrcode.react'; 
@@ -15,21 +17,22 @@ const SettingsModule = () => {
     const { t, i18n } = useTranslation();
   const { 
     voices, selectedVoiceURI, setSelectedVoiceURI, onlineVoice, setOnlineVoice, personaBio, setPersonaBio, autoLaunch, toggleAutoLaunch, userProfile, updateUserProfile, personnel, setPersonnel, deleteUser,
-    botName, setBotName, geminiKey, setGeminiKey, xaiKey, setXaiKey,
+    botName, setBotName, geminiKey, setGeminiKey, xaiKey, setXaiKey, githubToken, setGithubToken,
     searchKeys, setSearchKeys,
     switchSettingsTab, playSound, speak, activeMode,
     userEmail, setUserEmail, appPassword, setAppPassword, calendarLink, setCalendarLink,
-    tiktokUrl, setTiktokUrl, youtubeUrl, setYoutubeUrl, instagramUrl, setInstagramUrl
+    tiktokUrl, setTiktokUrl, youtubeUrl, setYoutubeUrl, instagramUrl, setInstagramUrl,
+    isProUser, setIsProUser, proExpiryDate, setProExpiryDate
   } = useNexus();
 
   const activeTab = activeMode.split('_').pop().toUpperCase();
   const isAdmin = userProfile?.authority === 'Admin';
 
-  const [webhookUrl, setWebhookUrl] = useState(localStorage.getItem('nexus_social_webhook') || '');
+  const [showAdminPrompt, setShowAdminPrompt] = useState(false);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminError, setAdminError] = useState("");
 
-  useEffect(() => {
-      localStorage.setItem('nexus_pro_status', 'true');
-  }, []);
+  const [webhookUrl, setWebhookUrl] = useState(localStorage.getItem('nexus_social_webhook') || '');
 
   const [activeScannerId, setActiveScannerId] = useState(null);
   const [scannerStatus, setScannerStatus] = useState("INITIALIZING OPTICAL UPLINK...");
@@ -72,6 +75,7 @@ const SettingsModule = () => {
         localStorage.setItem('nexus_user_profile', JSON.stringify(finalizedProfile));
         
         localStorage.setItem('nexus_social_webhook', webhookUrl || '');
+        localStorage.setItem('nexus_github_token', githubToken || '');
         
         const safePersonnel = personnel || [];
         const exists = safePersonnel.find(p => p.name === finalizedProfile.name);
@@ -152,7 +156,7 @@ const SettingsModule = () => {
   };
 
   return (
-    <div className="w-full h-full flex flex-col items-center justify-start pt-6 px-10 space-y-8 bg-zinc-950 font-sans relative text-zinc-100">
+    <div className="w-full h-full flex flex-col items-center justify-start pt-6 px-10 pb-4 space-y-8 bg-zinc-950 font-sans relative text-zinc-100 overflow-y-auto custom-scrollbar">
       
       {activeScannerId && (
           <div className="absolute inset-0 z-50 bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-10 animate-in fade-in">
@@ -179,6 +183,82 @@ const SettingsModule = () => {
           </div>
       )}
 
+      {/* 🚨 THE DIRECTOR OVERRIDE MODAL 🚨 */}
+      <AnimatePresence>
+        {showAdminPrompt && (
+          <motion.div 
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="absolute inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-md pointer-events-auto font-sans"
+              onClick={(e) => e.stopPropagation()}
+          >
+              <div className="relative bg-zinc-950 border border-red-500/50 p-8 rounded-2xl shadow-[0_0_40px_rgba(239,68,68,0.2)] w-[400px]">
+                  <div className="flex items-center gap-3 mb-6 border-b border-zinc-800 pb-4">
+                      <ShieldAlert className="text-red-500 animate-pulse" size={24} />
+                      <h2 className="text-zinc-100 font-bold tracking-widest uppercase text-sm">Security Override</h2>
+                  </div>
+                  
+                  <p className="text-[11px] text-zinc-400 uppercase tracking-widest font-semibold mb-6 leading-relaxed">
+                      Restricted Sector. Enter Director Clearance Cipher to unlock Root access.
+                  </p>
+
+                  <input 
+                      type="password" 
+                      value={adminPassword}
+                      onChange={(e) => { setAdminPassword(e.target.value); setAdminError(''); }}
+                      placeholder="ENTER CIPHER..."
+                      className="w-full bg-black border border-zinc-800 rounded-md p-3 text-[13px] text-center tracking-[0.5em] text-red-400 outline-none focus:border-red-500 transition-all mb-2"
+                      onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                              if (adminPassword === 'AETHEL_DIRECTOR_2026') {
+                                  updateUserProfile({ authority: 'Admin' });
+                                  setShowAdminPrompt(false);
+                                  setAdminPassword('');
+                                  playSound('success');
+                                  speak("Identity confirmed. Director protocols unlocked.");
+                              } else {
+                                  setAdminError('ACCESS DENIED. INVALID CIPHER.');
+                                  playSound('error');
+                              }
+                          }
+                      }}
+                  />
+                  
+                  <div className="h-4 mb-4 text-center">
+                      {adminError && <span className="text-[10px] text-red-500 font-bold uppercase tracking-widest">{adminError}</span>}
+                  </div>
+
+                  <div className="flex gap-3">
+                      <button 
+                          onClick={() => { setShowAdminPrompt(false); setAdminPassword(''); setAdminError(''); }}
+                          className="flex-1 bg-zinc-900 text-zinc-400 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase hover:bg-zinc-800 transition-all"
+                      >
+                          Abort
+                      </button>
+                      <button 
+                          onClick={() => {
+                              if (adminPassword === 'AETHEL_DIRECTOR_2026') {
+                                  updateUserProfile({ authority: 'Admin' });
+                                  setShowAdminPrompt(false);
+                                  setAdminPassword('');
+                                  playSound('success');
+                                  speak("Identity confirmed. Director protocols unlocked.");
+                              } else {
+                                  setAdminError('ACCESS DENIED. INVALID CIPHER.');
+                                  playSound('error');
+                              }
+                          }}
+                          className="flex-1 bg-red-600/20 border border-red-500/50 text-red-400 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase hover:bg-red-600 hover:text-white transition-all shadow-[0_0_15px_rgba(239,68,68,0.2)]"
+                      >
+                          Authorize
+                      </button>
+                  </div>
+              </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* --- TAB NAVIGATION BUTTONS --- */}
       <div className="flex gap-4 border-b border-zinc-800 pb-5 w-full justify-center">
         <button onClick={() => switchSettingsTab('IDENTITY')} className={`px-6 py-2.5 rounded-md border text-[11px] uppercase font-bold transition-all shadow-sm ${activeTab === 'IDENTITY' ? 'bg-zinc-800 text-zinc-100 border-zinc-700' : 'bg-transparent border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/50'}`}>{t('settings.identity')}</button>
@@ -190,16 +270,19 @@ const SettingsModule = () => {
         </button>        
         
         <button onClick={() => switchSettingsTab('SYSTEM')} className={`px-6 py-2.5 rounded-md border text-[11px] uppercase font-bold transition-all shadow-sm ${activeTab === 'SYSTEM' ? 'bg-zinc-800 text-zinc-100 border-zinc-700' : 'bg-transparent border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900/50'}`}>{t('settings.system')}</button>
+        <button onClick={() => switchSettingsTab('PRO')} className={`px-6 py-2.5 rounded-md border text-[11px] uppercase font-bold transition-all shadow-sm flex items-center gap-2 ${activeTab === 'PRO' ? 'bg-amber-500 border-amber-400 text-black shadow-[0_0_15px_rgba(245,158,11,0.4)]' : 'bg-transparent border-transparent text-amber-500/70 hover:text-amber-400 hover:bg-zinc-900/50'}`}>
+          <Crown size={14} /> {t('settings.pro', 'Nexus Pro')}
+        </button>
         <button onClick={() => switchSettingsTab('SUPPORT')} className={`px-6 py-2.5 rounded-md border text-[11px] uppercase font-bold transition-all shadow-sm flex items-center gap-2 ${activeTab === 'SUPPORT' || activeTab === 'LICENSE' ? 'bg-green-600 border-green-500 text-white' : 'bg-transparent border-transparent text-green-500/70 hover:text-green-400 hover:bg-zinc-900/50'}`}>
           <Heart size={14} /> {t('settings.support')}
         </button>
       </div>
 
       {/* --- TAB CONTENT WRAPPER --- */}
-      <div className="w-full max-w-4xl min-h-[400px]">
+      <div className="w-full max-w-4xl flex-1 shrink-0 pb-10">
         
         {/* IDENTITY TAB */}
-        <div className={activeTab === 'IDENTITY' ? 'block space-y-6 animate-in fade-in duration-500 max-h-[600px] overflow-y-auto custom-scrollbar pr-2 pb-4' : 'hidden'}>
+        <div className={activeTab === 'IDENTITY' ? 'block space-y-6 animate-in fade-in duration-500 pb-4' : 'hidden'}>
           
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
               <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2">Admin Profile</h3>
@@ -224,7 +307,17 @@ const SettingsModule = () => {
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider block mb-1.5">Authority Clearance</label>
-                    <select value={userProfile?.authority || 'Simple User'} onChange={(e) => updateUserProfile({authority: e.target.value})} className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none cursor-pointer text-zinc-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition-all appearance-none">
+                    <select 
+                        value={userProfile?.authority || 'Simple User'} 
+                        onChange={(e) => {
+                            if (e.target.value === 'Admin') {
+                                setShowAdminPrompt(true);
+                            } else {
+                                updateUserProfile({authority: 'Simple User'});
+                            }
+                        }} 
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none cursor-pointer text-zinc-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition-all appearance-none"
+                    >
                       <option value="Simple User">Standard Access</option>
                       <option value="Admin">Admin Root</option>
                     </select>
@@ -233,20 +326,24 @@ const SettingsModule = () => {
           </div>
 
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
-              <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2 flex items-center gap-2">
-                  <Brain size={14} className="text-purple-500" /> Neural Bridge API Keys
-              </h3>
-              <div className="grid grid-cols-2 gap-6">
-                  <div className="space-y-1.5">
-                      <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Key size={14}/> Google AI Studio (Gemini Live)</label>
-                      <input type="password" value={geminiKey} onChange={e => setGeminiKey(e.target.value)} placeholder="AIzaSy..." className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 tracking-widest transition-all" />
-                  </div>
-                  <div className="space-y-1.5">
-                      <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Key size={14}/> xAI Console (Grok API)</label>
-                      <input type="password" value={xaiKey} onChange={e => setXaiKey(e.target.value)} placeholder="xai-..." className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 tracking-widest transition-all" />
-                  </div>
-              </div>
-          </div>
+           <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2 flex items-center gap-2">
+               <Brain size={14} className="text-purple-500" /> Neural Bridge API Keys
+           </h3>
+           <div className="grid grid-cols-3 gap-6">
+               <div className="space-y-1.5">
+                   <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Key size={14}/> Google AI Studio (Gemini)</label>
+                   <input type="password" value={geminiKey} onChange={e => setGeminiKey(e.target.value)} placeholder="AIzaSy..." className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 tracking-widest transition-all" />
+               </div>
+               <div className="space-y-1.5">
+                   <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Key size={14}/> xAI Console (Grok)</label>
+                   <input type="password" value={xaiKey} onChange={e => setXaiKey(e.target.value)} placeholder="xai-..." className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 tracking-widest transition-all" />
+               </div>
+               <div className="space-y-1.5">
+                   <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Key size={14}/> GitHub PAT (Swarm Deployer)</label>
+                   <input type="password" value={githubToken || ''} onChange={e => setGithubToken(e.target.value)} placeholder="ghp_..." className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 tracking-widest transition-all" />
+               </div>
+           </div>
+       </div>
 
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
               <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2 flex items-center gap-2">
@@ -328,7 +425,7 @@ const SettingsModule = () => {
 
         {/* DATABASE TAB */}
         <div className={activeTab === 'DATABASE' ? 'block animate-in fade-in duration-500' : 'hidden'}>
-          <div className="grid grid-cols-2 gap-5 h-[450px] overflow-y-auto custom-scrollbar pr-2">
+          <div className="grid grid-cols-2 gap-5 pr-2">
             {personnel.map(person => (
               <div key={person.id} className="relative bg-zinc-900 border border-zinc-800 p-6 rounded-lg flex items-center gap-5 group shadow-sm hover:border-zinc-700 transition-all">
                 <div className="w-14 h-14 bg-zinc-950 border border-zinc-800 rounded-md flex items-center justify-center relative overflow-hidden flex-shrink-0">
@@ -548,16 +645,116 @@ const SettingsModule = () => {
           </div>
         </div>
 
+{/* PRO TAB */}
+        <div className={activeTab === 'PRO' ? 'block animate-in fade-in duration-500 pb-4' : 'hidden'}>
+            <div className="flex flex-col items-center justify-center space-y-6 mt-2">
+                <div className="text-center space-y-3 mb-4">
+                    <Crown size={48} className={`mx-auto ${isProUser ? 'text-amber-400 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]' : 'text-zinc-600'}`} />
+                    <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">Nexus Pro Matrix</h2>
+                    <p className="text-zinc-500 font-semibold tracking-widest uppercase text-[11px]">
+                        {isProUser ? 'Uplink Active // Full Access Granted' : 'Restricted Sector // Upgrade Required'}
+                    </p>
+                </div>
+
+                {isProUser && (
+                    <div className="w-full bg-amber-500/10 border border-amber-500/30 p-6 rounded-xl flex items-center justify-between shadow-[0_0_20px_rgba(245,158,11,0.1)]">
+                        <div>
+                            <div className="text-amber-400 font-bold uppercase tracking-wider text-sm mb-1 flex items-center gap-2">
+                                <CheckCircle size={16}/> Pro Uplink Active
+                            </div>
+                            <div className="text-zinc-400 text-[11px] uppercase tracking-widest mt-2">
+                                Valid until: {new Date(proExpiryDate).toLocaleDateString()}
+                            </div>
+                        </div>
+                        <div className="text-right">
+                            <div className="text-3xl font-bold text-amber-500">{Math.ceil((proExpiryDate - Date.now()) / (1000 * 60 * 60 * 24))}</div>
+                            <div className="text-zinc-500 text-[10px] font-bold uppercase tracking-widest mt-1">Days Remaining</div>
+                        </div>
+                    </div>
+                )}
+
+                <div className="w-full bg-zinc-900 border border-zinc-800 p-8 rounded-xl shadow-lg space-y-6 relative overflow-hidden">
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/5 rounded-full blur-3xl pointer-events-none"></div>
+                    
+                    <div className="space-y-4">
+                        <h3 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
+                            <Zap className="text-amber-500" size={20} /> Nexus Engineering Suite
+                        </h3>
+                        <p className="text-[13px] text-zinc-400 leading-relaxed font-medium">
+                            Upgrade to the Pro Matrix to unlock the ultimate AI Software Factory. Scaffold applications via voice, analyze 3D hardware schematics, and deploy the Swarm to autonomously hunt freelance bounties while you sleep.
+                        </p>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4 py-5 border-y border-zinc-800/50">
+                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> App Forge Compiler</div>
+                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> 3D Hardware Designer</div>
+                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> Hunter Bounty Matrix</div>
+                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> Priority Cloud Uplink</div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2">
+                        <div>
+                            <div className="text-2xl font-bold text-white flex items-center gap-2">
+                                €5.00 <span className="text-sm text-zinc-500 font-medium tracking-wide">/ 30 Days</span>
+                            </div>
+                            <div className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest mt-1">Billed monthly. Cancel anytime.</div>
+                        </div>
+                        
+                        <button 
+                            onClick={() => {
+                                speak("Initializing secure Stripe payment gateway.");
+                                if (window.require) window.require('electron').shell.openExternal('https://buy.stripe.com/test_dRm5kCfWZ76TgkD8i5dwc00');
+                            }}
+                            className="bg-zinc-100 hover:bg-white text-zinc-950 px-8 py-3.5 rounded-md transition-all font-bold uppercase tracking-wider flex items-center gap-3 shadow-xl hover:scale-105 transform duration-200"
+                        >
+                            <CreditCard size={18} /> Initialize Payment
+                        </button>
+                    </div>
+                </div>
+
+                {isAdmin && (
+                   <button 
+                       onClick={async () => {
+                           const user = auth.currentUser;
+                           if (!user) {
+                               speak("No active cloud session found.");
+                               return;
+                           }
+                           
+                           const userRef = doc(db, 'users', user.uid);
+                           
+                           if (isProUser) {
+                               // DEV TOOL: REVOKE PRO IN CLOUD
+                               await setDoc(userRef, { isProUser: false, proExpiryDate: 0 }, { merge: true });
+                               speak("Director override. Cloud Pro matrix revoked.");
+                           } else {
+                               // DEV TOOL: ADD 30 DAYS IN CLOUD
+                               const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+                               await setDoc(userRef, { isProUser: true, proExpiryDate: Date.now() + THIRTY_DAYS }, { merge: true });
+                               speak("Director override. Cloud Pro matrix simulated.");
+                           }
+                       }}
+                       className="text-[10px] text-zinc-600 hover:text-amber-500 transition-colors uppercase font-bold tracking-widest underline mt-4"
+                   >
+                       {isProUser ? "[DEV OVERRIDE: Revoke Cloud Pro Status]" : "[DEV OVERRIDE: Simulate Cloud Webhook]"}
+                   </button>
+                )}
+
+            </div>
+        </div>
+
       </div>
 
-      {activeTab !== 'SUPPORT' && activeTab !== 'LICENSE' && (
-        <button 
-          type="button" 
-          onClick={handleSyncAndArchive} 
-          className="w-full max-w-4xl bg-blue-600 text-white py-4 rounded-md text-[13px] font-bold tracking-widest uppercase hover:bg-blue-500 transition-all flex items-center justify-center gap-3 shadow-sm active:scale-[0.98] mt-4"
-        >
-          <Save size={18} /> Save Configuration
-        </button>
+      {activeTab !== 'SUPPORT' && activeTab !== 'LICENSE' && activeTab !== 'PRO' && (
+        <div className="w-full max-w-4xl sticky bottom-0 bg-zinc-950/95 backdrop-blur-md pt-4 pb-6 z-50 mt-auto border-t border-zinc-800/50 shrink-0">
+            <button 
+              type="button" 
+              onClick={handleSyncAndArchive} 
+              className="w-full bg-blue-600 text-white py-4 rounded-md text-[13px] font-bold tracking-widest uppercase hover:bg-blue-500 transition-all flex items-center justify-center gap-3 shadow-sm active:scale-[0.98]"
+            >
+              <Save size={18} /> Save Configuration
+            </button>
+        </div>
       )}
     </div>
   );

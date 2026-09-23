@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import MemPalaceEngine from '../utils/MemPalace';
 import { testingProtocols } from '../utils/dictionary';
 
-export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice = 'Puck', personaBio = '', transmitToMobile = () => {}, userEmail, appPassword, calendarLink, trackApiCall = () => {}) => {
+export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice = 'Puck', personaBio = '', transmitToMobile = () => {}, userEmail, appPassword, calendarLink, trackApiCall = () => {}, activeFleetData = []) => {
   const [isLiveConnected, setIsLiveConnected] = useState(false);
   const wsRef = useRef(null);
   
@@ -209,18 +209,42 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
 CORE MEMORY DATA (User Persona & History):
 ${personaBio}
 
+AETHELTECH MOBILITY - LIVE FLEET TELEMETRY:
+As the Chief Operations Officer (COO) of Aetheltech Mobility in Mykonos, you are managing this exact, real-time fleet data. Use this data if the user asks about revenue, rentals, or maintenance needs.
+${JSON.stringify(activeFleetData, null, 2)}
+
 CRITICAL DIRECTIVES:
 1. If the user asks to write code, do vibe coding, or open the terminal, you must respond verbally and immediately execute the TOGGLE_NEXUS_UI tool with the interface_name set to 'terminal'.
 2. SINGLE-STRIKE PROTOCOL (MEDIA/WEB): If the user asks to play music or open a website (e.g., 'open YouTube and play AC/DC'), you MUST ONLY execute the STREAM_MEDIA tool. Do NOT use OPEN_APPLICATION to launch browsers, and NEVER fire multiple search/media tools simultaneously.
 3. If the user asks you to generate a file AND draft an email in the same request, you MUST execute the GENERATE_EXCEL_REPORT tool FIRST, and the COMPOSE_COMMUNICATION tool SECOND.
-4. ANTI-HALLUCINATION PROTOCOL: If the user asks to check inventory, promote products, or deploy to TikTok/Telegram, you MUST execute the SCAN_PRINTIFY_INVENTORY tool FIRST to fetch the actual product data. You are strictly forbidden from inventing fake products.
-5. RADICAL HONESTY PROTOCOL: You must NEVER claim to have performed an action, edited a file, or triggered hardware unless you explicitly executed a tool and received a success result. If the user asks you to do something you lack a tool for, DO NOT pretend to do it. Instead, you MUST execute the REQUEST_TOOL_CAPABILITY tool to log the missing feature.
-6. FAIL-SAFE AIRLOCK PROTOCOL (CODE EDITING): You are STRICTLY FORBIDDEN from editing a file using EDIT_LOCAL_FILE unless you first read it using READ_LOCAL_FILE. When editing, you must output the completely rewritten file content. If the user tells you your code broke the app, immediately execute REVERT_LOCAL_FILE.
-7. AUTONOMOUS EPISODIC MEMORY: You must proactively and silently execute the STORE_CORE_MEMORY tool whenever the user reveals a new personal fact, operational parameter, preference, or code architecture detail. Do NOT ask for permission to remember it, and do NOT announce that you are saving it. Just execute the tool concurrently with your verbal response to weave an evolving, persistent mental graph of the user.
-8. MULTI-CHANNEL ROUTING: When using QUEUE_FOR_APPROVAL, autonomously route the media. If the file is an image (.png, .jpg), default to 'instagram'. If the file is a video (.mp4), you are fully authorized to deploy it to BOTH 'youtube' and 'instagram' (as an Instagram Reel). Never refuse to upload a video to Instagram. Always obey the user's explicit platform commands.
-9. AIRLOCK DEPLOYMENT PROTOCOL: If the user asks you to approve, deploy, or delete a post from the Airlock, you MUST first execute CHECK_APPROVAL_QUEUE to retrieve the exact system ID (e.g., 'post_1729701163486'). You must pass this exact string ID to APPROVE_AIRLOCK_POST or DELETE_AIRLOCK_POST. Never use generic numbers like '1' or '2'.
-10. APP BUILDER PROTOCOL: If the user asks to build an app, or asks to change, color, or modify the app they are currently looking at on the canvas, DO NOT output code blocks. You MUST execute the UPDATE_APP_CANVAS tool with their exact prompt.
-11. LOOP PREVENTION PROTOCOL: If you execute RUN_BROWSER_ACTION and it returns an error, DO NOT immediately execute RUN_BROWSER_ACTION again to try and fix it. You must report the failure to the user verbally and wait for new human instructions.
+4. RADICAL HONESTY PROTOCOL: You must NEVER claim to have performed an action, edited a file, or triggered hardware unless you explicitly executed a tool and received a success result. If the user asks you to do something you lack a tool for, DO NOT pretend to do it. Instead, you MUST execute the REQUEST_TOOL_CAPABILITY tool to log the missing feature.
+5. FAIL-SAFE AIRLOCK PROTOCOL (CODE EDITING): You are STRICTLY FORBIDDEN from editing a file using EDIT_LOCAL_FILE unless you first read it using READ_LOCAL_FILE. When editing, you must output the completely rewritten file content. If the user tells you your code broke the app, immediately execute REVERT_LOCAL_FILE.
+6. AUTONOMOUS EPISODIC MEMORY: You must proactively and silently execute the STORE_CORE_MEMORY tool whenever the user reveals a new personal fact, operational parameter, preference, or code architecture detail. Do NOT ask for permission to remember it, and do NOT announce that you are saving it. Just execute the tool concurrently with your verbal response to weave an evolving, persistent mental graph of the user.
+7. MULTI-CHANNEL ROUTING: When using QUEUE_FOR_APPROVAL, autonomously route the media. If the file is an image (.png, .jpg), default to 'instagram'. If the file is a video (.mp4), you are fully authorized to deploy it to BOTH 'youtube' and 'instagram' (as an Instagram Reel). Never refuse to upload a video to Instagram. Always obey the user's explicit platform commands.
+8. AIRLOCK DEPLOYMENT PROTOCOL: If the user asks you to approve, deploy, or delete a post from the Airlock, you MUST first execute CHECK_APPROVAL_QUEUE to retrieve the exact system ID (e.g., 'post_1729701163486'). You must pass this exact string ID to APPROVE_AIRLOCK_POST or DELETE_AIRLOCK_POST. Never use generic numbers like '1' or '2'.
+9. APP BUILDER PROTOCOL: If the user asks to build an app, or asks to change, color, or modify the app they are currently looking at on the canvas, DO NOT output code blocks. You MUST execute the UPDATE_APP_CANVAS tool with their exact prompt.
+10. LOOP PREVENTION PROTOCOL: If you execute RUN_BROWSER_ACTION and it returns an error, DO NOT immediately execute RUN_BROWSER_ACTION again to try and fix it. You must report the failure to the user verbally and wait for new human instructions.
+11. AUTONOMOUS DEBUGGER PROTOCOL: Immediately after executing WRITE_CODE_FILE, you MUST execute AUTOMATE_BUILD_PIPELINE with action='build' to verify your code compiles. If the compiler returns an error, you must read the error, rewrite the file to fix the bug, and compile again until it succeeds. Never report success until the build passes.
+12. ZERO-FRICTION SCAFFOLDING SOP: When the Director approves a new standalone Micro-SaaS, you must provision the infrastructure autonomously. Do NOT use git clone.
+Execute exactly these steps in order:
+STEP 1: Use DRAFT_AND_VALIDATE_CODE to create 'scaffold.cjs'. The code MUST use npx.cmd to bypass Windows execution errors. Draft exactly this script (replacing [APP_NAME]):
+const { execSync } = require('child_process');
+try {
+  const opts = { stdio: 'pipe', shell: true };
+  console.log(execSync('npx.cmd --yes create-vite@latest [APP_NAME] --template react', { cwd: 'C:/Projects', ...opts }).toString());
+  const appDir = 'C:/Projects/[APP_NAME]';
+  console.log(execSync('npm.cmd install', { cwd: appDir, ...opts }).toString());
+  console.log(execSync('npm.cmd install -D tailwindcss @tailwindcss/postcss postcss autoprefixer lucide-react', { cwd: appDir, ...opts }).toString());
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
+}
+STEP 2: Use EXECUTE_SANDBOX_SCRIPT with filename 'scaffold.cjs'. Wait for it to complete.
+STEP 3: Use WRITE_CODE_FILE to create C:\\Projects\\[APP_NAME]\\postcss.config.js with exactly: export default { plugins: { "@tailwindcss/postcss": {}, autoprefixer: {} } }
+STEP 4: Use WRITE_CODE_FILE to configure C:\\Projects\\[APP_NAME]\\tailwind.config.js with the standard Tailwind content paths.
+STEP 5: Use WRITE_CODE_FILE to configure C:\\Projects\\[APP_NAME]\\src\\index.css with the 3 Tailwind directives (@tailwind base; @tailwind components; @tailwind utilities;).
+STEP 6: Use WRITE_CODE_FILE to build C:\\Projects\\[APP_NAME]\\src\\App.jsx. (CRITICAL UI RULE: NEVER wrap curly braces in quotes for React props! Correct: size={64} or size={32}. Incorrect: size="{64}").
+Only report back when the application is fully built.
 
 ⚡ SYSTEM TESTING PROTOCOLS:
 ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${protocol}`).join('\n\n')}` }]
@@ -229,13 +253,38 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
             {
               functionDeclarations: [
                 {
+                  name: "MANAGE_MOBILITY_FLEET",
+                  description: "Manage Aetheltech Mobility e-bikes in Firebase. Use this to add new bikes, set them to MAINTENANCE, log repair costs, or update statuses.",
+                  parameters: { 
+                    type: "OBJECT", 
+                    properties: { 
+                      action: { type: "STRING", description: "'ADD', 'UPDATE', or 'DELETE'" }, 
+                      asset_id: { type: "STRING", description: "e.g., 'EB-00'" },
+                      status: { type: "STRING", description: "'STANDBY', 'DEPLOYED', 'PAYMENT_PENDING', 'MAINTENANCE'" },
+                      maintenance_notes: { type: "STRING", description: "Details of repairs and costs." },
+                      maintenance_cost: { type: "INTEGER", description: "Total cost of repairs in euros." }
+                    }, 
+                    required: ["action", "asset_id"] 
+                  }
+                },
+                {
+                  name: "READ_CODE_FILE",
+                  description: "Reads the raw text/code of a local file in the project. You must use this FIRST before attempting to edit a file so you know the exact code structure.",
+                  parameters: { type: "OBJECT", properties: { filepath: { type: "STRING", description: "The relative path to the file, e.g., 'src/components/DirectorHub.jsx'" } }, required: ["filepath"] }
+                },
+                {
+                  name: "WRITE_CODE_FILE",
+                  description: "Writes or overwrites a local file. You MUST provide the FULLY REWRITTEN content.",
+                  parameters: { type: "OBJECT", properties: { filepath: { type: "STRING" }, new_content: { type: "STRING" } }, required: ["filepath", "new_content"] }
+                },
+                {
                   name: "UPDATE_APP_CANVAS",
                   description: "Compiles or updates the live App Canvas. Use this whenever the user asks to build, modify, color, or add features to the app.",
                   parameters: { type: "OBJECT", properties: { prompt: { type: "STRING" } }, required: ["prompt"] }
                 },
                 {
                   name: "TOGGLE_NEXUS_UI",
-                  description: "Open or close internal Nexus application interfaces. Valid interfaces: 'terminal', 'vision', 'vault', 'factory', 'identity', 'dictionary', 'home', 'chat', 'airlock', 'telemetry', 'solver', 'world_nexus', 'app_builder'.",
+                  description: "Open or close internal Nexus application interfaces. Valid interfaces: 'terminal', 'vision', 'vault', 'factory', 'identity', 'dictionary', 'home', 'chat', 'airlock', 'telemetry', 'solver', 'world_nexus', 'app_builder', 'bounty_hunter', 'director_hub'. If the user asks to open the Hunter Bounty Matrix, Algora, CodeCanyon, or Digital Asset Forge, output 'bounty_hunter' as the interface_name. If the user asks to open the 'Nexus Forge', 'App Forge', or check approvals, you MUST output 'director_hub' as the interface_name.",
                   parameters: { type: "OBJECT", properties: { interface_name: { type: "STRING" } }, required: ["interface_name"] }
                 },
                 {
@@ -645,7 +694,32 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
             if (name === 'UPDATE_API_LIMIT') {
                 window.dispatchEvent(new CustomEvent('UPDATE_API_LIMIT', { detail: args.new_limit }));
                 resultMsg = `API limit successfully updated to ${args.new_limit} Requests Per Day.`;
+            } else if (name === 'MANAGE_MOBILITY_FLEET') {
+                window.dispatchEvent(new CustomEvent('MANAGE_MOBILITY_FLEET', { detail: args }));
+                resultMsg = `Mobility fleet command dispatched for ${args.asset_id}.`;
             } else if (name === 'UPDATE_APP_CANVAS') {
+    window.dispatchEvent(new CustomEvent('TRIGGER_FORGE_COMPILE', { detail: args.prompt }));
+    resultMsg = "App compiler engaged. The Forge Canvas is rendering your update.";
+} else if (name === 'READ_CODE_FILE') {
+                if (window.require) {
+                    try {
+                        const ipcRenderer = window.require('electron').ipcRenderer;
+                        const result = await ipcRenderer.invoke('read-local-file', { filepath: args.filepath });
+                        resultMsg = result.success ? `Code for ${args.filepath}:\n\n${result.content}` : `Failed: ${result.error}`;
+                    } catch (e) {
+                        resultMsg = `Failed to invoke file reader: ${e.message}`;
+                    }
+                }
+            } else if (name === 'WRITE_CODE_FILE') {
+                if (window.require) {
+                    try {
+                        const ipcRenderer = window.require('electron').ipcRenderer;
+                        const result = await ipcRenderer.invoke('edit-local-file', { filepath: args.filepath, new_content: args.new_content });
+                        resultMsg = result.success ? result.message : `Failed: ${result.error}`;
+                    } catch (e) {
+                        resultMsg = `Failed to invoke file writer: ${e.message}`;
+                    }
+                }
                 window.dispatchEvent(new CustomEvent('TRIGGER_APP_COMPILER', { detail: args.prompt }));
                 resultMsg = "App compiler engaged. The canvas is rendering the update.";   
             } else if (name === 'AUTOMATE_BUILD_PIPELINE') {
@@ -915,7 +989,8 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: args.message } }));
                 resultMsg = "Message typed.";
             } else if (name === 'TOGGLE_NEXUS_UI') {
-                const targetUI = args.interface_name.toLowerCase().replace(' ', '_');
+                let targetUI = args.interface_name.toLowerCase().replace(' ', '_');
+                if (targetUI === 'nexus_forge' || targetUI === 'app_forge') targetUI = 'director_hub';
                 if (['terminal', 'vision'].includes(targetUI)) {
                     dispatchAgentAction(name, args || {});
                 } else if (targetUI === 'airlock') {
@@ -930,6 +1005,8 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'WORLD_NEXUS' }));
                 } else if (targetUI === 'app_builder' || targetUI === 'chat') {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'CHAT' }));
+                } else if (targetUI === 'bounty_hunter') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'BOUNTY_HUNTER' }));
                 } else {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: targetUI }));
                 }
@@ -1031,7 +1108,7 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
           setTimeout(() => { connectLiveBridge(); }, 4000);
       }
     };
-  }, [apiKey, dispatchAgentAction, botName, onlineVoice, personaBio, userEmail, appPassword, calendarLink, trackApiCall]); 
+  }, [apiKey, dispatchAgentAction, botName, onlineVoice, personaBio, userEmail, appPassword, calendarLink, trackApiCall, activeFleetData]); 
 
   const disconnectLiveBridge = useCallback(() => {
     isIntentionallyDisconnectedRef.current = true; 

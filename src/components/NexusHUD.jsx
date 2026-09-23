@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronsUp, Power, RefreshCw, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart, Code, Map, Grid, Send, Box, Target, Shield } from 'lucide-react';
+import { ChevronsUp, Power, RefreshCw, XCircle, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart, Code, Map, Grid, Send, Box, Target, Shield, Briefcase, Crown } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNexus } from '../context/NexusContext';
 import { useTranslation } from 'react-i18next';
@@ -20,8 +20,11 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
     isLiveConnected,
     toggleMicMute,
     connectLiveBridge,
-    disconnectLiveBridge
+    disconnectLiveBridge,
+    userProfile
   } = nexus || {};
+
+  const isAdmin = userProfile?.authority === 'Admin';
 
   const [isOpen, setIsOpen] = useState(false);
   const [rotation, setRotation] = useState(0);
@@ -88,13 +91,14 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
   const SECTORS = [
     { id: 'SYSTEM', label: 'SYSTEM', subItems: [
       { label: 'REBOOT', icon: RefreshCw, action: 'SYS_REBOOT' }, 
-      { label: 'OFF', icon: Power, action: 'SYS_OFF' },
-      { label: 'SLEEP', icon: Moon, action: 'SYS_SLEEP' }
+      { label: 'OFF PC', icon: Power, action: 'SYS_OFF' },
+      { label: 'SLEEP', icon: Moon, action: 'SYS_SLEEP' },
+      { label: 'EXIT APP', icon: XCircle, action: 'SYS_KILL_APP' } // ⚡ THE NEW KILL SWITCH
     ]},    
     { id: 'ENGINE', label: 'ENGINE', subItems: [
-      { label: 'APP FORGE', icon: Code, action: 'OPEN_APP_BUILDER' }, 
-      { label: t('hud.designer'), icon: Box, action: 'OPEN_DESIGNER' },
-      { label: t('hud.anti_virus'), icon: Shield, action: 'OPEN_AV' }
+      { label: 'APP FORGE', icon: Code, action: 'OPEN_APP_BUILDER', isOrangeBg: true }, 
+      { label: t('hud.designer'), icon: Box, action: 'OPEN_DESIGNER', isOrangeBg: true },
+      { label: 'BOUNTIES', icon: Briefcase, action: 'OPEN_BOUNTY_HUNTER', isOrangeBg: true }
     ]},   
     { id: 'COMMS', label: 'COMMS', subItems: [
       { label: 'EMAIL', icon: Mail, action: 'OPEN_EMAIL' }, 
@@ -117,9 +121,10 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
     ]},    
     { id: 'CIVIC', label: 'CIVIC', subItems: [
         { label: t('hud.problem_solver'), icon: Target, action: 'OPEN_SOLVER' },
+        { label: t('hud.anti_virus'), icon: Shield, action: 'OPEN_AV' },
         { label: t('hud.calendar'), icon: Calendar, action: 'OPEN_CALENDAR' },
         { label: 'WEB', icon: Globe, action: 'OPEN_WEB' }
-    ]},    
+    ]},
     { id: 'SETTINGS', label: 'SETTINGS', subItems: [
         { label: t('hud.dictionary'), icon: Book, action: 'OPEN_DICTIONARY' }, 
         { label: t('hud.settings'), icon: Settings, action: 'OPEN_SETTINGS' },
@@ -349,6 +354,46 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                     <line x1={wallStart_Inner.x} y1={wallStart_Inner.y} x2={wallStart_Outer.x} y2={wallStart_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
                     <line x1={wallEnd_Inner.x} y1={wallEnd_Inner.y} x2={wallEnd_Outer.x} y2={wallEnd_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
                  </motion.g>
+                 <motion.g initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
+                    <line x1={wallStart_Inner.x} y1={wallStart_Inner.y} x2={wallStart_Outer.x} y2={wallStart_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
+                    <line x1={wallEnd_Inner.x} y1={wallEnd_Inner.y} x2={wallEnd_Outer.x} y2={wallEnd_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
+                 </motion.g>
+
+                 {/* ⚡ THE COVERT ADMIN SLOT (RADIAL GHOST BUTTON) */}
+                 {isAdmin && SECTORS[selectedSector].id === 'ENGINE' && (
+                     <motion.g data-solid="true"
+                         initial={{ opacity: 0, scale: 0.95 }}
+                         animate={{ opacity: 1, scale: 1 }}
+                         exit={{ opacity: 0, scale: 0.95 }}
+                         transition={{ duration: 0.3, delay: 0.1 }}
+                         onClick={(e) => { 
+                             e.stopPropagation(); 
+                             onCommand('OPEN_DIRECTOR_HUB'); 
+                         }}
+                         className="cursor-pointer group"
+                     >
+                         {/* Draws the curved button in the empty radial gap between 215 and 250 */}
+                         <path 
+                             d={describeArc(CENTER, CENTER, 215, 250, sectorStartAngle + 2, sectorEndAngle - 2)}
+                             className="fill-amber-900/10 stroke-amber-500/30 stroke-[1px] hover:fill-amber-500/20 hover:stroke-amber-400 transition-colors duration-300"
+                         />
+                         {(() => {
+                             const dirMidRadius = 232.5; 
+                             const dirMidAngle = sectorStartAngle + 22.5; 
+                             const pos = polarToCartesian(CENTER, CENTER, dirMidRadius, dirMidAngle);
+                             return (
+                                 <foreignObject x={pos.x - 30} y={pos.y - 20} width="60" height="40" className="pointer-events-none">
+                                     <div className="flex flex-col items-center justify-center w-full h-full" style={{ transform: `rotate(${dirMidAngle + 90}deg)` }}>
+                                         <Crown size={12} className="text-amber-500 group-hover:text-amber-300 mb-[2px] drop-shadow-[0_0_5px_rgba(245,158,11,0.8)] animate-pulse" />
+                                         <span className="text-[7px] font-black text-amber-500 group-hover:text-amber-300 tracking-widest uppercase drop-shadow-[0_0_2px_rgba(245,158,11,0.8)]">DIRECTOR</span>
+                                     </div>
+                                 </foreignObject>
+                             );
+                         })()}
+                     </motion.g>
+                 )}
+
+                 {/* Standard Sub-Item Mapping Continues Below... */}
                  {SECTORS[selectedSector].subItems.map((item, i) => {
                     const subSpan = 45 / SECTORS[selectedSector].subItems.length;                    
                     const itemStartAngle = sectorStartAngle + (i * subSpan);
@@ -370,7 +415,14 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                         >
                             <path 
                                 d={describeArc(CENTER, CENTER, SUB_INNER_RADIUS, SUB_OUTER_RADIUS, itemStartAngle + 0.2, itemEndAngle - 0.2)}
-                                className="fill-black/90 stroke-cyan-400 stroke-[2px] hover:fill-cyan-700/80 hover:stroke-cyan-100 transition-colors duration-200 drop-shadow-[0_0_5px_cyan]"
+                                className={
+                                    item.isOrangeBg 
+                                    // ⚡ PRO MODULES: Orange Fill, Cyan Outline
+                                    ? "fill-amber-900/40 stroke-cyan-400 stroke-[2px] hover:fill-amber-700/80 hover:stroke-cyan-100 transition-colors duration-200 drop-shadow-[0_0_5px_cyan]" 
+                                    // ⚡ STANDARD MODULES: Black Fill, Cyan Outline
+                                    : "fill-black/90 stroke-cyan-400 stroke-[2px] hover:fill-cyan-700/80 hover:stroke-cyan-100 transition-colors duration-200 drop-shadow-[0_0_5px_cyan]"
+                                }
+                            />
                             />
                             {(() => {
                                 const midRadius = (SUB_INNER_RADIUS + SUB_OUTER_RADIUS) / 2;
@@ -378,8 +430,16 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                                 return (
                                     <foreignObject x={pos.x - 24} y={pos.y - 24} width="48" height="48" className="pointer-events-none">
                                         <div className="flex flex-col items-center justify-center w-full h-full" style={{ transform: `rotate(${itemMidAngle + 90}deg)` }}>
-                                            <item.icon size={18} className="text-cyan-300 group-hover:text-white mb-[2px] drop-shadow-[0_0_5px_cyan]" />
-                                            <span className="text-[8px] font-black text-cyan-400 group-hover:text-cyan-100 tracking-wider uppercase drop-shadow-[0_0_2px_cyan]">{item.label}</span>
+                                            <item.icon size={18} className={
+                                                item.isOrangeBg ? "text-amber-400 group-hover:text-white mb-[2px] drop-shadow-[0_0_5px_rgba(245,158,11,0.8)]"
+                                                : item.isOrangeText ? "text-amber-500 group-hover:text-amber-300 mb-[2px] drop-shadow-[0_0_5px_rgba(245,158,11,0.8)]"
+                                                : "text-cyan-300 group-hover:text-white mb-[2px] drop-shadow-[0_0_5px_cyan]"
+                                            } />
+                                            <span className={
+                                                item.isOrangeBg ? "text-[8px] font-black text-amber-500 group-hover:text-amber-100 tracking-wider uppercase drop-shadow-[0_0_2px_rgba(245,158,11,0.8)]"
+                                                : item.isOrangeText ? "text-[8px] font-black text-amber-500 group-hover:text-amber-300 tracking-wider uppercase drop-shadow-[0_0_2px_rgba(245,158,11,0.8)]"
+                                                : "text-[8px] font-black text-cyan-400 group-hover:text-cyan-100 tracking-wider uppercase drop-shadow-[0_0_2px_cyan]"
+                                            }>{item.label}</span>
                                         </div>
                                     </foreignObject>
                                 );

@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Database, CheckCircle2, Circle, FolderOpen, User, Cpu, Box, Play, ExternalLink } from 'lucide-react';
+import { X, Database, CheckCircle2, Circle, FolderOpen, User, Cpu, Box, Play, ExternalLink, Lock } from 'lucide-react';
 import HologramCanvas from './HologramCanvas';
 import { useNexus } from '../context/NexusContext';
-import { useTranslation } from 'react-i18next'; // ⚡ ADDED IMPORT
+import { useTranslation } from 'react-i18next'; 
 
 const DesignerModule = ({ onClose }) => {
-  const { commsLog, transmitTextToLiveBridge, isLiveConnected, speak, geminiKey, botName } = useNexus();
-  const { t } = useTranslation(); // ⚡ ADDED HOOK
+  const { commsLog, transmitTextToLiveBridge, isLiveConnected, speak, geminiKey, botName, isProUser, switchSettingsTab } = useNexus();
+  const { t } = useTranslation(); 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const messagesEndRef = useRef(null);
 
@@ -68,10 +68,8 @@ const DesignerModule = ({ onClose }) => {
       speak("Scanning visual schematic. Reverse-engineering structural assembly...");
 
       try {
-          // Clean base64 header
           const cleanBase64 = base64Snapshot.replace(/^data:image\/\w+;base64,/, '');
 
-          // ⚡ THE MASTERMIND ENGINEER PROMPT
           const aiAlias = botName || 'Nexus';
           const prompt = `You are ${aiAlias}, the Chief Systems, Mechanical, Aerodynamics, and Electronics Engineer for this laboratory. 
 Your core directive is to act as the ultimate Mastermind. The user beside you has zero mechanical knowledge, so you must guide them step-by-step to build everything from scratch, acting like a real expert standing right next to them.
@@ -119,7 +117,6 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
           const rawText = data.candidates[0].content.parts[0].text.trim().replace(/```json|```/g, '');
           const result = JSON.parse(rawText);
 
-          // 1. Auto-Populate Logistics / Bill of Materials
           const newMaterials = (result.materials || []).map((name, index) => ({
               id: Date.now() + index,
               name: name,
@@ -132,14 +129,12 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
               materials: newMaterials
           });
 
-          // 2. Post the Step-by-Step Guide into the Live Chat
           const aiNameHeader = botName ? botName.toUpperCase() : 'NEXUS';
           const fullGuide = `### 🛠️ ${result.projectName.toUpperCase()} // FABRICATION SPECIFICATION\n\n${result.steps.map(s => `• ${s}`).join('\n\n')}`;
           window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { 
               detail: { sender: aiNameHeader, text: fullGuide } 
           }));
 
-          // 3. AI speaks the engineering briefing over the Live Bridge generically
           if (isLiveConnected) {
               transmitTextToLiveBridge(`[SYSTEM PROACTIVE DIRECTIVE]: You just finished scanning the 3D model/blueprint. Here is your engineering assessment: "${result.vocalBriefing}". Deliver this briefing to the user naturally, acting as their Chief Engineer.`);
           } else {
@@ -153,6 +148,32 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
           setIsAnalyzing(false);
       }
   };
+
+  // 🚨 THE PRO MATRIX HARD GATEKEEPER 🚨
+  if (!isProUser) {
+      return (
+          <div className="absolute inset-0 z-[999] bg-black/95 backdrop-blur-md flex items-center justify-center p-8 font-sans rounded-xl border border-amber-500/30">
+              <div className="bg-zinc-950 border border-amber-500/50 p-8 rounded-2xl shadow-[0_0_40px_rgba(245,158,11,0.15)] max-w-sm w-full text-center relative overflow-hidden">
+                  <button onClick={onClose} className="absolute top-4 right-4 text-zinc-500 hover:text-red-400 transition-colors">
+                      <X size={20}/>
+                  </button>
+                  <Lock className="text-amber-500 mx-auto mb-4 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]" size={48}/>
+                  <h2 className="text-xl font-bold uppercase tracking-widest text-zinc-100 mb-2">Pro Matrix Required</h2>
+                  <p className="text-[12px] text-zinc-400 leading-relaxed mb-6 font-medium">
+                      Advanced 3D structural analysis and hardware blueprint generation are exclusive to the <span className="text-amber-500 font-bold">Designer Module</span>.
+                  </p>
+                  <button 
+                      onClick={() => {
+                          if (switchSettingsTab) switchSettingsTab('PRO'); 
+                      }}
+                      className="w-full bg-amber-500/10 border border-amber-500/50 hover:bg-amber-500 hover:text-black text-amber-500 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-sm"
+                  >
+                      Upgrade via Settings
+                  </button>
+              </div>
+          </div>
+      );
+  }
 
   const aiNameDisplay = botName || 'Nexus';
 
@@ -173,7 +194,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
            <div className="flex justify-between items-center">
              <div className="flex items-center space-x-2 text-zinc-100">
               <Database size={18} className="text-blue-500" />
-              <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('designer.title', 'Logistics')}</h2> {/* ⚡ TRANSLATED */}
+              <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('designer.title', 'Logistics')}</h2>
             </div>
             <span className="text-[11px] text-zinc-400 uppercase font-medium bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded">
               {project.materials.filter(i => i.acquired).length} / {project.materials.length}
@@ -187,11 +208,10 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
 
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
           <h3 className="text-[11px] text-zinc-500 font-semibold mb-4 tracking-wider uppercase pb-2">
-            {t('designer.materials', 'Bill of Materials')} {/* ⚡ TRANSLATED */}
+            {t('designer.materials', 'Bill of Materials')}
           </h3>
           <ul className="space-y-2">
             {project.materials.map((item) => {
-              // Universal Product Search Route
               const searchUrl = `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(item.name)}`;
 
               return (
@@ -199,12 +219,10 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
                   item.acquired ? 'bg-zinc-900/30 border-transparent opacity-60' : 'bg-zinc-900 border-zinc-800 hover:border-zinc-700'
                 }`}>
                   
-                  {/* The Checkmark Toggle */}
                   <div onClick={() => toggleItem(item.id)} className="flex-shrink-0 cursor-pointer">
                     {item.acquired ? <CheckCircle2 size={16} className="text-green-500" /> : <Circle size={16} className="text-zinc-600 hover:text-blue-400 transition-colors" />}
                   </div>
 
-                  {/* Clickable Search Link - Routed to Native OS Browser */}
                   <a 
                     href="#"
                     onClick={(e) => {

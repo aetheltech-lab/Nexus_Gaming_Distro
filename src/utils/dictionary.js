@@ -95,6 +95,41 @@ export const systemDictionary = {
       type: "system", 
       path: "OPEN_APP_BUILDER", 
       response: "Initializing App Builder." 
+    },
+    { 
+      command: "open bounty hunter", 
+      action: "Execute Command: SYSTEM >> BOUNTY HUNTER", 
+      type: "system", 
+      path: "OPEN_BOUNTY_HUNTER", 
+      response: "Initializing autonomous Hunter Bounty Matrix." 
+    },
+    { 
+      command: "open director hub", 
+      action: "Execute Command: SYSTEM >> DIRECTOR HUB", 
+      type: "system", 
+      path: "OPEN_DIRECTOR_HUB", 
+      response: "Accessing Aetheltech Master Control Room." 
+    },
+    { 
+      command: "open nexus forge", 
+      action: "Execute Command: SYSTEM >> NEXUS FORGE", 
+      type: "system", 
+      path: "OPEN_DIRECTOR_HUB", 
+      response: "Accessing the Nexus Forge." 
+    },
+    { 
+      command: "open app forge", 
+      action: "Execute Command: SYSTEM >> APP FORGE", 
+      type: "system", 
+      path: "OPEN_DIRECTOR_HUB", 
+      response: "Accessing the Nexus Forge." 
+    },
+    { 
+      command: "check approvals", 
+      action: "Execute Command: SYSTEM >> NEXUS FORGE", 
+      type: "system", 
+      path: "OPEN_DIRECTOR_HUB", 
+      response: "Opening the Forge task ledger." 
     }
   ]
 };

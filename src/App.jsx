@@ -3,7 +3,10 @@ import React, { useEffect, useCallback, useState, useRef } from 'react';
 import { useNexus } from './context/NexusContext'; 
 import { AnimatePresence, motion } from 'framer-motion';
 
+import BountyHunterModule from './components/BountyHunterModule';
 import { useTranslation } from 'react-i18next';
+import DirectorHub from './components/DirectorHub';
+import AuthenticationGateway from './components/AuthenticationGateway';
 import NexusAVModule from './components/NexusAVModule';
 import WorldNexusModule from './components/WorldNexusModule';
 import Reactor from './components/Reactor'; 
@@ -34,7 +37,8 @@ const NexusInterface = () => {
     isProUser, geminiKey,
     transmitTextToLiveBridge, 
     connectLiveBridge, disconnectLiveBridge, isLiveConnected,
-    usagePercentage 
+    usagePercentage,
+    currentUser, authLoading // ⚡ ADDED AUTH VARIABLES
   } = useNexus();
 
   const { t } = useTranslation();
@@ -169,6 +173,8 @@ const NexusInterface = () => {
                       activeMode === 'MEDIA_PANEL' ||
                       activeMode === 'CALENDAR_MODULE' ||
                       activeMode === 'CHAT' ||
+                      activeMode === 'BOUNTY_HUNTER' ||
+                      activeMode === 'DIRECTOR_HUB' ||
                       commLinkDraft !== null;
 
   useEffect(() => {
@@ -203,7 +209,9 @@ const NexusInterface = () => {
     else if (cmd === 'OPEN_DESIGNER') setActiveMode('DESIGNER_MODULE'); // Fixed mapping
     else if (cmd === 'OPEN_SUPPORT') setActiveMode('SETTINGS_SUPPORT');
     else if (cmd === 'OPEN_SOLVER') setActiveMode('PROBLEM_SOLVER');
-    else if (cmd === 'OPEN_WORLD_NEXUS') setActiveMode('WORLD_NEXUS'); 
+    else if (cmd === 'OPEN_WORLD_NEXUS') setActiveMode('WORLD_NEXUS');
+    else if (cmd === 'OPEN_BOUNTY_HUNTER') setActiveMode('BOUNTY_HUNTER');
+    else if (cmd === 'OPEN_DIRECTOR_HUB') setActiveMode('DIRECTOR_HUB');
     else if (cmd === 'OPEN_LOGS') setActiveMode('LOGS_PANEL'); // ⚡ ADDED
     else if (cmd === 'OPEN_MEDIA') setActiveMode('MEDIA_PANEL'); // ⚡ ADDED
     else if (cmd === 'OPEN_AV') setActiveMode('NEXUS_AV');
@@ -229,7 +237,10 @@ const NexusInterface = () => {
     if (cmd === 'SYS_OFF') ipcRenderer.send('pc-control', 'OFF');
     if (cmd === 'SYS_REBOOT') ipcRenderer.send('pc-control', 'REBOOT');
     if (cmd === 'SYS_SLEEP') ipcRenderer.send('pc-control', 'SLEEP');
-    if (cmd === 'SYS_LOCK') ipcRenderer.send('pc-control', 'LOCK'); 
+    if (cmd === 'SYS_LOCK') ipcRenderer.send('pc-control', 'LOCK');
+    if (cmd === 'SYS_KILL_APP') {
+        window.require('electron').ipcRenderer.send('kill-nexus');
+    } 
 
     const { shell } = window.require('electron');
     if (cmd === 'OPEN_EMAIL') shell.openExternal(userProfile.emailProvider || 'https://gmail.com');
@@ -334,6 +345,29 @@ const handleSystemIgnition = async () => {
   };
 
 if (bootPhase === 'LOADING') {
+
+// ⚡ ENFORCE THE AUTHENTICATION GATEWAY
+  if (authLoading) {
+      return (
+          <div className="w-screen h-screen flex flex-col items-center justify-center bg-zinc-950 pointer-events-auto font-sans" data-solid="true">
+              <div className="w-1.5 h-24 bg-zinc-900/80 rounded-full overflow-hidden mb-8 border border-zinc-800/80 relative shadow-[0_0_15px_rgba(6,182,212,0.1)]">
+                  <motion.div 
+                      animate={{ y: ["-100%", "200%"] }} 
+                      transition={{ y: { duration: 1.5, repeat: Infinity, ease: "linear" } }} 
+                      className="w-full h-1/2 bg-cyan-400 rounded-full absolute top-0 left-0"
+                  />
+              </div>
+              <div className="text-[11px] text-zinc-500 tracking-widest uppercase font-semibold">
+                  Establishing secure uplink to Aetheltech servers...
+              </div>
+          </div>
+      );
+  }
+
+  if (!currentUser) {
+      return <AuthenticationGateway />;
+  }
+
       return (
           <div className="w-screen h-screen flex flex-col items-center justify-center bg-zinc-950 pointer-events-auto font-sans" data-solid="true">
               <div className="flex flex-col items-center justify-center mb-12 mt-8">
@@ -454,6 +488,21 @@ if (bootPhase === 'LOADING') {
                         <SettingsModule category={activeMode.split('_')[1]} />
                     </SectorWindow>
                 </div>
+            )}
+
+            {activeMode === 'BOUNTY_HUNTER' && (
+                <motion.div key="bounty_hunter" data-solid="true" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ duration: 0.3 }} className="fixed inset-0 z-[150] flex items-center justify-center pointer-events-auto">
+                    <BountyHunterModule onClose={() => setActiveMode('HOME')} />
+                </motion.div>
+            )}
+
+            {/* ⚡ NEW: THE DIRECTOR HUB */}
+            {activeMode === 'DIRECTOR_HUB' && (
+                <motion.div key="director_hub" data-solid="true" initial={{ opacity: 0, y: 50 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 50 }} transition={{ duration: 0.4 }} className="fixed inset-0 z-[300] flex items-center justify-center pointer-events-auto">
+                    <ErrorBoundary>
+                        <DirectorHub onClose={() => setActiveMode('HOME')} />
+                    </ErrorBoundary>
+                </motion.div>
             )}
 
             {activeMode === 'NEXUS_AV' && (

@@ -20,6 +20,7 @@ export const parseIntent = (input) => {
         { pattern: /(open|show|launch).*(terminal|console|code)/, command: 'OPEN_TERMINAL', reply: "Terminal active. Ready for input." },
         { pattern: /(open|show|launch).*(vision|camera|sentinel)/, command: 'OPEN_VISION', reply: "Optical uplink engaged." },
         { pattern: /(open|show|launch).*(dictionary|registry)/, command: 'OPEN_DICTIONARY', reply: "Opening Acoustic Registry." },
+        { pattern: /(open|show|launch|check).*(nexus forge|app forge|forge|approvals|director hub)/, command: 'OPEN_DIRECTOR_HUB', reply: "Accessing Aetheltech Master Control Room." },
 
         // Universal UI Closer
         { pattern: /(close|hide|dismiss|clear).*(settings|vault|terminal|vision|dictionary|screen|ui)/, command: 'HOME', reply: "Interface dismissed." },
