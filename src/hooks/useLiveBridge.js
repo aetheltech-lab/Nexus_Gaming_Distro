@@ -25,7 +25,8 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
 
   // ⚡ THE ALIVE & ACTIVE MODELS FOR LATE 2026
   const liveModelsRef = useRef([
-      "models/gemini-3.1-flash-live-preview", 
+      "models/gemini-3.8-live", 
+      "models/gemini-3.1-flash-live-preview",
       "models/gemini-3-flash-live",
       "models/gemini-3.5-transcribe-live"
   ]);

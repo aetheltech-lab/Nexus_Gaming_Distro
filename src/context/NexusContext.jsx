@@ -4,6 +4,7 @@ import { systemDictionary } from '../utils/dictionary';
 import { useNeuralLink } from '../hooks/useNeuralLink';
 import { useCognitiveObserver } from '../hooks/useCognitiveObserver';
 import 'regenerator-runtime/runtime';
+import packageInfo from '../../package.json';
 
 import { auth, db } from '../firebaseConfig';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -18,7 +19,7 @@ export const useNexus = () => {
 };
 
 export const NexusProvider = ({ children }) => {
-  const CURRENT_APP_VERSION = "v8.0.1";
+  const CURRENT_APP_VERSION = `v${packageInfo.version}`;
 
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);

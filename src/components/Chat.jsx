@@ -214,22 +214,53 @@ CRITICAL RULES:
 2. The UI must match a clean, modern, high-contrast "Civic Enterprise" aesthetic using solid dark zinc backgrounds and sharp borders.
 3. Return ONLY valid raw HTML code. Do NOT wrap it in markdown. Start directly with <!DOCTYPE html> and end with </html>.${watermarkRule}${codeContext}`;
 
-      const targetModel = modelName || 'gemini-2.5-flash';
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: systemPrompt }] }] })
-      });
+      // ⚡ THE ELITE AUTONOMOUS ROUTER (Sandbox -> 3.8 -> 2.5)
+      let rawHtmlRaw = null;
+      let response = null;
 
-      if (!response.ok) {
-          const errText = await response.text();
-          throw new Error(`API ${response.status}: ${errText.slice(0, 100)}`);
+      try {
+          // TIER 1: Attempt Antigravity Sandbox via Interactions API
+          response = await fetch(`https://generativelanguage.googleapis.com/v1beta/interactions?key=${geminiKey}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ agent: "antigravity-preview-09-2026", input: systemPrompt, environment: "remote" })
+          });
+          
+          if (response.ok) {
+              const data = await response.json();
+              rawHtmlRaw = data.output_text || data.candidates?.[0]?.content?.parts?.[0]?.text;
+          }
+      } catch (e) { 
+          console.warn("[APP_FORGE] Antigravity network fracture."); 
       }
 
-      const data = await response.json();
-      const candidate = data.candidates?.[0];
-      const rawHtmlRaw = candidate?.content?.parts?.[0]?.text;
+      // TIER 2: If Antigravity failed, threw 400, or is locked, route to 3.8-Flash
+      if (!rawHtmlRaw) {
+          console.warn("[APP_FORGE] Engaging gemini-3.8-flash...");
+          response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ contents: [{ parts: [{ text: systemPrompt }] }] })
+          });
+          
+          // TIER 3: If 3.8-Flash is overloaded (503), hit the ultra-stable 2.5-Flash
+          if (!response.ok && response.status === 503) {
+              console.warn("[APP_FORGE] 3.8-Flash overloaded. Engaging gemini-2.5-flash...");
+              response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ contents: [{ parts: [{ text: systemPrompt }] }] })
+              });
+          }
 
+          if (!response.ok) {
+              const errText = await response.text();
+              throw new Error(`API ${response.status}: ${errText.slice(0, 100)}`);
+          }
+
+          const data = await response.json();
+          rawHtmlRaw = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      }
       if (rawHtmlRaw) {
         let rawHtml = rawHtmlRaw.trim();
         if (rawHtml.startsWith('```html')) rawHtml = rawHtml.replace(/^```html/, '').replace(/```$/, '').trim();
@@ -256,7 +287,7 @@ CRITICAL RULES:
         }, 3500);
 
       } else {
-        const reason = candidate?.finishReason || 'unknown';
+        const reason = data.error?.message || data.candidates?.[0]?.finishReason || 'unknown sandbox rejection';
         setLogs(prev => [...prev, { role: 'system', content: `[ERROR] Model returned no content (reason: ${reason}).` }]);
       }
     } catch (err) {
