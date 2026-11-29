@@ -3,8 +3,7 @@ import { X, Target, Code, Terminal, ExternalLink, Copy, CheckCircle2, ShieldAler
 import { useNexus } from '../context/NexusContext';
 
 const BountyHunterModule = ({ onClose }) => {
-  // ⚡ ADDED switchSettingsTab to extraction
-  const { speak, isLiveConnected, geminiKey, isProUser, switchSettingsTab } = useNexus();
+  const { speak, isLiveConnected, geminiKey, githubToken, isProUser, switchSettingsTab, openSafeExternal } = useNexus();
   const [bounties, setBounties] = useState([]);
   const [isScanning, setIsScanning] = useState(false);
   const [networkFilter, setNetworkFilter] = useState('ALL');
@@ -30,7 +29,7 @@ const BountyHunterModule = ({ onClose }) => {
               } else {
                   setCommsOutput(`[ERROR] ${result.error}`);
               }
-          } catch (error) {
+          } catch {
               setCommsOutput(`[SYSTEM FRACTURE] Neural link failed.`);
           }
       }
@@ -39,35 +38,33 @@ const BountyHunterModule = ({ onClose }) => {
 
   // ⚡ 1. LOAD THERMAL CACHE ON MOUNT (NO AUTO-SCAN)
   useEffect(() => {
+    if (!window.require) return;
     let isMounted = true;
-    
-    const loadCache = async () => {
-      if (window.require) {
-        const { ipcRenderer } = window.require('electron');
-        
-        const handleLog = (event, msg) => {
-            setTerminalLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`]);
-        };
-        ipcRenderer.on('bounty-hunter-log', handleLog);
-        
-        try {
-            const result = await ipcRenderer.invoke('read-bounty-cache');
-            if (result.success && result.bounties && isMounted) {
-                setBounties(result.bounties);
-                setTerminalLogs(prev => [...prev, `[SYSTEM] Loaded ${result.bounties.length} cached targets.`]);
-            }
-        } catch (error) {
-            console.error("[CACHE_LOAD_ERROR]", error);
-        }
-        
-        return () => {
-            ipcRenderer.removeListener('bounty-hunter-log', handleLog);
-        };
+    const { ipcRenderer } = window.require('electron');
+
+    const handleLog = (_event, msg) => {
+      if (isMounted) {
+        setTerminalLogs((prev) => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`]);
       }
     };
+    ipcRenderer.on('bounty-hunter-log', handleLog);
 
-    loadCache();
-    return () => { isMounted = false; };
+    ipcRenderer
+      .invoke('read-bounty-cache')
+      .then((result) => {
+        if (result?.success && result.bounties && isMounted) {
+          setBounties(result.bounties);
+          setTerminalLogs((prev) => [...prev, `[SYSTEM] Loaded ${result.bounties.length} cached targets.`]);
+        }
+      })
+      .catch((error) => {
+        console.error("[CACHE_LOAD_ERROR]", error);
+      });
+
+    return () => {
+      isMounted = false;
+      ipcRenderer.removeListener('bounty-hunter-log', handleLog);
+    };
   }, []);
 
   // ⚡ 2. MANUAL SWARM DEPLOYMENT (HYBRID COMPUTE)
@@ -108,9 +105,7 @@ const BountyHunterModule = ({ onClose }) => {
   };
 
   const handleOpenPlatform = (url) => {
-    if (window.require) {
-      window.require('electron').shell.openExternal(url);
-    }
+    openSafeExternal(url);
   };
 
   const handleDeploy = async (bounty) => {
@@ -118,16 +113,14 @@ const BountyHunterModule = ({ onClose }) => {
       const { ipcRenderer } = window.require('electron');
       setTerminalLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] [SYSTEM] Initiating Auto-Deploy Protocol for ${bounty.id}...`]);
       
-      const githubToken = localStorage.getItem('nexus_github_token') || "";
-      
       try {
-        const result = await ipcRenderer.invoke('deploy-bounty-pr', { bounty, githubToken });
+        const result = await ipcRenderer.invoke('deploy-bounty-pr', { bounty, githubToken: githubToken || "" });
         if (result.success) {
           setTerminalLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] [SUCCESS] Pull Request deployed successfully. Awaiting payout.`]);
         } else {
           setTerminalLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] [ERROR] Deployment failed: ${result.error}`]);
         }
-      } catch (error) {
+      } catch {
         setTerminalLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] [ERROR] System fracture during deployment.`]);
       }
     }
@@ -152,7 +145,7 @@ const BountyHunterModule = ({ onClose }) => {
   };
 
   return (
-    <div className="flex h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[200]">
+    <div className="flex h-full w-full bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[200]">
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-blue-900/10 via-zinc-950 to-zinc-950 pointer-events-none"></div>
 
       <button onClick={onClose} className="absolute top-4 right-4 z-50 text-zinc-400 hover:text-white bg-zinc-900/80 p-2 rounded-md border border-zinc-800 hover:bg-red-500/20 hover:border-red-500/50 transition-all shadow-sm">

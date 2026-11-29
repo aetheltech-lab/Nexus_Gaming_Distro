@@ -5,9 +5,10 @@ import { sendToBrain } from '../services/nexusBrain';
 import { parseIntent } from '../utils/SemanticParser';
 import { useTranslation } from 'react-i18next';
 
+const STANDBY_FORGE_HTML = `<!DOCTYPE html><html><body style="background-color: #09090b; color: #f4f4f5; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;"><div style="border: 1px solid #27272a; padding: 24px; border-radius: 8px; text-align: center; background: #18181b;"><div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px;">Canvas Standby</div><div style="font-size: 13px; color: #a1a1aa;">Use 'Compile App' or speak to Jarvis to inject render logic.</div></div></body></html>`;
+
 const Chat = ({ onClose }) => {
-  // ⚡ ADDED isProUser to the context extraction
-  const { botName, userProfile, modelName, geminiKey, playSound, speak, userEmail, appPassword, calendarLink, isLiveConnected, transmitTextToLiveBridge, connectLiveBridge, disconnectLiveBridge, isProUser, switchSettingsTab } = useNexus();
+  const { botName, userProfile, dictionary, modelName, geminiKey, playSound, speak, userEmail, appPassword, calendarLink, isLiveConnected, transmitTextToLiveBridge, connectLiveBridge, disconnectLiveBridge, isProUser, switchSettingsTab, openSafeExternal } = useNexus();
   const { t } = useTranslation();
   const adminName = userProfile?.name || 'User';
 
@@ -17,7 +18,6 @@ const Chat = ({ onClose }) => {
 
   const [showProForgePrompt, setShowProForgePrompt] = useState(false);
 
-  // ⚡ THE BEAM TO FORGE INTERCEPTOR
   const triggerAppForge = (botMessage = null) => {
       if (!isProUser) {
           setShowProForgePrompt(true);
@@ -28,13 +28,12 @@ const Chat = ({ onClose }) => {
       if (botMessage) {
           playSound('click');
           let code = botMessage;
-          // Extract just the code if it's wrapped in markdown blocks
           const match = botMessage.match(/```(?:html)?\n([\s\S]*?)```/);
           if (match) code = match[1].trim();
           
           currentCodeRef.current = code;
-          const blob = new Blob([code], { type: 'text/html' });
-          setPreviewUrl(URL.createObjectURL(blob));
+          localStorage.setItem('nexus_forge_code', code);
+          setPreviewHtml(code);
           if (typeof speak === 'function') speak("Code beamed to App Forge. Rendering live canvas.");
           setLogs(prev => [...prev, { role: 'system', content: `[APP FORGE] Neural code injected and rendered successfully.` }]);
       }
@@ -47,41 +46,26 @@ const Chat = ({ onClose }) => {
               { role: 'system', content: `[${botName ? botName.toUpperCase() : 'NEXUS'} UNIFIED COMMS ONLINE] // CIVIC TACTICAL UI` },
               { role: 'bot', content: `Systems synchronized. Awaiting input, ${adminName}.` }
           ];
-      } catch (e) {
+      } catch {
           return [{ role: 'system', content: 'System Initialized.' }];
       }
   });
 
-  const [previewUrl, setPreviewUrl] = useState(() => {
-      try {
-          const savedCode = localStorage.getItem('nexus_forge_code');
-          if (savedCode) {
-              const blob = new Blob([savedCode], { type: 'text/html' });
-              return URL.createObjectURL(blob);
-          }
-      } catch(e) {}
-      
-      const standbyHtml = `<!DOCTYPE html><html><body style="background-color: #09090b; color: #f4f4f5; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;"><div style="border: 1px solid #27272a; padding: 24px; border-radius: 8px; text-align: center; background: #18181b;"><div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px;">Canvas Standby</div><div style="font-size: 13px; color: #a1a1aa;">Use 'Compile App' or speak to Jarvis to inject render logic.</div></div></body></html>`;
-      const blob = new Blob([standbyHtml], { type: 'text/html' });
-      return URL.createObjectURL(blob);
-  });
+  const getInitialForgeCode = () => {
+      try { return localStorage.getItem('nexus_forge_code') || ""; } catch { return ""; }
+  };
+
+  const [previewHtml, setPreviewHtml] = useState(() => getInitialForgeCode() || STANDBY_FORGE_HTML);
 
   const endRef = useRef(null);
-  
-  const getInitialForgeCode = () => {
-      try { return localStorage.getItem('nexus_forge_code') || ""; } catch(e) { return ""; }
-  };
-  
   const currentCodeRef = useRef(getInitialForgeCode());
   const compileRef = useRef();
 
-  // ⚡ DYNAMIC SYNC: Force override on mount
   useEffect(() => {
       const forgeCode = getInitialForgeCode();
       if (forgeCode) {
           currentCodeRef.current = forgeCode;
-          const blob = new Blob([forgeCode], { type: 'text/html' });
-          setPreviewUrl(URL.createObjectURL(blob));
+          setPreviewHtml(forgeCode);
       }
   }, []);
 
@@ -114,7 +98,6 @@ const Chat = ({ onClose }) => {
       };
   }, [adminName]);
 
-  // ⚡ NEW: Instant Web App Export
   const handleExportApp = () => {
       if (!currentCodeRef.current) return;
       playSound('click');
@@ -128,7 +111,6 @@ const Chat = ({ onClose }) => {
       setLogs(prev => [...prev, { role: 'system', content: `[SYSTEM] Application exported to local storage.` }]);
   };
 
-  // ⚡ NEW: Share Logic (Hooks into your Cloud Sync)
   const handleShareApp = async () => {
       if (!currentCodeRef.current || !window.require) return;
       playSound('click');
@@ -137,14 +119,12 @@ const Chat = ({ onClose }) => {
           const { ipcRenderer } = window.require('electron');
           const tempFilename = `Shared_Nexus_App_${Date.now()}.html`;
           
-          // 1. Write temp file to sandbox and capture the path
           const writeResult = await ipcRenderer.invoke('draft-and-validate-code', { 
               filename: tempFilename, 
               code_content: currentCodeRef.current 
           });
           
           if (writeResult.success) {
-              // 2. Push to Cloud using the exact absolute path we just generated
               const result = await ipcRenderer.invoke('push-to-cloud', { 
                   filename: tempFilename, 
                   customPath: writeResult.path 
@@ -169,10 +149,8 @@ const Chat = ({ onClose }) => {
       compileRef.current = handleCompileApp;
   });
 
-  // ⚡ THE UNIVERSAL BRIDGE: Listen to BOTH Chat and Forge frequencies!
   useEffect(() => {
       const handleTrigger = (e) => { 
-          // If the Live Bridge fires an update, instantly feed it to the Chat Compiler
           if (compileRef.current && e.detail) compileRef.current(e.detail); 
       };
       
@@ -186,8 +164,16 @@ const Chat = ({ onClose }) => {
   }, []);
 
   const handleCompileApp = async (externalPrompt = null) => {
+    if (!isProUser) {
+      triggerAppForge();
+      return;
+    }
     const userPrompt = typeof externalPrompt === 'string' ? externalPrompt : input.trim();
     if (!userPrompt || isThinking) return;
+    if (!geminiKey || !geminiKey.trim()) {
+      setLogs(prev => [...prev, { role: 'system', content: '[ERROR] Gemini API Key missing in Settings.' }]);
+      return;
+    }
     
     if (typeof externalPrompt !== 'string') setInput("");
     
@@ -202,78 +188,54 @@ const Chat = ({ onClose }) => {
         ? `\n\nCURRENT APP CODE TO MODIFY:\n\`\`\`html\n${currentCodeRef.current}\n\`\`\`\n\nYou MUST return the FULL, complete updated HTML code including your new changes. Do NOT return partial snippets.` 
         : '';
 
-      // ⚡ THE MONETIZATION ENGINE: Free users get the watermark.
-      const watermarkRule = isProUser 
-        ? "" 
-        : "\n4. WATERMARK PROTOCOL: You MUST include a fixed, glowing, non-intrusive watermark in the bottom right corner of the UI that says 'Created by Nexus AI'.";
-
       const systemPrompt = `You are Nexus App Builder, an expert front-end engineer. 
 Build or update a single-file interactive web application based on this request: "${userPrompt}".
 CRITICAL RULES:
 1. Return ONLY a fully self-contained HTML string containing Tailwind CSS via CDN and vanilla JavaScript.
 2. The UI must match a clean, modern, high-contrast "Civic Enterprise" aesthetic using solid dark zinc backgrounds and sharp borders.
-3. Return ONLY valid raw HTML code. Do NOT wrap it in markdown. Start directly with <!DOCTYPE html> and end with </html>.${watermarkRule}${codeContext}`;
+3. Return ONLY valid raw HTML code. Do NOT wrap it in markdown. Start directly with <!DOCTYPE html> and end with </html>.${codeContext}`;
 
-      // ⚡ THE ELITE AUTONOMOUS ROUTER (Sandbox -> 3.8 -> 2.5)
       let rawHtmlRaw = null;
-      let response = null;
+      let data = null;
+      let lastError = 'No response';
+      const cleanKey = geminiKey.trim();
+      const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
-      try {
-          // TIER 1: Attempt Antigravity Sandbox via Interactions API
-          response = await fetch(`https://generativelanguage.googleapis.com/v1beta/interactions?key=${geminiKey}`, {
+      for (const targetModel of candidateModels) {
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ agent: "antigravity-preview-09-2026", input: systemPrompt, environment: "remote" })
-          });
-          
-          if (response.ok) {
-              const data = await response.json();
-              rawHtmlRaw = data.output_text || data.candidates?.[0]?.content?.parts?.[0]?.text;
-          }
-      } catch (e) { 
-          console.warn("[APP_FORGE] Antigravity network fracture."); 
-      }
-
-      // TIER 2: If Antigravity failed, threw 400, or is locked, route to 3.8-Flash
-      if (!rawHtmlRaw) {
-          console.warn("[APP_FORGE] Engaging gemini-3.8-flash...");
-          response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': cleanKey
+              },
               body: JSON.stringify({ contents: [{ parts: [{ text: systemPrompt }] }] })
           });
-          
-          // TIER 3: If 3.8-Flash is overloaded (503), hit the ultra-stable 2.5-Flash
-          if (!response.ok && response.status === 503) {
-              console.warn("[APP_FORGE] 3.8-Flash overloaded. Engaging gemini-2.5-flash...");
-              response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ contents: [{ parts: [{ text: systemPrompt }] }] })
-              });
-          }
 
-          if (!response.ok) {
+          if (response.ok) {
+              data = await response.json();
+              rawHtmlRaw = data.candidates?.[0]?.content?.parts?.[0]?.text;
+              if (rawHtmlRaw) break;
+          } else {
               const errText = await response.text();
-              throw new Error(`API ${response.status}: ${errText.slice(0, 100)}`);
+              lastError = `API ${response.status}: ${errText.slice(0, 120)}`;
+              if (![404, 429, 503].includes(response.status)) break;
           }
-
-          const data = await response.json();
-          rawHtmlRaw = data.candidates?.[0]?.content?.parts?.[0]?.text;
       }
+
+      if (!rawHtmlRaw && !data) {
+          throw new Error(lastError);
+      }
+
       if (rawHtmlRaw) {
         let rawHtml = rawHtmlRaw.trim();
         if (rawHtml.startsWith('```html')) rawHtml = rawHtml.replace(/^```html/, '').replace(/```$/, '').trim();
         else if (rawHtml.startsWith('```')) rawHtml = rawHtml.replace(/^```/, '').replace(/```$/, '').trim();
 
         currentCodeRef.current = rawHtml;
-
-        const blob = new Blob([rawHtml], { type: 'text/html' });
-        const blobUrl = URL.createObjectURL(blob);
-        
-        setPreviewUrl(blobUrl);
+        localStorage.setItem('nexus_forge_code', rawHtml);
+        setPreviewHtml(rawHtml);
         renderSuccess = true;
-        setLogs(prev => [...prev, { role: 'system', content: `[SUCCESS] Application compiled to Memory Blob and deployed.` }]);
+        setLogs(prev => [...prev, { role: 'system', content: `[SUCCESS] Application compiled to isolated Sandbox Canvas and deployed.` }]);
 
         setTimeout(() => {
             if (isLiveConnected) {
@@ -287,7 +249,7 @@ CRITICAL RULES:
         }, 3500);
 
       } else {
-        const reason = data.error?.message || data.candidates?.[0]?.finishReason || 'unknown sandbox rejection';
+        const reason = data?.error?.message || data?.candidates?.[0]?.finishReason || 'unknown sandbox rejection';
         setLogs(prev => [...prev, { role: 'system', content: `[ERROR] Model returned no content (reason: ${reason}).` }]);
       }
     } catch (err) {
@@ -324,10 +286,10 @@ CRITICAL RULES:
               setLogs(prev => [...prev, { role: 'bot', content: "Offline Comms Interceptor requires Native Application." }]);
               return; 
           }
-          const { ipcRenderer, shell } = window.require('electron');
+          const { ipcRenderer } = window.require('electron');
           const target = (lowerMsg.includes("email") || lowerMsg.includes("inbox")) ? 'emails' : 'calendar';
-          if (target === 'emails') shell.openExternal('https://mail.google.com/mail/u/0/#inbox');
-          else shell.openExternal('https://calendar.google.com/calendar/r/day');
+          if (target === 'emails') openSafeExternal('https://mail.google.com/mail/u/0/#inbox');
+          else openSafeExternal('https://calendar.google.com/calendar/r/day');
 
           try {
               const scanResults = await ipcRenderer.invoke('scan-comms', { target, email: userEmail, password: appPassword, calendarUrl: calendarLink });
@@ -335,20 +297,43 @@ CRITICAL RULES:
               const finalResponse = scanResults || `I could not retrieve data for ${target}.`;
               speak(finalResponse);
               setLogs(prev => [...prev, { role: 'bot', content: finalResponse }]);
-          } catch (err) {
+          } catch {
               setIsThinking(false);
               setLogs(prev => [...prev, { role: 'bot', content: "Backend fracture reading comms." }]);
           }
           return; 
       }
 
+      // Check custom user acoustic/text dictionary entries first
+      if (dictionary) {
+          const shellEntry = (dictionary.shell || []).find(item => item?.command && lowerMsg === item.command.toLowerCase());
+          if (shellEntry) {
+              setIsThinking(false);
+              if (window.require) window.require('electron').ipcRenderer.send('relay-hud-command', shellEntry.action);
+              speak(`Executing ${shellEntry.command}.`);
+              setLogs(prev => [...prev, { role: 'bot', content: `Executing ${shellEntry.command}.` }]);
+              return;
+          }
+          const webEntry = [...(dictionary.web || []), ...(dictionary.social || [])].find(
+              item => item?.command && item?.url && lowerMsg.includes(item.command.toLowerCase())
+          );
+          if (webEntry) {
+              setIsThinking(false);
+              openSafeExternal(webEntry.url);
+              speak(`Opening ${webEntry.command}.`);
+              setLogs(prev => [...prev, { role: 'bot', content: `Opening ${webEntry.command}.` }]);
+              return;
+          }
+      }
+
       const semanticMatch = parseIntent(userMsg);
       if (semanticMatch.success) {
           setIsThinking(false);
-          if (window.require) {
+          if (semanticMatch.command === 'HOME' || semanticMatch.command === 'OPEN_HOME') {
+              onClose();
+          } else if (window.require) {
               const { ipcRenderer } = window.require('electron');
-              if (semanticMatch.command === 'HOME') onClose();
-              else ipcRenderer.send('relay-hud-command', semanticMatch.command); 
+              ipcRenderer.send('relay-hud-command', semanticMatch.command, semanticMatch.payload); 
           }
           speak(semanticMatch.reply);
           setLogs(prev => [...prev, { role: 'bot', content: semanticMatch.reply }]);
@@ -363,16 +348,29 @@ CRITICAL RULES:
               if (jsonMatch) {
                   const command = JSON.parse(jsonMatch[0]);
                   cleanResponse = rawResponse.replace(jsonMatch[0], "");
-                  if (window.require) {
+                  
+                  // ⚡ VOCAL BUG HUNT INTERCEPTOR (Admin Only)
+                  if (command.action === 'INITIATE_BUG_HUNT') {
+                      if (userProfile?.authority === 'Admin' && window.require) {
+                          window.require('electron').ipcRenderer.send('relay-hud-command', 'OPEN_DIRECTOR_HUB');
+                          setTimeout(() => {
+                              window.dispatchEvent(new CustomEvent('SWITCH_DIRECTOR_DIVISION', { detail: 'DEBUGGER' }));
+                              window.dispatchEvent(new CustomEvent('TRIGGER_BUG_HUNT', { detail: command.parameters?.symptom }));
+                          }, 800);
+                      }
+                  } 
+                  else if (window.require) {
                       window.require('electron').ipcRenderer.send('execute-agent-tool', { tool: command.action, parameters: command.parameters || {} });
                   }
               }
-          } catch (e) {}
+          } catch {}
 
           setIsThinking(false);
-          speak(cleanResponse.trim()); 
-          setLogs(prev => [...prev, { role: 'bot', content: cleanResponse.trim() }]);
-      } catch (error) {
+          if (cleanResponse.trim()) {
+              speak(cleanResponse.trim()); 
+              setLogs(prev => [...prev, { role: 'bot', content: cleanResponse.trim() }]);
+          }
+      } catch {
           setIsThinking(false);
           setLogs(prev => [...prev, { role: 'system', content: "API Unreachable in Offline Mode." }]);
       }
@@ -504,7 +502,6 @@ CRITICAL RULES:
                         onClick={() => {
                             setShowProForgePrompt(false); 
                             switchSettingsTab('PRO'); 
-                            // ⚡ REMOVED onClose() HERE SO IT DOES NOT OVERRIDE THE ROUTE
                         }}
                         className="w-full bg-amber-500/10 border border-amber-500/50 hover:bg-amber-500 hover:text-black text-amber-500 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-sm"
                     >
@@ -585,8 +582,8 @@ CRITICAL RULES:
                           ) : (
                               <iframe 
                                   title="Canvas Preview"
-                                  src={previewUrl}
-                                  sandbox="allow-scripts allow-forms allow-modals allow-same-origin" 
+                                  srcDoc={previewHtml}
+                                  sandbox="allow-scripts allow-forms allow-modals" 
                                   className="w-full h-full border-0 bg-gray-950 relative z-10"
                               />
                           )}

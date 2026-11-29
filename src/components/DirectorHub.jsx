@@ -3,19 +3,33 @@ import {
     X, Users, DollarSign, Activity, ShieldAlert, 
     Crown, Map, Battery, Zap, Crosshair, Radar, AlertTriangle, 
     Database, Server, Settings, ArrowUpRight, Sliders, Save, Plus, Box, Trash2, ArchiveRestore, Clock, Phone, QrCode, Check, Download, Euro,
-    Rocket, GitCommit, Cpu, Wand2, BrainCircuit, BarChart3, Monitor, Smartphone, Loader2, RefreshCw
+    Rocket, GitCommit, Cpu, Wand2, BrainCircuit, BarChart3, Monitor, Smartphone, Loader2, RefreshCw, Bug
 } from "lucide-react";
 import { useNexus } from '../context/NexusContext';
+import DebuggerAgent from './DebuggerAgent';
+import { QRCodeSVG } from 'qrcode.react';
 
 // ⚡ FIREBASE CLOUD IMPORTS
 import { db } from '../firebaseConfig';
 import { collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 
+const STANDBY_DIRECTOR_HTML = `<!DOCTYPE html><html><body style="background-color: #0c0a09; color: #a1a1aa; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; border: 2px dashed #27272a; border-radius: 12px; padding: 24px;"><div><div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; color: #f1f5f9; text-align: center;">Canvas Standby</div><div style="font-size: 13px; text-align: center; margin-top: 8px;">Awaiting build request...</div></div></body></html>`;
+
 const DirectorHub = ({ onClose }) => {
   // ⚡ ADDED transmitToMobile for the Mobile Alerts
-  const { personnel, isProUser, proExpiryDate, playSound, speak, transmitToMobile, botName, geminiKey, modelName, userProfile } = useNexus();
-  const hasForgeAccess = isProUser || userProfile?.authority === 'Admin';
+  const { personnel, isProUser, playSound, speak, transmitToMobile, geminiKey, modelName, userProfile, currentUser } = useNexus();
+  const isAdmin = userProfile?.authority === 'Admin';
+  const hasForgeAccess = isProUser || isAdmin;
   const [activeDivision, setActiveDivision] = useState('SOFTWARE');
+  const qrContainerRef = useRef(null);
+
+  useEffect(() => {
+    const handleDivisionSwitch = (e) => {
+      if (e?.detail) setActiveDivision(String(e.detail).toUpperCase());
+    };
+    window.addEventListener('SWITCH_DIRECTOR_DIVISION', handleDivisionSwitch);
+    return () => window.removeEventListener('SWITCH_DIRECTOR_DIVISION', handleDivisionSwitch);
+  }, []);
 
   const [fleet, setFleet] = useState([]);
   const [editingBike, setEditingBike] = useState(null);
@@ -59,39 +73,38 @@ const DirectorHub = ({ onClose }) => {
               .catch(e => console.error("Failed to read Airlock telemetry:", e));
       }
   }, [activeDivision, isThinking]); // Re-check when thinking finishes (post-marketing dispatch)
-  const currentCodeRef = useRef(() => {
-    try { return localStorage.getItem('nexus_forge_code') || ""; } catch(e) { return ""; }
-});
-const [previewUrl, setPreviewUrl] = useState(() => {
+  const currentCodeRef = useRef((() => {
+    try { return localStorage.getItem('nexus_forge_code') || ""; } catch { return ""; }
+  })());
+  const [previewHtml, setPreviewHtml] = useState(() => {
     try {
-        const savedCode = localStorage.getItem('nexus_forge_code');
-        if (savedCode) {
-            const blob = new Blob([savedCode], { type: 'text/html' });
-            return URL.createObjectURL(blob);
-        }
-    } catch(e) {}
-    const standbyHtml = `<!DOCTYPE html><html><body style="background-color: #0c0a09; color: #a1a1aa; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; border: 2px dashed #27272a; border-radius: 12px; padding: 24px;"><div><div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; color: #f1f5f9; text-align: center;">Canvas Standby</div><div style="font-size: 13px; text-align: center; margin-top: 8px;">Awaiting build request...</div></div></body></html>`;
-    const blob = new Blob([standbyHtml], { type: 'text/html' });
-    return URL.createObjectURL(blob);
-});
+      const savedCode = localStorage.getItem('nexus_forge_code');
+      if (savedCode) return savedCode;
+    } catch {}
+    return STANDBY_DIRECTOR_HTML;
+  });
   const [pastCustomers, setPastCustomers] = useState(() => {
       try {
           const saved = localStorage.getItem('nexus_past_customers');
           return saved ? JSON.parse(saved) : [];
-      } catch (e) { return []; }
+      } catch { return []; }
   });
 
   useEffect(() => {
       localStorage.setItem('nexus_past_customers', JSON.stringify(pastCustomers));
   }, [pastCustomers]);
 
-  // --- 🚨 FIREBASE: REAL-TIME FLEET SYNC 🚨 ---
+  // --- 🚨 FIREBASE: TENANT-ISOLATED REAL-TIME FLEET SYNC (ADMIN ONLY) 🚨 ---
   useEffect(() => {
-      const fleetRef = collection(db, 'mobility_fleet');
+      if (!currentUser?.uid || !isAdmin) {
+          setFleet([]);
+          return;
+      }
+      const fleetRef = collection(db, 'users', currentUser.uid, 'mobility_fleet');
       const unsubscribe = onSnapshot(fleetRef, (snapshot) => {
           const fleetData = [];
-          snapshot.forEach(doc => {
-              fleetData.push({ id: doc.id, ...doc.data() });
+          snapshot.forEach(docSnap => {
+              fleetData.push({ id: docSnap.id, ...docSnap.data() });
           });
           fleetData.sort((a, b) => a.id.localeCompare(b.id));
           setFleet(fleetData);
@@ -99,7 +112,7 @@ const [previewUrl, setPreviewUrl] = useState(() => {
           console.error("[FIREBASE] Fleet sync fracture:", error);
       });
       return () => unsubscribe();
-  }, []);
+  }, [currentUser?.uid, isAdmin]);
 
   // --- 🤖 AUTONOMOUS FLEET SENTINEL (LIVE BRIDGE) 🤖 ---
   const hasScannedFleet = useRef(false);
@@ -171,8 +184,9 @@ const [previewUrl, setPreviewUrl] = useState(() => {
   };
 
   const handleSaveBike = async () => {
+      if (!currentUser?.uid || !isAdmin || !editingBike?.id) return;
       try {
-          const bikeRef = doc(db, 'mobility_fleet', editingBike.id);
+          const bikeRef = doc(db, 'users', currentUser.uid, 'mobility_fleet', editingBike.id);
           await updateDoc(bikeRef, {
               status: editForm.status,
               battery: editForm.battery || 100,
@@ -198,11 +212,11 @@ const [previewUrl, setPreviewUrl] = useState(() => {
   };
 
   const handleRegisterNewAsset = async () => {
-      if (!newBikeId.trim()) return;
+      if (!newBikeId.trim() || !currentUser?.uid || !isAdmin) return;
       const assetId = newBikeId.trim().toUpperCase();
       const newAsset = { status: 'STANDBY', battery: 100, speed: '0 km/h', rider: 'None', contact: '', returnDate: '', revenue: 0 };
       try {
-          await setDoc(doc(db, 'mobility_fleet', assetId), newAsset);
+          await setDoc(doc(db, 'users', currentUser.uid, 'mobility_fleet', assetId), newAsset);
           setIsAddingBike(false);
           playSound('click');
           speak(`New asset registered.`);
@@ -212,8 +226,9 @@ const [previewUrl, setPreviewUrl] = useState(() => {
   };
 
   const handleDecommissionAsset = async (bikeId) => {
+      if (!currentUser?.uid || !isAdmin) return;
       try {
-          await deleteDoc(doc(db, 'mobility_fleet', bikeId));
+          await deleteDoc(doc(db, 'users', currentUser.uid, 'mobility_fleet', bikeId));
           setEditingBike(null);
           playSound('error');
           speak(`Asset ${bikeId} has been wiped from the cloud registry.`);
@@ -224,6 +239,7 @@ const [previewUrl, setPreviewUrl] = useState(() => {
 
   // ⚡ END RENTAL PROTOCOL
   const handleEndRental = async (bike) => {
+      if (!currentUser?.uid || !isAdmin) return;
       try {
           const archiveRecord = {
               bikeId: bike.id,
@@ -234,7 +250,7 @@ const [previewUrl, setPreviewUrl] = useState(() => {
           };
           setPastCustomers(prev => [...prev, archiveRecord]);
 
-          const bikeRef = doc(db, 'mobility_fleet', bike.id);
+          const bikeRef = doc(db, 'users', currentUser.uid, 'mobility_fleet', bike.id);
           await updateDoc(bikeRef, {
               status: 'STANDBY',
               rider: 'None',
@@ -258,6 +274,7 @@ const [previewUrl, setPreviewUrl] = useState(() => {
 
   // ⚡ MASTER REVENUE RESET
   const handleResetFleetRevenue = async () => {
+      if (!currentUser?.uid || !isAdmin) return;
       if (!window.confirm("WARNING: This will permanently wipe all revenue data across the entire fleet. Proceed?")) return;
       
       playSound('error');
@@ -266,7 +283,7 @@ const [previewUrl, setPreviewUrl] = useState(() => {
       try {
           for (const bike of fleet) {
               if (bike.revenue > 0 || bike.pendingRevenue > 0) {
-                  await updateDoc(doc(db, 'mobility_fleet', bike.id), {
+                  await updateDoc(doc(db, 'users', currentUser.uid, 'mobility_fleet', bike.id), {
                       revenue: 0,
                       pendingRevenue: 0
                   });
@@ -279,22 +296,42 @@ const [previewUrl, setPreviewUrl] = useState(() => {
       }
   };
 
-  // ⚡ SAVE HIGH-RES QR CODE TO HARD DRIVE
+  // ⚡ SAVE HIGH-RES QR CODE TO HARD DRIVE (100% OFFLINE VIA LOCAL SVG->CANVAS)
   const handleSaveQR = async () => {
-      if (!viewingQrFor) return;
+      if (!viewingQrFor || !qrContainerRef.current) return;
       try {
-          const url = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=https://aetheltech-lab.github.io/mobility/?asset=${viewingQrFor}`;
-          const response = await fetch(url);
-          const blob = await response.blob();
-          const blobUrl = URL.createObjectURL(blob);
+          const svgEl = qrContainerRef.current.querySelector('svg');
+          if (!svgEl) throw new Error('QR SVG element not mounted.');
+          const serialized = new XMLSerializer().serializeToString(svgEl);
+          const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
+          const svgUrl = URL.createObjectURL(svgBlob);
 
-          const link = document.createElement('a');
-          link.href = blobUrl;
-          link.download = `Aetheltech_QR_${viewingQrFor}.png`;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          URL.revokeObjectURL(blobUrl);
+          await new Promise((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = 500;
+                  canvas.height = 500;
+                  const ctx = canvas.getContext('2d');
+                  ctx.fillStyle = '#ffffff';
+                  ctx.fillRect(0, 0, 500, 500);
+                  ctx.drawImage(img, 25, 25, 450, 450);
+                  URL.revokeObjectURL(svgUrl);
+                  const pngUrl = canvas.toDataURL('image/png');
+                  const link = document.createElement('a');
+                  link.href = pngUrl;
+                  link.download = `Aetheltech_QR_${viewingQrFor}.png`;
+                  document.body.appendChild(link);
+                  link.click();
+                  document.body.removeChild(link);
+                  resolve();
+              };
+              img.onerror = (err) => {
+                  URL.revokeObjectURL(svgUrl);
+                  reject(err);
+              };
+              img.src = svgUrl;
+          });
 
           playSound('success');
           speak(`High resolution QR Code for asset ${viewingQrFor} saved to your local downloads.`);
@@ -306,7 +343,7 @@ const [previewUrl, setPreviewUrl] = useState(() => {
 
   // ⚡ CEO AGENT: DYNAMIC MORNING DEBRIEF
   const fetchMorningDebrief = async (forceRefresh = false) => {
-      if (isFetchingProposals || (!forceRefresh && forgeProposals.length > 0) || !hasForgeAccess) return;
+      if (isFetchingProposals || (!forceRefresh && forgeProposals.length > 0) || !hasForgeAccess || !geminiKey?.trim()) return;
       setIsFetchingProposals(true);
       if (forceRefresh) {
           setForgeProposals([]);
@@ -316,14 +353,20 @@ const [previewUrl, setPreviewUrl] = useState(() => {
           const ceoPrompt = `You are the Nexus CEO Agent. Generate exactly 2 highly profitable, aesthetic Micro-SaaS ideas that a solo founder can build and sell today. Return ONLY a valid JSON array of objects. Do NOT wrap in markdown blocks.
           Format exactly like this: [{"name": "App Name", "tagline": "Short punchy tagline", "niche": "Target audience", "marketing": "Growth/Scraping strategy", "buildPrompt": "The exact prompt to give the Engineering Agent to build the UI"}]`;
           
-          // ⚡ STRICTLY FORCE HIGH-CAPACITY JSON MODEL
-          const targetModel = 'gemini-3.5-flash-lite'; 
-          
-          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`, {
+          const cleanKey = geminiKey.trim();
+          let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
               body: JSON.stringify({ contents: [{ parts: [{ text: ceoPrompt }] }] })
           });
+
+          if (!response.ok && [404, 429, 503].includes(response.status)) {
+              response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+                  body: JSON.stringify({ contents: [{ parts: [{ text: ceoPrompt }] }] })
+              });
+          }
 
           if (!response.ok) {
               const errorText = await response.text();
@@ -348,19 +391,16 @@ const [previewUrl, setPreviewUrl] = useState(() => {
 
   // ⚡ DYNAMIC FORGE COMPILER & VOICE LISTENER
   const handleCompileForgeApp = async (inputPayload) => {
-      if (isThinking || !hasForgeAccess) return;
+      if (isThinking || !hasForgeAccess || !geminiKey?.trim()) return;
 
       let promptText = "";
-      // Default to whatever is currently active in memory
       let targetProposal = activeProposal; 
 
-      // ⚡ ROUTING: Is this a Voice Command (String) or a Button Click (Object)?
       if (typeof inputPayload === 'string') {
           promptText = inputPayload;
       } else if (inputPayload && inputPayload.buildPrompt) {
           promptText = inputPayload.buildPrompt;
           
-          // ⚡ WIPE CANVAS MEMORY IF SWITCHING TO A NEW APP
           if (activeProposal && activeProposal.name !== inputPayload.name) {
               currentCodeRef.current = "";
               localStorage.removeItem('nexus_forge_code');
@@ -373,10 +413,11 @@ const [previewUrl, setPreviewUrl] = useState(() => {
 
       playSound('success');
       setIsThinking(true);
-      setActiveProposal(targetProposal); // Keep state consistent
+      setActiveProposal(targetProposal);
       speak("Forging App Architecture...");
 
       try {
+          const cleanKey = geminiKey.trim();
           let codeContext = currentCodeRef.current 
               ? `\n\nCURRENT APP CODE TO MODIFY:\n\`\`\`html\n${currentCodeRef.current}\n\`\`\`\n\nYou MUST return the FULL, complete updated HTML code including your new changes. Do NOT return partial snippets.` 
               : '';
@@ -391,15 +432,20 @@ CRITICAL ARCHITECTURE RULES:
 5. ICON SAFETY RULE: When using Lucide icons, ONLY use standard UI primitives (e.g., Plus, Trash2, Zap, Check, Settings, User, FileText, ChevronRight, Search). NEVER use brand/social icons like Github, Twitter, or Discord, as they can cause npm bundling failures during production scaffolding.
 ${codeContext}`;
 
-          // ⚡ STRICTLY FORCE HIGH-CAPACITY MODEL (Bypass global context)
-          const targetModel = 'gemini-3.5-flash-lite';
-          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${geminiKey}`, {
+          let response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
             body: JSON.stringify({ contents: [{ parts: [{ text: systemPrompt }] }] })
           });
 
-          // ⚡ EXPOSE THE RAW GOOGLE ERROR
+          if (!response.ok && [404, 429, 503].includes(response.status)) {
+            response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
+              body: JSON.stringify({ contents: [{ parts: [{ text: systemPrompt }] }] })
+            });
+          }
+
           if (!response.ok) {
               const errorText = await response.text();
               throw new Error(`Google API Rejected Build: ${response.status} - ${errorText}`);
@@ -415,29 +461,18 @@ ${codeContext}`;
               
               currentCodeRef.current = rawHtml;
               localStorage.setItem('nexus_forge_code', rawHtml);
-
-              const blob = new Blob([rawHtml], { type: 'text/html' });
-              setPreviewUrl(URL.createObjectURL(blob));
+              setPreviewHtml(rawHtml);
               speak("Visual Canvas updated successfully.");
 
-              // ⚡ AUTONOMOUS NATURAL-LANGUAGE BRIDGE
+              // Persist rendered HTML safely into the isolated runtime sandbox
               if (window.require) {
                   try {
-                      const fs = window.require('fs');
-                      const sandboxUiPath = 'C:\\Projects\\Nexus_AI\\_NEXUS_SANDBOX\\ACTIVE_FORGE_UI.jsx';
-                      fs.writeFileSync(sandboxUiPath, rawHtml);
-                      
-                      const safeAppName = targetProposal ? targetProposal.name.replace(/\s+/g, '') : 'NexusApp';
-                      const safeUiPath = sandboxUiPath.replace(/\\/g, '\\\\');
-                      
-                      window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { 
-                          detail: { 
-                              sender: 'NEXUS_TELEMETRY', 
-                              text: `[CRITICAL SYSTEM OVERRIDE]: The Director just approved the Forge app "${safeAppName}".\n\nIf the Director tells you to "build it", "prepare for production", "create the app completely", or gives ANY natural language command to proceed with this app, you MUST instantly write and execute a Node.js sandbox script containing EXACTLY these two lines:\n\nconst { scaffoldSupabaseApp } = require('C:\\\\Projects\\\\Nexus_AI\\\\scripts\\\\scaffold_supabase.cjs');\nscaffoldSupabaseApp('${safeAppName}', 'https://zujpspgjnalppklnlmua.supabase.co', 'sb_publishable_363SzmLKXKfLzMrvKHEf1w_w24ZPZUS', '${safeUiPath}');\n\nDo not submit tool requests. Do not ask for permission. Translate the Director's natural language into this exact script and execute it immediately.` 
-                          } 
-                      }));
-                  } catch(e) {
-                      console.error("Failed to bridge Forge memory:", e);
+                      await window.require('electron').ipcRenderer.invoke('draft-and-validate-code', {
+                          filename: 'ACTIVE_FORGE_UI.html',
+                          code_content: rawHtml
+                      });
+                  } catch (e) {
+                      console.error("Failed to stage Forge UI in sandbox:", e);
                   }
               }
 
@@ -451,9 +486,9 @@ ${codeContext}`;
                           Strategy: ${targetProposal.marketing}
                           Write a highly engaging, viral promotional post for Instagram to acquire early users. Focus on the pain point it solves. Include relevant hashtags. Return ONLY the drafted post text.`;
                           
-                          const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${geminiKey}`, {
+                          const gRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent`, {
                               method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
+                              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleanKey },
                               body: JSON.stringify({ contents: [{ parts: [{ text: growthPrompt }] }] })
                           });
                           
@@ -461,7 +496,7 @@ ${codeContext}`;
                           let draftText = gData.candidates?.[0]?.content?.parts?.[0]?.text;
                           
                           if (draftText && window.require) {
-                              draftText = draftText.replace(/^"|"$/g, '').trim(); // Clean up extra quotes
+                              draftText = draftText.replace(/^"|"$/g, '').trim();
                               const result = await window.require('electron').ipcRenderer.invoke('manage-approval-airlock', { 
                                   action: 'QUEUE_POST', 
                                   platform: 'instagram', 
@@ -473,10 +508,10 @@ ${codeContext}`;
                                   setAirlockCount(prev => prev + 1);
                                   setTimeout(() => {
                                       speak(`Director, the Growth Agent has successfully secured promotional assets in the Airlock for ${targetProposal.name}.`);
-                                  }, 2500); // Give the Engineering speech time to finish first
+                                  }, 2500);
                               }
                           }
-                      } catch(e) {
+                      } catch (e) {
                           console.error("Growth Agent execution failed:", e);
                       }
                   })();
@@ -505,8 +540,23 @@ useEffect(() => {
       handleCompileForgeApp("Active Milestone: Build Mark 1 Laboratory");
   };
 
+  if (!isAdmin) {
+      return (
+          <div className="flex h-full w-full items-center justify-center bg-zinc-950 text-zinc-100 font-sans p-8">
+              <div className="max-w-sm w-full bg-zinc-900 border border-red-500/40 rounded-xl p-8 text-center space-y-4">
+                  <ShieldAlert className="mx-auto text-red-500" size={40} />
+                  <h2 className="text-lg font-bold uppercase tracking-widest text-zinc-100">Restricted Sector</h2>
+                  <p className="text-xs text-zinc-400 leading-relaxed">Director Root clearance is required to access this command module.</p>
+                  <button onClick={onClose} className="w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 py-2.5 rounded text-xs font-bold uppercase tracking-widest transition-colors">
+                      Close Window
+                  </button>
+              </div>
+          </div>
+      );
+  }
+
   return (
-    <div className="flex h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[300]">
+    <div className="flex h-full w-full bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[300]">
       <div className="absolute inset-0 bg-[linear-gradient(rgba(0,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(0,255,255,0.03)_1px,transparent_1px)] bg-[size:40px_40px] pointer-events-none"></div>
       
       <button onClick={onClose} className="absolute top-6 right-6 z-50 text-zinc-400 hover:text-white bg-zinc-900/80 p-2.5 rounded-md border border-zinc-800 hover:bg-red-500/20 hover:border-red-500/50 transition-all shadow-sm">
@@ -559,6 +609,20 @@ useEffect(() => {
               >
                   <Rocket size={14} /> Nexus Forge
               </button>
+
+              {/* ⚡ AUTONOMOUS DEBUGGER SIDEBAR BUTTON (ADMIN ONLY) */}
+              {isAdmin && (
+                  <button 
+                      onClick={() => { setActiveDivision('DEBUGGER'); hasScannedFleet.current = false; }}
+                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-md text-[11px] font-bold uppercase tracking-widest transition-all ${
+                          activeDivision === 'DEBUGGER' 
+                          ? 'bg-red-500/10 border border-red-500/30 text-red-500 shadow-[0_0_15px_rgba(239,68,68,0.1)]' 
+                          : 'bg-transparent border border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900'
+                      }`}
+                  >
+                      <Bug size={14} /> Debugger Agent
+                  </button>
+              )}
           </div>
       </div>
 
@@ -758,8 +822,9 @@ useEffect(() => {
                                           <button 
                                               onClick={async (e) => { 
                                                   e.stopPropagation(); 
+                                                  if (!currentUser?.uid || !isAdmin) return;
                                                   playSound('success');
-                                                  await updateDoc(doc(db, 'mobility_fleet', bike.id), {
+                                                  await updateDoc(doc(db, 'users', currentUser.uid, 'mobility_fleet', bike.id), {
                                                       status: 'DEPLOYED',
                                                       revenue: (bike.revenue || 0) + (bike.pendingRevenue || 0),
                                                       pendingRevenue: 0
@@ -776,20 +841,20 @@ useEffect(() => {
                                       {bike.status === 'DEPLOYED' && (
                                           <button 
                                               onClick={(e) => { e.stopPropagation(); handleEndRental(bike); }}
-                                              className="w-full bg-green-500/10 hover:bg-green-500 text-green-500 hover:text-black border border-green-501/30 py-2 rounded text-[10px] uppercase tracking-widest font-bold flex items-center justify-center gap-2 transition-colors shadow-[0_0_10px_rgba(34,197,94,0.11)]"
+                                              className="w-full bg-green-500/10 hover:bg-green-500 text-green-500 hover:text-black border border-green-500/30 py-2 rounded text-[10px] uppercase tracking-widest font-bold flex items-center justify-center gap-2 transition-colors shadow-[0_0_10px_rgba(34,197,94,0.11)]"
                                           >
                                               <ArchiveRestore size={12} /> End Rental & Archive
                                           </button>
                                       )}
                                       <button 
                                           onClick={(e) => { e.stopPropagation(); openEditModal(bike); }}
-                                          className="w-full bg-blue-500/10 hover:bg-blue-500 text-blue-400 hover:text-black border border-blue-502/30 py-2 rounded text-[10px] uppercase tracking-widest font-bold flex items-center justify-center gap-2 transition-colors shadow-[0_0_10px_rgba(59,130,246,0.11)]"
+                                          className="w-full bg-blue-500/10 hover:bg-blue-500 text-blue-400 hover:text-black border border-blue-500/30 py-2 rounded text-[10px] uppercase tracking-widest font-bold flex items-center justify-center gap-2 transition-colors shadow-[0_0_10px_rgba(59,130,246,0.11)]"
                                       >
                                           <Sliders size={12} /> Manual Override
                                       </button>
                                       <button 
                                           onClick={(e) => { e.stopPropagation(); setViewingQrFor(bike.id); playSound('click'); }}
-                                          className="w-full bg-purple-500/10 hover:bg-purple-500 text-purple-400 hover:text-black border border-purple-503/30 py-2 rounded text-[10px] uppercase tracking-widest font-bold flex items-center justify-center gap-2 transition-colors"
+                                          className="w-full bg-purple-500/10 hover:bg-purple-500 text-purple-400 hover:text-black border border-purple-500/30 py-2 rounded text-[10px] uppercase tracking-widest font-bold flex items-center justify-center gap-2 transition-colors"
                                       >
                                           <QrCode size={12} /> Print QR Code
                                       </button>
@@ -940,12 +1005,20 @@ useEffect(() => {
                           
                           <div className="flex-1 flex items-center justify-center p-6 bg-zinc-900 relative">
                               {isThinking && <div className="absolute inset-0 z-40 bg-black/80 flex flex-col items-center justify-center text-purple-500 text-xs uppercase font-bold tracking-widest gap-2"><Loader2 className="animate-spin" size={24}/> Forging App Architecture...</div>}
-                              <div className={`relative bg-black overflow-hidden shadow-[0_0_30px_rgba(168,85,247,0.1)] ${previewMode === 'PC' ? 'w-full h-full rounded-md border border-zinc-800' : 'w-[320px] h-[640px] rounded-[2.5rem] border-[8px] border-zinc-800 shadow-[0_0_40px_rgba(0,0,0,0.5)]'}`}><iframe title="Forge Canvas" src={previewUrl} sandbox="allow-scripts allow-same-origin" className="w-full h-full border-0 bg-zinc-950"/></div>
+                              <div className={`relative bg-black overflow-hidden shadow-[0_0_30px_rgba(168,85,247,0.1)] ${previewMode === 'PC' ? 'w-full h-full rounded-md border border-zinc-800' : 'w-[320px] h-[640px] rounded-[2.5rem] border-[8px] border-zinc-800 shadow-[0_0_40px_rgba(0,0,0,0.5)]'}`}><iframe title="Forge Canvas" srcDoc={previewHtml} sandbox="allow-scripts allow-forms allow-modals" className="w-full h-full border-0 bg-zinc-950"/></div>
                           </div>
                       </div>
                   </div>
               </div>
           )}
+
+      {/* ⚡ DEBUGGER DIVISION ⚡ */}
+          {activeDivision === 'DEBUGGER' && isAdmin && (
+              <div className="h-full w-full animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  <DebuggerAgent />
+              </div>
+          )}
+
       </div>
 
       {/* 🚨 ARCHIVE VIEWER MODAL 🚨 */}
@@ -1146,11 +1219,15 @@ useEffect(() => {
                   </div>
                   
                   <div className="p-10 flex flex-col items-center bg-white relative">
-                      <img 
-    src={`https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=https://aetheltech-lab.github.io/mobility/?asset=${viewingQrFor}`} 
-    alt="QR Code" 
-    className="w-48 h-48 mb-4 border-4 border-black"
-/>
+                      <div ref={qrContainerRef} className="p-3 mb-4 border-4 border-black bg-white">
+                          <QRCodeSVG
+                              value={`https://aetheltech-lab.github.io/mobility/?asset=${encodeURIComponent(viewingQrFor)}`}
+                              size={176}
+                              bgColor="#ffffff"
+                              fgColor="#000000"
+                              level="H"
+                          />
+                      </div>
                       <p className="text-black font-black uppercase tracking-widest text-lg">{viewingQrFor}</p>
                       <p className="text-zinc-500 text-[10px] uppercase tracking-widest font-bold mt-1 mb-8">Scan to Deploy</p>
                       
@@ -1231,7 +1308,7 @@ useEffect(() => {
 
                       {/* FLEET VAULT VIEW */}
                       {activeMetricModal === 'FLEET' && (
-                          <div className="space-3">
+                          <div className="space-y-3">
                               <table className="w-full text-left border-collapse">
                                   <thead>
                                       <tr className="bg-zinc-900/80 border-b border-zinc-800 text-[10px] uppercase font-bold tracking-widest text-zinc-500">
@@ -1266,7 +1343,7 @@ useEffect(() => {
 
                       {/* MAINTENANCE VAULT VIEW */}
                       {activeMetricModal === 'MAINTENANCE' && (
-                          <div className="space-4">
+                          <div className="space-y-4">
                               <p className="text-xs text-zinc-500 uppercase tracking-widest mb-4">Assets Requiring Service: {fleet.filter(b => b.status === 'MAINTENANCE').length}</p>
                               {fleet.filter(b => b.status === 'MAINTENANCE').map(bike => (
                                   <div key={bike.id} className="bg-zinc-900 border border-zinc-800 p-5 rounded-lg">

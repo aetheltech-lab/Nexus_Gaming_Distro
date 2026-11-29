@@ -1,15 +1,17 @@
 {
   "name": "nexus-ai",
   "author": "Aetheltech Laboratories",
-  "version": "8.1.1",
+  "version": "8.3.0",
   "type": "module",
   "description": "Nexus Holographic HUD",
   "main": "electron.cjs",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "dist": "npm run build && electron-builder",
-    "lint": "eslint .",
+    "test:argus": "python -m unittest discover -s tests -v",
+    "build:argus-engine": "python scripts/build_argus_engine.py",
+    "dist": "npm run build:argus-engine && npm run build && electron-builder",
+    "lint": "eslint src --ext .js,.jsx",
     "preview": "vite preview",
     "electron": "electron --expose-gc --disable-gpu-sandbox --autoplay-policy=no-user-gesture-required .",
     "start": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron\""
@@ -24,16 +26,23 @@
     "files": [
       "dist/**/*",
       "electron.cjs",
+      "electron/**/*",
+      "ArgusMain.cjs",
+      "argusPreload.cjs",
       "MemoryCore.cjs",
       "Sentinel.cjs",
-      "package.json",
-      "NEXUS_MODULE_SOP.txt"
+      "SubAgentWorker.cjs",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "SubAgentWorker.cjs",
+      "node_modules/@ffmpeg-installer/**/*"
     ],
     "extraResources": [
-      "ears.py",
-      "model/**/*",
-      "nexus_sniper.py",
-      "nexus_videographer.py"
+      {
+        "from": "build/python/argus_engine",
+        "to": "argus_engine"
+      }
     ],
     "win": {
       "target": "nsis",

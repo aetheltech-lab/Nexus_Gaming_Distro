@@ -17,16 +17,15 @@ export const openDB = () => {
 
 export const saveTrack = async (track) => {
   const db = await openDB();
-  return new Promise(async (resolve, reject) => {
-    // CONVERT BLOB TO ARRAYBUFFER (Mobile Safe)
-    const arrayBuffer = await track.file.arrayBuffer();
-    const safeTrack = {
-        id: track.id,
-        name: track.name,
-        buffer: arrayBuffer, // Store raw data
-        type: track.file.type
-    };
+  const arrayBuffer = await track.file.arrayBuffer();
+  const safeTrack = {
+      id: track.id,
+      name: track.name,
+      buffer: arrayBuffer,
+      type: track.file.type
+  };
 
+  return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
     const request = store.put(safeTrack);

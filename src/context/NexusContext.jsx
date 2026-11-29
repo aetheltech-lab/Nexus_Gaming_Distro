@@ -18,8 +18,11 @@ export const useNexus = () => {
   return context;
 };
 
+export const useNexusOptional = () => useContext(NexusContext);
+
 export const NexusProvider = ({ children }) => {
   const CURRENT_APP_VERSION = `v${packageInfo.version}`;
+  const isChildWindow = typeof window !== 'undefined' && Boolean(window.location.hash && window.location.hash !== '#');
 
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -28,61 +31,160 @@ export const NexusProvider = ({ children }) => {
   const [logs, setLogs] = useState([]);
   const [networkStats, setNetworkStats] = useState({ bandwidth: '0.0', latency: '0' });
   const [agentNotification, setAgentNotification] = useState(null);
-  
-  const { commsLog, transmitToMobile } = useNeuralLink();
+
+  // ⚡ AUTHENTICATION STATE (Declared first so Neural Link & Firestore listeners isolate per UID)
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  const { commsLog, transmitToMobile } = useNeuralLink(isChildWindow ? null : currentUser?.uid);
   const lastProcessedMsgId = useRef(null);
   const isInitialCommsLoad = useRef(true);
+
+  useEffect(() => {
+    isInitialCommsLoad.current = true;
+    lastProcessedMsgId.current = null;
+  }, [currentUser?.uid]);
 
   const [voices, setVoices] = useState([]);
   const [selectedVoiceURI, setSelectedVoiceURI] = useState(() => localStorage.getItem('nexus_voice') || '');
   const [autoLaunch, setAutoLaunch] = useState(() => localStorage.getItem('nexus_autolaunch') === 'true');
-  const [isProUser, setIsProUser] = useState(() => localStorage.getItem('nexus_pro_status') === 'true' || false);
-  const [proExpiryDate, setProExpiryDate] = useState(() => parseInt(localStorage.getItem('nexus_pro_expiry')) || 0);
+  const [isProUser, setIsProUser] = useState(false);
+  const [proExpiryDate, setProExpiryDate] = useState(0);
 
   const [userProfile, setUserProfile] = useState(() => {
     try {
       const saved = localStorage.getItem('nexus_user_profile');
       return saved ? JSON.parse(saved) : { name: '', title: '', authority: 'Simple User', emailProvider: '', musicPlaylist: '', dob: '', onboardingComplete: false };
-    } catch (e) { return { name: '', title: '', authority: 'Simple User', emailProvider: '', musicPlaylist: '', dob: '', onboardingComplete: false }; }
+    } catch { return { name: '', title: '', authority: 'Simple User', emailProvider: '', musicPlaylist: '', dob: '', onboardingComplete: false }; }
   });
 
   const [onlineVoice, setOnlineVoice] = useState(() => localStorage.getItem('nexus_online_voice') || 'Puck');
   const [personaBio, setPersonaBio] = useState(() => localStorage.getItem('nexus_ai_persona') || '');
   
-  // ⚡ MOBILITY FLEET STATE FOR NEURAL LINK
+  // ⚡ MOBILITY FLEET STATE FOR NEURAL LINK (Scoped per Admin user)
   const [mobilityFleet, setMobilityFleet] = useState([]);
 
   const [personnel, setPersonnel] = useState(() => {
     try {
       const saved = localStorage.getItem('nexus_personnel_db');
       return saved ? JSON.parse(saved) : []; 
-    } catch (e) { return []; }
+    } catch { return []; }
   });
 
   const [botName, setBotName] = useState(() => localStorage.getItem('nexus_bot_name') || 'NEXUS');
-  const [geminiKey, setGeminiKey] = useState(() => localStorage.getItem('nexus_gemini_key') || '');
-  const [githubToken, setGithubToken] = useState(() => localStorage.getItem('nexus_github_token') || '');
+  const [geminiKey, setGeminiKey] = useState('');
+  const [xaiKey, setXaiKey] = useState('');
+  const [githubToken, setGithubToken] = useState('');
+  const secretsHydratedRef = useRef(false);
 
   const [userEmail, setUserEmail] = useState(() => localStorage.getItem('nexus_email') || '');
-  const [appPassword, setAppPassword] = useState(() => localStorage.getItem('nexus_app_pass') || '');
+  const [appPassword, setAppPassword] = useState('');
   const [calendarLink, setCalendarLink] = useState(() => localStorage.getItem('nexus_calendar') || '');
   
   const [tiktokUrl, setTiktokUrl] = useState(() => localStorage.getItem('nexus_tiktok') || '');
   const [youtubeUrl, setYoutubeUrl] = useState(() => localStorage.getItem('nexus_youtube') || '');
   const [instagramUrl, setInstagramUrl] = useState(() => localStorage.getItem('nexus_instagram') || '');
 
+  // Hydrate & migrate sensitive API keys into OS DPAPI-encrypted vault
+  useEffect(() => {
+    let cancelled = false;
+    const hydrateSecrets = async () => {
+      const legacyGemini = localStorage.getItem('nexus_gemini_key') || '';
+      const legacyXai = localStorage.getItem('nexus_xai_key') || '';
+      const legacyGithub = localStorage.getItem('nexus_github_token') || '';
+      const legacyAppPass = localStorage.getItem('nexus_app_pass') || '';
+      const legacyOrKey = localStorage.getItem('nexus_or_key') || '';
+      const legacyWebhook = localStorage.getItem('nexus_social_webhook') || '';
+
+      if (window.require) {
+        try {
+          const { ipcRenderer } = window.require('electron');
+          const res = await ipcRenderer.invoke('nexus-secrets-load');
+          const vault = res?.secrets || {};
+          const nextGemini = vault.geminiKey || legacyGemini;
+          const nextXai = vault.xaiKey || legacyXai;
+          const nextGithub = vault.githubToken || legacyGithub;
+          const nextAppPass = vault.appPassword || legacyAppPass;
+          const migrationPatch = {};
+          if (!vault.geminiKey && legacyGemini) migrationPatch.geminiKey = legacyGemini;
+          if (!vault.xaiKey && legacyXai) migrationPatch.xaiKey = legacyXai;
+          if (!vault.githubToken && legacyGithub) migrationPatch.githubToken = legacyGithub;
+          if (!vault.appPassword && legacyAppPass) migrationPatch.appPassword = legacyAppPass;
+          if (!vault.orKey && legacyOrKey) migrationPatch.orKey = legacyOrKey;
+          if (!vault.webhookUrl && legacyWebhook) migrationPatch.webhookUrl = legacyWebhook;
+
+          if (Object.keys(migrationPatch).length > 0 && !isChildWindow) {
+            await ipcRenderer.invoke('nexus-secrets-save', migrationPatch);
+          }
+
+          localStorage.removeItem('nexus_gemini_key');
+          localStorage.removeItem('nexus_xai_key');
+          localStorage.removeItem('nexus_github_token');
+          localStorage.removeItem('nexus_app_pass');
+          localStorage.removeItem('nexus_or_key');
+          localStorage.removeItem('nexus_social_webhook');
+          localStorage.removeItem('nexus_pro_status');
+          localStorage.removeItem('nexus_pro_expiry');
+
+          if (!cancelled) {
+            setGeminiKey(nextGemini);
+            setXaiKey(nextXai);
+            setGithubToken(nextGithub);
+            setAppPassword(nextAppPass);
+            secretsHydratedRef.current = true;
+            if (nextGemini && !isChildWindow) {
+              ipcRenderer.invoke('init-semantic-memory', nextGemini).catch(() => {});
+            }
+          }
+          return;
+        } catch (err) {
+          console.warn('[SECRETS_VAULT] Renderer hydration fallback:', err);
+        }
+      }
+
+      if (!cancelled) {
+        setGeminiKey(legacyGemini);
+        setXaiKey(legacyXai);
+        setGithubToken(legacyGithub);
+        setAppPassword(legacyAppPass);
+        secretsHydratedRef.current = true;
+      }
+    };
+    hydrateSecrets();
+    return () => { cancelled = true; };
+  }, [isChildWindow]);
+
+  useEffect(() => {
+    if (!secretsHydratedRef.current || isChildWindow) return;
+    if (window.require) {
+      const { ipcRenderer } = window.require('electron');
+      ipcRenderer.invoke('nexus-secrets-save', {
+        geminiKey,
+        xaiKey,
+        githubToken,
+        appPassword
+      }).catch(() => {});
+      if (geminiKey) {
+        ipcRenderer.invoke('init-semantic-memory', geminiKey).catch(() => {});
+      }
+    }
+  }, [geminiKey, xaiKey, githubToken, appPassword, isChildWindow]);
+
   useEffect(() => { localStorage.setItem('nexus_email', userEmail); }, [userEmail]);
-  useEffect(() => { localStorage.setItem('nexus_app_pass', appPassword); }, [appPassword]);
   useEffect(() => { localStorage.setItem('nexus_calendar', calendarLink); }, [calendarLink]);
   useEffect(() => { localStorage.setItem('nexus_tiktok', tiktokUrl); }, [tiktokUrl]);
   useEffect(() => { localStorage.setItem('nexus_youtube', youtubeUrl); }, [youtubeUrl]);
   useEffect(() => { localStorage.setItem('nexus_instagram', instagramUrl); }, [instagramUrl]);
-  useEffect(() => { localStorage.setItem('nexus_github_token', githubToken); }, [githubToken]);
 
   const [modelName, setModelName] = useState(() => localStorage.getItem('nexus_model_name') || 'gemini-2.5-flash');
   
   // --- 🚨 INTERNAL TELEMETRY TRACKER (ITT) ---
-  const [dailyLimit, setDailyLimit] = useState(() => parseInt(localStorage.getItem('nexus_daily_limit')) || 20);
+  const [dailyLimit, setDailyLimitState] = useState(() => Math.max(1, parseInt(localStorage.getItem('nexus_daily_limit'), 10) || 20));
+  const setDailyLimit = (val) => {
+    const safeLimit = Math.max(1, parseInt(val, 10) || 20);
+    setDailyLimitState(safeLimit);
+    localStorage.setItem('nexus_daily_limit', String(safeLimit));
+  };
   const [apiUsage, setApiUsage] = useState(0);
 
   useEffect(() => {
@@ -96,20 +198,22 @@ export const NexusProvider = ({ children }) => {
         setApiUsage(0);
         localStorage.setItem('nexus_telemetry', JSON.stringify({ date: today, count: 0 }));
       }
-    } catch (e) { setApiUsage(0); }
+    } catch { setApiUsage(0); }
   }, []);
 
   // Sync state instantly across all multiple monitors/windows
   useEffect(() => {
       const handleStorageChange = (e) => {
           if (e.key === 'nexus_telemetry' && e.newValue) {
-              const newData = JSON.parse(e.newValue);
-              if (newData && newData.date === new Date().toLocaleDateString()) {
-                  setApiUsage(newData.count);
-              }
+              try {
+                  const newData = JSON.parse(e.newValue);
+                  if (newData && newData.date === new Date().toLocaleDateString()) {
+                      setApiUsage(newData.count || 0);
+                  }
+              } catch {}
           }
           if (e.key === 'nexus_daily_limit' && e.newValue) {
-              setDailyLimit(parseInt(e.newValue));
+              setDailyLimitState(Math.max(1, parseInt(e.newValue, 10) || 20));
           }
       };
       window.addEventListener('storage', handleStorageChange);
@@ -119,9 +223,7 @@ export const NexusProvider = ({ children }) => {
   // Voice Command Listener for changing limits
   useEffect(() => {
       const handleVoiceLimitUpdate = (e) => {
-          const newLimit = parseInt(e.detail);
-          setDailyLimit(newLimit);
-          localStorage.setItem('nexus_daily_limit', newLimit);
+          setDailyLimit(e.detail);
       };
       window.addEventListener('UPDATE_API_LIMIT', handleVoiceLimitUpdate);
       return () => window.removeEventListener('UPDATE_API_LIMIT', handleVoiceLimitUpdate);
@@ -140,28 +242,31 @@ export const NexusProvider = ({ children }) => {
       localStorage.setItem('nexus_telemetry', JSON.stringify({ date: new Date().toLocaleDateString(), count: 0 }));
   };
 
-  const usagePercentage = (apiUsage / dailyLimit) * 100;
+  const usagePercentage = dailyLimit > 0 ? Math.min(999, Math.round((apiUsage / dailyLimit) * 100)) : 0;
   // -------------------------------------------
-
-  // ⚡ AUTHENTICATION STATE
-  const [currentUser, setCurrentUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
 
   // --- 🚨 PHASE 3: SECURE CLOUD UPLINK (FIREBASE) 🚨 ---
   useEffect(() => {
+      let unsubscribeDoc = null;
       const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+          if (unsubscribeDoc) {
+              unsubscribeDoc();
+              unsubscribeDoc = null;
+          }
           setCurrentUser(user);
           setAuthLoading(false);
           
           if (user) {
               console.log(`[FIREBASE_AUTH] Uplink established for UID: ${user.uid}`);
               const userRef = doc(db, 'users', user.uid);
-              const unsubscribeDoc = onSnapshot(userRef, (docSnap) => {
+              unsubscribeDoc = onSnapshot(userRef, (docSnap) => {
                   if (docSnap.exists()) {
                       const data = docSnap.data();
-                      if (data.isProUser !== undefined) setIsProUser(data.isProUser);
-                      if (data.proExpiryDate !== undefined) setProExpiryDate(data.proExpiryDate);
-                  } else {
+                      const expiry = Number(data.proExpiryDate || 0);
+                      const validPro = Boolean(data.isProUser) && (expiry === 0 || expiry > Date.now());
+                      setIsProUser(validPro);
+                      setProExpiryDate(validPro ? expiry : 0);
+                  } else if (!isChildWindow) {
                       setDoc(userRef, {
                           isProUser: false,
                           proExpiryDate: 0,
@@ -171,25 +276,29 @@ export const NexusProvider = ({ children }) => {
               }, (error) => {
                   console.error("[FIREBASE_FRACTURE] Firestore listener failed:", error);
               });
-              return () => unsubscribeDoc();
           } else {
               console.log("[FIREBASE_AUTH] No active user. Enforcing Paywall.");
               setIsProUser(false);
               setProExpiryDate(0);
           }
       });
-      return () => unsubscribeAuth();
-  }, []);
+      return () => {
+          if (unsubscribeDoc) unsubscribeDoc();
+          unsubscribeAuth();
+      };
+  }, [isChildWindow]);
 
-  // --- 🚨 PHASE 3: GLOBAL MOBILITY LISTENER 🚨 ---
-  // This ensures the AI always has the latest e-bike data even if the Director Hub is closed.
+  // --- 🚨 PHASE 3: TENANT-ISOLATED MOBILITY LISTENER (ADMIN ONLY) 🚨 ---
   useEffect(() => {
-      if (!currentUser) return; // Only listen if authenticated
-      const fleetRef = collection(db, 'mobility_fleet');
+      if (isChildWindow || !currentUser?.uid || userProfile?.authority !== 'Admin') {
+          setMobilityFleet([]);
+          return;
+      }
+      const fleetRef = collection(db, 'users', currentUser.uid, 'mobility_fleet');
       const unsubscribe = onSnapshot(fleetRef, (snapshot) => {
           const fleetData = [];
-          snapshot.forEach(doc => {
-              fleetData.push({ id: doc.id, ...doc.data() });
+          snapshot.forEach(docSnap => {
+              fleetData.push({ id: docSnap.id, ...docSnap.data() });
           });
           fleetData.sort((a, b) => a.id.localeCompare(b.id));
           setMobilityFleet(fleetData);
@@ -197,16 +306,21 @@ export const NexusProvider = ({ children }) => {
           console.error("[FIREBASE_GLOBAL] Fleet sync fracture:", error);
       });
       return () => unsubscribe();
-  }, [currentUser]);
+  }, [isChildWindow, currentUser?.uid, userProfile?.authority]);
 
-  // ⚡ AUTONOMOUS FLEET MANAGEMENT (JARVIS COMMANDS)
+  // ⚡ AUTONOMOUS FLEET MANAGEMENT (JARVIS COMMANDS — ADMIN ONLY, TENANT-SCOPED)
   useEffect(() => {
+      if (isChildWindow) return;
       const handleFleetManagement = async (e) => {
-          const { action, asset_id, status, maintenance_notes, maintenance_cost } = e.detail;
+          if (!currentUser?.uid || userProfile?.authority !== 'Admin') {
+              speak('Director clearance and active cloud authentication are required to manage fleet assets.');
+              return;
+          }
+          const { action, asset_id, status, maintenance_notes, maintenance_cost } = e.detail || {};
           if (!asset_id) return;
           
-          const cleanId = asset_id.toUpperCase();
-          const bikeRef = doc(db, 'mobility_fleet', cleanId);
+          const cleanId = String(asset_id).trim().toUpperCase();
+          const bikeRef = doc(db, 'users', currentUser.uid, 'mobility_fleet', cleanId);
           
           try {
               if (action === 'ADD') {
@@ -236,7 +350,7 @@ export const NexusProvider = ({ children }) => {
       
       window.addEventListener('MANAGE_MOBILITY_FLEET', handleFleetManagement);
       return () => window.removeEventListener('MANAGE_MOBILITY_FLEET', handleFleetManagement);
-  }, []);
+  }, [isChildWindow, currentUser?.uid, userProfile?.authority]);
 
   const addLog = (msg) => setLogs(prev => [`[${new Date().toLocaleTimeString()}] ${msg}`, ...prev].slice(0, 50));
 
@@ -248,21 +362,20 @@ export const NexusProvider = ({ children }) => {
   };
 
   // ⚡ Live Bridge is the core of Nexus communication
-  // Pass the mobilityFleet directly into the hook's arguments
   const { isLiveConnected, connectLiveBridge, disconnectLiveBridge, transmitTextToLiveBridge, toggleMicMute } = useLiveBridge(geminiKey, dispatchAgentAction, botName, onlineVoice, personaBio, transmitToMobile, userEmail, appPassword, calendarLink, trackApiCall, mobilityFleet);
 
   useEffect(() => {
       isLiveConnectedRef.current = isLiveConnected;
   }, [isLiveConnected]);
 
-  // ⚡ THE SUBCONSCIOUS MIND IS IGNITED HERE
-  useCognitiveObserver(geminiKey, isLiveConnected, transmitTextToLiveBridge, commsLog);
+  // ⚡ THE SUBCONSCIOUS MIND IS IGNITED HERE (Main OS Window Only)
+  useCognitiveObserver(isChildWindow ? null : geminiKey, !isChildWindow && isLiveConnected, transmitTextToLiveBridge, commsLog);
 
   const [searchKeys, setSearchKeys] = useState(() => {
     try {
       const saved = localStorage.getItem('nexus_search_keys');
       return saved ? JSON.parse(saved) : { cx: '', key: '' };
-    } catch (e) { return { cx: '', key: '' }; }
+    } catch { return { cx: '', key: '' }; }
   });
 
   const [dictionary, setDictionary] = useState(() => {
@@ -276,27 +389,24 @@ export const NexusProvider = ({ children }) => {
           if (!seenCommands.has(cmd.command)) { uniqueShell.push(cmd); seenCommands.add(cmd.command); }
       });
       return { shell: uniqueShell, web: parsedUserDict.web || [], social: parsedUserDict.social || [] };
-    } catch (e) { return { shell: [...systemDictionary.shell], web: [], social: [] }; }
+    } catch { return { shell: [...systemDictionary.shell], web: [], social: [] }; }
   });
 
   useEffect(() => {
+    if (isChildWindow) return;
     localStorage.setItem('nexus_user_profile', JSON.stringify(userProfile));
     localStorage.setItem('nexus_personnel_db', JSON.stringify(personnel));
     localStorage.setItem('nexus_search_keys', JSON.stringify(searchKeys));
     localStorage.setItem('nexus_dict', JSON.stringify(dictionary));
     localStorage.setItem('nexus_bot_name', botName);
-    localStorage.setItem('nexus_gemini_key', geminiKey);
     localStorage.setItem('nexus_model_name', modelName);
     localStorage.setItem('nexus_online_voice', onlineVoice); 
     localStorage.setItem('nexus_ai_persona', personaBio);
-    localStorage.setItem('nexus_pro_status', String(isProUser));
-    localStorage.setItem('nexus_pro_expiry', proExpiryDate.toString());
-  }, [userProfile, personnel, searchKeys, dictionary, botName, geminiKey, modelName, onlineVoice, personaBio, isProUser, proExpiryDate]);
+  }, [isChildWindow, userProfile, personnel, searchKeys, dictionary, botName, modelName, onlineVoice, personaBio]);
 
 // --- ⏳ AUTONOMOUS NEXUS PRO CLOCK ---
   useEffect(() => {
-      // If they are not pro, or the expiry date is 0, do nothing.
-      if (!isProUser || !proExpiryDate) return;
+      if (isChildWindow || !isProUser || !proExpiryDate) return;
 
       const checkExpiry = () => {
           const now = Date.now();
@@ -308,9 +418,8 @@ export const NexusProvider = ({ children }) => {
               setIsProUser(false);
               setProExpiryDate(0);
           } else if (daysRemaining <= 5) {
-              // 4-second delay allows the UI and Audio Subsystem to boot up first
               setTimeout(() => {
-                  const activeName = userProfile?.name || 'Jim';
+                  const activeName = userProfile?.name || 'Commander';
                   speak(`${activeName}, your Nexus Pro uplink expires in ${daysRemaining} days. Please ensure your payment matrix is updated to maintain access to the Bounty Swarm.`);
                   setAgentNotification(`⚠️ PRO UPLINK EXPIRING: ${daysRemaining} DAYS REMAINING`);
                   playSound('error');
@@ -319,7 +428,7 @@ export const NexusProvider = ({ children }) => {
       };
       
       checkExpiry();
-  }, [isProUser, proExpiryDate, userProfile?.name]); 
+  }, [isChildWindow, isProUser, proExpiryDate, userProfile?.name]); 
   // ------------------------------------
 
   useEffect(() => {
@@ -341,27 +450,41 @@ export const NexusProvider = ({ children }) => {
   }, []);
 
   useEffect(() => {
-    if (!isLiveConnected) return; 
-    const pollNetwork = () => {
+    if (isChildWindow || !isLiveConnected) return; 
+    const pollNetwork = async () => {
       const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
       let currentBandwidth = '0.0';
       if (connection && connection.downlink) currentBandwidth = connection.downlink.toFixed(1); 
       if (window.require) {
-          const { exec } = window.require('child_process');
-          exec('ping 8.8.8.8 -n 1', (error, stdout) => {
-              let currentLatency = '---';
-              if (!error && stdout) {
-                  const match = stdout.match(/time=(\d+)ms/i) || stdout.match(/time<(\d+)ms/i);
-                  if (match && match[1]) currentLatency = match[1];
-              }
-              setNetworkStats({ bandwidth: currentBandwidth, latency: currentLatency });
-          });
+          try {
+              const res = await window.require('electron').ipcRenderer.invoke('check-network-latency');
+              setNetworkStats({ bandwidth: currentBandwidth, latency: res?.latency || '---' });
+          } catch {
+              setNetworkStats({ bandwidth: currentBandwidth, latency: '---' });
+          }
       }
     };
     pollNetwork();
     const interval = setInterval(pollNetwork, 3000); 
     return () => clearInterval(interval);
-  }, [isLiveConnected]);
+  }, [isChildWindow, isLiveConnected]);
+
+  const openSafeExternal = (rawUrl) => {
+    const candidate = String(rawUrl || '').trim();
+    if (!candidate) return false;
+    if (window.require) {
+      window.require('electron').ipcRenderer.invoke('nexus-open-external', candidate).catch(() => {});
+      return true;
+    }
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+        return true;
+      }
+    } catch {}
+    return false;
+  };
 
   const toggleAutoLaunch = () => {
       const newVal = !autoLaunch;
@@ -372,9 +495,10 @@ export const NexusProvider = ({ children }) => {
   };
 
   const switchSettingsTab = (tab) => {
-    const target = `SETTINGS_${tab.toUpperCase()}`;
+    const target = `SETTINGS_${String(tab || 'IDENTITY').toUpperCase()}`;
     addLog(`ROUTING: ${target}`);
     setActiveMode(target);
+    window.dispatchEvent(new CustomEvent('NEXUS_OPEN_WINDOW', { detail: target }));
     playSound('click');
   };
 
@@ -385,7 +509,7 @@ export const NexusProvider = ({ children }) => {
 
   const playSound = (type) => {
     try {
-      const audio = new window.Audio(`sounds/${type}.wav`);
+      const audio = new window.Audio(`./sounds/${type}.wav`);
       audio.play().catch(e => console.error("Audio play failed:", e));
     } catch (e) {
       console.error("Audio Error:", e);
@@ -432,8 +556,8 @@ export const NexusProvider = ({ children }) => {
       synth.speak(u);
   };
 
-  const processVoiceInput = async (text, isRemote = false) => {
-    const input = text.trim(); 
+  const processVoiceInput = async (text) => {
+    const input = String(text || '').trim(); 
     if (!input) return;
 
     addLog(`TEXT_IN: "${input}"`);
@@ -446,6 +570,7 @@ export const NexusProvider = ({ children }) => {
   };
 
   useEffect(() => {
+      if (isChildWindow) return;
       if (commsLog && commsLog.length > 0) {
           const latestMsg = commsLog[commsLog.length - 1];
           if (isInitialCommsLoad.current) {
@@ -453,49 +578,48 @@ export const NexusProvider = ({ children }) => {
               isInitialCommsLoad.current = false;
               return;
           }
-          // Accept messages from the generic USER or legacy JIM tags
-          if ((latestMsg.sender === 'USER_MOBILE' || latestMsg.sender === 'JIM_MOBILE' || latestMsg.sender === 'USER' || latestMsg.sender === 'JIM') && latestMsg.id !== lastProcessedMsgId.current) {
+          if ((latestMsg.sender === 'USER_MOBILE' || latestMsg.sender === 'USER') && latestMsg.id !== lastProcessedMsgId.current) {
               lastProcessedMsgId.current = latestMsg.id;
-              processVoiceInput(latestMsg.text, true);
+              processVoiceInput(latestMsg.text);
           }
       }
-  }, [commsLog]);
+  }, [isChildWindow, commsLog]);
 
   useEffect(() => {
-    if (window.require) {
-      const { ipcRenderer } = window.require('electron');
-      const handleMobileCommand = (event, command) => processVoiceInput(command, true);
-      const handleTriggerSpeak = (event, text) => speak(text);
-      const handleSmartReply = (event, data) => {
-          if (!isLiveConnected) {
-              if (data.success) speak(`Opening ${data.file}.`);
-              else speak(data.message);
-          }
-      };
-      const handleHolographicAlert = (event, message) => {
-          setAgentNotification(message);
-          playSound('success'); 
-          setTimeout(() => setAgentNotification(null), 8000); 
-      };
-      const handleMobileAlert = (event, message) => transmitToMobile(message, 'NEXUS_PC');
-      
-      ipcRenderer.on('mobile-command', handleMobileCommand);
-      ipcRenderer.on('trigger-speak', handleTriggerSpeak);
-      ipcRenderer.on('smart-open-reply', handleSmartReply); 
-      ipcRenderer.on('holographic-alert', handleHolographicAlert);
-      ipcRenderer.on('agent-mobile-alert', handleMobileAlert); 
-      
-      return () => {
-          ipcRenderer.removeListener('mobile-command', handleMobileCommand);
-          ipcRenderer.removeListener('trigger-speak', handleTriggerSpeak);
-          ipcRenderer.removeListener('smart-open-reply', handleSmartReply);
-          ipcRenderer.removeListener('holographic-alert', handleHolographicAlert);
-          ipcRenderer.removeListener('agent-mobile-alert', handleMobileAlert);
-      };
-    }
-  }, [dictionary, isLiveConnected, transmitToMobile]); 
+    if (isChildWindow || !window.require) return;
+    const { ipcRenderer } = window.require('electron');
+    const handleMobileCommand = (_event, command) => processVoiceInput(command);
+    const handleTriggerSpeak = (_event, text) => speak(text);
+    const handleSmartReply = (_event, data) => {
+        if (!isLiveConnected) {
+            if (data.success) speak(`Opening ${data.file}.`);
+            else speak(data.message);
+        }
+    };
+    const handleHolographicAlert = (_event, message) => {
+        setAgentNotification(message);
+        playSound('success'); 
+        setTimeout(() => setAgentNotification(null), 8000); 
+    };
+    const handleMobileAlert = (_event, message) => transmitToMobile(message, 'NEXUS_PC');
+    
+    ipcRenderer.on('mobile-command', handleMobileCommand);
+    ipcRenderer.on('trigger-speak', handleTriggerSpeak);
+    ipcRenderer.on('smart-open-reply', handleSmartReply); 
+    ipcRenderer.on('holographic-alert', handleHolographicAlert);
+    ipcRenderer.on('agent-mobile-alert', handleMobileAlert); 
+    
+    return () => {
+        ipcRenderer.removeListener('mobile-command', handleMobileCommand);
+        ipcRenderer.removeListener('trigger-speak', handleTriggerSpeak);
+        ipcRenderer.removeListener('smart-open-reply', handleSmartReply);
+        ipcRenderer.removeListener('holographic-alert', handleHolographicAlert);
+        ipcRenderer.removeListener('agent-mobile-alert', handleMobileAlert);
+    };
+  }, [isChildWindow, dictionary, isLiveConnected, transmitToMobile]); 
 
   useEffect(() => {
+      if (isChildWindow) return;
       const checkForUpdates = async () => {
           try {
               const response = await fetch('https://api.github.com/repos/aetheltech-lab/Nexus_Gaming_Distro/releases/latest');
@@ -505,43 +629,88 @@ export const NexusProvider = ({ children }) => {
                   setAgentNotification(updateMsg);
                   playSound('success');
               }
-          } catch (error) {}
+          } catch {}
       };
       const updateTimer = setTimeout(checkForUpdates, 5000);
       return () => clearTimeout(updateTimer);
-  }, []);
+  }, [isChildWindow, CURRENT_APP_VERSION]);
 
   useEffect(() => {
+      if (isChildWindow) return;
+      const routeWindowMode = (target) => {
+          setActiveMode(target);
+          if (target !== 'HOME') {
+              window.dispatchEvent(new CustomEvent('NEXUS_OPEN_WINDOW', { detail: target }));
+          }
+      };
+
       const handleModeSwitch = (e) => {
-          const mode = e.detail?.toUpperCase();
+          const mode = String(e.detail || '').toUpperCase();
+          if (!mode) return;
           console.log(`[LIVE_UI_ROUTER] Switching to: ${mode}`);
           
-          if (mode === 'IDENTITY' || mode === 'SETTINGS') switchSettingsTab('IDENTITY');
-          else if (mode === 'DICTIONARY') setActiveMode('DICTIONARY_SHELL');
-          else if (mode === 'VAULT') setActiveMode('VAULT_EXPLORER');
-          else if (mode === 'FACTORY' || mode === 'DESIGNER_MODULE') setActiveMode('DESIGNER_MODULE');
-          else if (mode === 'HOME') setActiveMode('HOME');
-          else if (mode === 'CHAT' || mode === 'WAR_ROOM') setActiveMode('CHAT'); 
-          // ⚡ THE NEW FIREWALL EXEMPTIONS ⚡
-          else if (mode === 'PROBLEM_SOLVER') setActiveMode('PROBLEM_SOLVER');
-          else if (mode === 'WORLD_NEXUS') setActiveMode('WORLD_NEXUS');
-          else if (mode === 'APP_BUILDER') setActiveMode('APP_BUILDER');
-          else if (mode === 'OPEN_BOUNTY_HUNTER' || mode === 'BOUNTY_HUNTER') setActiveMode('BOUNTY_HUNTER');
-          else if (mode === 'OPEN_DIRECTOR_HUB' || mode === 'DIRECTOR_HUB') setActiveMode('DIRECTOR_HUB');
+          if (mode === 'IDENTITY' || mode === 'SETTINGS' || mode === 'SETTINGS_IDENTITY') switchSettingsTab('IDENTITY');
+          else if (mode === 'SETTINGS_PRO' || mode === 'PRO') switchSettingsTab('PRO');
+          else if (mode === 'SETTINGS_SUPPORT' || mode === 'SUPPORT') switchSettingsTab('SUPPORT');
+          else if (mode === 'DICTIONARY' || mode === 'DICTIONARY_SHELL') routeWindowMode('DICTIONARY_SHELL');
+          else if (mode === 'VAULT' || mode === 'VAULT_EXPLORER') routeWindowMode('VAULT_EXPLORER');
+          else if (mode === 'FACTORY' || mode === 'DESIGNER' || mode === 'DESIGNER_MODULE') routeWindowMode('DESIGNER_MODULE');
+          else if (mode === 'HOME') routeWindowMode('HOME');
+          else if (mode === 'CHAT' || mode === 'WAR_ROOM' || mode === 'APP_BUILDER' || mode === 'APP_FORGE') routeWindowMode('CHAT'); 
+          else if (mode === 'PROBLEM_SOLVER' || mode === 'SOLVER') routeWindowMode('PROBLEM_SOLVER');
+          else if (mode === 'WORLD_NEXUS') routeWindowMode('WORLD_NEXUS');
+          else if (mode === 'NEXUS_AV' || mode === 'AV' || mode === 'ANTIVIRUS') routeWindowMode('NEXUS_AV');
+          else if (mode === 'CALENDAR_MODULE' || mode === 'CALENDAR') routeWindowMode('CALENDAR_MODULE');
+          else if (mode === 'LOGS_PANEL' || mode === 'LOGS') routeWindowMode('LOGS_PANEL');
+          else if (mode === 'MEDIA_PANEL' || mode === 'MEDIA') routeWindowMode('MEDIA_PANEL');
+          else if (mode === 'OPEN_BOUNTY_HUNTER' || mode === 'BOUNTY_HUNTER') routeWindowMode('BOUNTY_HUNTER');
+          else if (mode === 'ARGUS' || mode === 'ARGUS_COMMAND' || mode === 'OPEN_ARGUS') routeWindowMode('ARGUS_COMMAND');
+          else if (mode === 'AIRLOCK' || mode === 'APPROVAL_AIRLOCK') {
+              if (window.require) window.require('electron').ipcRenderer.send('toggle-airlock');
+          }
+          else if (mode === 'OPEN_DIRECTOR_HUB' || mode === 'DIRECTOR_HUB') {
+              if (userProfile?.authority === 'Admin') routeWindowMode('DIRECTOR_HUB');
+              else speak('Access restricted. Director clearance is required.');
+          }
+          else if (mode === 'DEBUGGER') {
+              if (userProfile?.authority === 'Admin') {
+                  routeWindowMode('DIRECTOR_HUB');
+                  setTimeout(() => {
+                      window.dispatchEvent(new CustomEvent('SWITCH_DIRECTOR_DIVISION', { detail: 'DEBUGGER' }));
+                  }, 150);
+              } else {
+                  speak('Access restricted. Director clearance is required.');
+              }
+          }
       };
       
       window.addEventListener('SWITCH_NEXUS_MODE', handleModeSwitch);
       return () => window.removeEventListener('SWITCH_NEXUS_MODE', handleModeSwitch);
+  }, [isChildWindow, userProfile?.authority]);
+
+  useEffect(() => {
+      let hideTimer = null;
+      const handleCustomAlert = (e) => {
+          if (!e?.detail) return;
+          setAgentNotification(String(e.detail));
+          if (hideTimer) clearTimeout(hideTimer);
+          hideTimer = setTimeout(() => setAgentNotification(null), 8000);
+      };
+      window.addEventListener('NEXUS_HOLOGRAPHIC_ALERT', handleCustomAlert);
+      return () => {
+          window.removeEventListener('NEXUS_HOLOGRAPHIC_ALERT', handleCustomAlert);
+          if (hideTimer) clearTimeout(hideTimer);
+      };
   }, []);
 
   return (
     <NexusContext.Provider value={{ 
       logs, isListening, setIsListening, isSpeaking, speak, 
-      activeMode, setActiveMode, switchSettingsTab,
+      activeMode, setActiveMode, switchSettingsTab, openSafeExternal,
       userProfile, updateUserProfile: (d) => setUserProfile(prev => ({...prev, ...d})),
       personnel, setPersonnel, deleteUser,
       dictionary, setDictionary, 
-      botName, setBotName, geminiKey, setGeminiKey, githubToken, setGithubToken, modelName, setModelName,
+      botName, setBotName, geminiKey, setGeminiKey, xaiKey, setXaiKey, githubToken, setGithubToken, modelName, setModelName,
       searchKeys, setSearchKeys, playSound, processVoiceInput,
       isLiveConnected, connectLiveBridge, disconnectLiveBridge, transmitTextToLiveBridge,
       onlineVoice, setOnlineVoice, 

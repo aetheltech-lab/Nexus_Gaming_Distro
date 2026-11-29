@@ -1,7 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNexus } from '../context/NexusContext';
-import { auth, db } from '../firebaseConfig';
-import { doc, setDoc } from 'firebase/firestore';
 import { 
   Save, User, Mail, Music, Calendar, ShieldCheck, ShieldAlert, 
   Database, Trash2, Brain, Power, Mic,
@@ -18,21 +16,68 @@ const SettingsModule = () => {
   const { 
     voices, selectedVoiceURI, setSelectedVoiceURI, onlineVoice, setOnlineVoice, personaBio, setPersonaBio, autoLaunch, toggleAutoLaunch, userProfile, updateUserProfile, personnel, setPersonnel, deleteUser,
     botName, setBotName, geminiKey, setGeminiKey, xaiKey, setXaiKey, githubToken, setGithubToken,
-    searchKeys, setSearchKeys,
-    switchSettingsTab, playSound, speak, activeMode,
+    switchSettingsTab, openSafeExternal, playSound, speak, activeMode,
     userEmail, setUserEmail, appPassword, setAppPassword, calendarLink, setCalendarLink,
     tiktokUrl, setTiktokUrl, youtubeUrl, setYoutubeUrl, instagramUrl, setInstagramUrl,
-    isProUser, setIsProUser, proExpiryDate, setProExpiryDate
+    isProUser, proExpiryDate
   } = useNexus();
 
   const activeTab = activeMode.split('_').pop().toUpperCase();
-  const isAdmin = userProfile?.authority === 'Admin';
 
   const [showAdminPrompt, setShowAdminPrompt] = useState(false);
   const [adminPassword, setAdminPassword] = useState("");
   const [adminError, setAdminError] = useState("");
 
-  const [webhookUrl, setWebhookUrl] = useState(localStorage.getItem('nexus_social_webhook') || '');
+  const [webhookUrl, setWebhookUrl] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadWebhookSecret = async () => {
+      const legacy = localStorage.getItem('nexus_social_webhook') || '';
+      if (window.require) {
+        try {
+          const { ipcRenderer } = window.require('electron');
+          const res = await ipcRenderer.invoke('nexus-secrets-load');
+          const resolved = res?.secrets?.webhookUrl || legacy;
+          if (!res?.secrets?.webhookUrl && legacy) {
+            await ipcRenderer.invoke('nexus-secrets-save', { webhookUrl: legacy });
+          }
+          localStorage.removeItem('nexus_social_webhook');
+          if (!cancelled) setWebhookUrl(resolved);
+          return;
+        } catch {}
+      }
+      if (!cancelled) setWebhookUrl(legacy);
+    };
+    loadWebhookSecret();
+    return () => { cancelled = true; };
+  }, []);
+
+  const verifyDirectorAccess = async () => {
+    if (!window.require) {
+      setAdminError('ACCESS DENIED. NATIVE BRIDGE REQUIRED.');
+      playSound('error');
+      return;
+    }
+    try {
+      const { ipcRenderer } = window.require('electron');
+      const res = await ipcRenderer.invoke('verify-director-cipher', adminPassword);
+      if (res?.authorized) {
+        updateUserProfile({ authority: 'Admin' });
+        setShowAdminPrompt(false);
+        setAdminPassword('');
+        setAdminError('');
+        playSound('success');
+        speak("Identity confirmed. Director protocols unlocked.");
+      } else {
+        setAdminError('ACCESS DENIED. INVALID CIPHER.');
+        playSound('error');
+      }
+    } catch {
+      setAdminError('ACCESS DENIED. VERIFICATION FAILED.');
+      playSound('error');
+    }
+  };
 
   const [activeScannerId, setActiveScannerId] = useState(null);
   const [scannerStatus, setScannerStatus] = useState("INITIALIZING OPTICAL UPLINK...");
@@ -51,7 +96,7 @@ const SettingsModule = () => {
 
       const syncData = {
           n: userProfile?.name || 'User',
-          t: userProfile?.title || 'Admin',
+          t: userProfile?.title || 'Operator',
           b: safeBio,
           bot: botName || 'Nexus'
       };
@@ -66,16 +111,29 @@ const SettingsModule = () => {
       setQrPayload('');
   };
 
-  const handleSyncAndArchive = (e) => {
+  const handleSyncAndArchive = async (e) => {
     if (e) e.preventDefault(); 
     
     try {
         const finalizedProfile = { ...userProfile, onboardingComplete: true };
         updateUserProfile(finalizedProfile);
         localStorage.setItem('nexus_user_profile', JSON.stringify(finalizedProfile));
-        
-        localStorage.setItem('nexus_social_webhook', webhookUrl || '');
-        localStorage.setItem('nexus_github_token', githubToken || '');
+        localStorage.removeItem('nexus_social_webhook');
+        localStorage.removeItem('nexus_github_token');
+
+        if (window.require) {
+            const { ipcRenderer } = window.require('electron');
+            await ipcRenderer.invoke('nexus-secrets-save', {
+                geminiKey,
+                xaiKey,
+                githubToken,
+                appPassword,
+                webhookUrl
+            });
+            if (personaBio) {
+                ipcRenderer.send('update-core-identity', personaBio);
+            }
+        }
         
         const safePersonnel = personnel || [];
         const exists = safePersonnel.find(p => p.name === finalizedProfile.name);
@@ -83,10 +141,6 @@ const SettingsModule = () => {
         if (!exists && finalizedProfile.name) {
           const newUser = { ...finalizedProfile, id: Date.now(), biometricHash: null }; 
           setPersonnel(prev => [...(prev || []), newUser]);
-        }
-
-        if (window.require && personaBio) {
-            window.require('electron').ipcRenderer.send('update-core-identity', personaBio);
         }
         
         playSound('success');
@@ -211,16 +265,7 @@ const SettingsModule = () => {
                       className="w-full bg-black border border-zinc-800 rounded-md p-3 text-[13px] text-center tracking-[0.5em] text-red-400 outline-none focus:border-red-500 transition-all mb-2"
                       onKeyDown={(e) => {
                           if (e.key === 'Enter') {
-                              if (adminPassword === 'AETHEL_DIRECTOR_2026') {
-                                  updateUserProfile({ authority: 'Admin' });
-                                  setShowAdminPrompt(false);
-                                  setAdminPassword('');
-                                  playSound('success');
-                                  speak("Identity confirmed. Director protocols unlocked.");
-                              } else {
-                                  setAdminError('ACCESS DENIED. INVALID CIPHER.');
-                                  playSound('error');
-                              }
+                              verifyDirectorAccess();
                           }
                       }}
                   />
@@ -237,18 +282,7 @@ const SettingsModule = () => {
                           Abort
                       </button>
                       <button 
-                          onClick={() => {
-                              if (adminPassword === 'AETHEL_DIRECTOR_2026') {
-                                  updateUserProfile({ authority: 'Admin' });
-                                  setShowAdminPrompt(false);
-                                  setAdminPassword('');
-                                  playSound('success');
-                                  speak("Identity confirmed. Director protocols unlocked.");
-                              } else {
-                                  setAdminError('ACCESS DENIED. INVALID CIPHER.');
-                                  playSound('error');
-                              }
-                          }}
+                          onClick={verifyDirectorAccess}
                           className="flex-1 bg-red-600/20 border border-red-500/50 text-red-400 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase hover:bg-red-600 hover:text-white transition-all shadow-[0_0_15px_rgba(239,68,68,0.2)]"
                       >
                           Authorize
@@ -622,7 +656,7 @@ const SettingsModule = () => {
                    <button 
                       onClick={() => {
                          speak("Routing you to the secure financial channel. Thank you for the support.");
-                         if (window.require) window.require('electron').shell.openExternal('https://revolut.me/aetheltech');
+                         openSafeExternal('https://revolut.me/aetheltech');
                       }}
                       className="bg-green-600 hover:bg-green-500 text-white px-8 py-3.5 rounded-md transition-all font-bold uppercase tracking-wider flex items-center gap-3 shadow-sm"
                    >
@@ -703,7 +737,7 @@ const SettingsModule = () => {
                         <button 
                             onClick={() => {
                                 speak("Initializing secure Stripe payment gateway.");
-                                if (window.require) window.require('electron').shell.openExternal('https://buy.stripe.com/test_dRm5kCfWZ76TgkD8i5dwc00');
+                                openSafeExternal('https://buy.stripe.com/test_dRm5kCfWZ76TgkD8i5dwc00');
                             }}
                             className="bg-zinc-100 hover:bg-white text-zinc-950 px-8 py-3.5 rounded-md transition-all font-bold uppercase tracking-wider flex items-center gap-3 shadow-xl hover:scale-105 transform duration-200"
                         >
@@ -711,34 +745,6 @@ const SettingsModule = () => {
                         </button>
                     </div>
                 </div>
-
-                {isAdmin && (
-                   <button 
-                       onClick={async () => {
-                           const user = auth.currentUser;
-                           if (!user) {
-                               speak("No active cloud session found.");
-                               return;
-                           }
-                           
-                           const userRef = doc(db, 'users', user.uid);
-                           
-                           if (isProUser) {
-                               // DEV TOOL: REVOKE PRO IN CLOUD
-                               await setDoc(userRef, { isProUser: false, proExpiryDate: 0 }, { merge: true });
-                               speak("Director override. Cloud Pro matrix revoked.");
-                           } else {
-                               // DEV TOOL: ADD 30 DAYS IN CLOUD
-                               const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
-                               await setDoc(userRef, { isProUser: true, proExpiryDate: Date.now() + THIRTY_DAYS }, { merge: true });
-                               speak("Director override. Cloud Pro matrix simulated.");
-                           }
-                       }}
-                       className="text-[10px] text-zinc-600 hover:text-amber-500 transition-colors uppercase font-bold tracking-widest underline mt-4"
-                   >
-                       {isProUser ? "[DEV OVERRIDE: Revoke Cloud Pro Status]" : "[DEV OVERRIDE: Simulate Cloud Webhook]"}
-                   </button>
-                )}
 
             </div>
         </div>

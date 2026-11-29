@@ -17,7 +17,8 @@
     "logs": "Αρχεία Συστήματος",
     "media": "Πλέγμα Πολυμέσων",
     "anti_virus": "Προστασία Ιών",
-    "calendar": "Ημερολόγιο"
+    "calendar": "Ημερολόγιο",
+    "argus": "ARGUS"
   },
   "av": {
     "title": "Πυρήνας Nexus AV",
@@ -43,6 +44,7 @@
     "neural": "Νευρωνικό",
     "memory": "Μνήμη",
     "system": "Σύστημα",
+    "pro": "Nexus Pro",
     "support": "Υποστήριξη",
     "admin_profile": "Προφίλ Διαχειριστή",
     "admin_name": "Όνομα Διαχειριστή",

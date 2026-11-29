@@ -2,23 +2,20 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/jarvis-icon.svg" />
+    <link rel="icon" type="image/svg+xml" href="./jarvis-icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>JARVIS: MOBILE UNIT</title>
+    <title>Nexus AI</title>
     
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 
     <script>
-      // 1. Fix global
       if (typeof global === 'undefined') {
         window.global = window;
       }
-      // 2. Fix TextEncoder (The root cause of your white screen)
-      // We explicitly check for it and polyfill if missing
-      if (typeof TextEncoder === 'undefined') {
-        const util = require('util'); // This works because we are in Electron
+      if (typeof TextEncoder === 'undefined' && typeof require === 'function') {
+        const util = require('util');
         window.TextEncoder = util.TextEncoder;
         window.TextDecoder = util.TextDecoder;
       }

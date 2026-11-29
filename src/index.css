@@ -45,4 +45,43 @@ html, body, #root {
     background-color: #3f3f46; /* zinc-700 */
     border-radius: 10px;
   }
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background-color: #06b6d4;
+  }
+}
+
+/* Keep interactive controls clean while allowing full text selection in ARGUS */
+button,
+select {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Bloomberg-Style Purple Broker & Market Advisory Ticker */
+@keyframes argusAdvisoryMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.argus-advisory-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: argusAdvisoryMarquee var(--advisory-duration, 42s) linear infinite;
+}
+
+.argus-advisory-viewport:hover .argus-advisory-track,
+.argus-advisory-viewport:focus-within .argus-advisory-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .argus-advisory-track {
+    animation: none;
+  }
 }

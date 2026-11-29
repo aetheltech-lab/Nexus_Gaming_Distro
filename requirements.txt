@@ -1,0 +1,5 @@
+# Python packages needed to BUILD and RUN the ARGUS engine (python_engines/argus_mt5_bridge.py).
+# Use 64-bit Windows Python: MetaTrader5 publishes Windows x64 wheels only (Python 3.10-3.14).
+MetaTrader5==5.0.6231
+numpy>=1.26
+pyinstaller>=6.10

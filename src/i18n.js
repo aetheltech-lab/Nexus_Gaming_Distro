@@ -1,20 +1,21 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
-import Backend from 'i18next-http-backend';
 import LanguageDetector from 'i18next-browser-languagedetector';
+import enTranslation from '../public/locales/en/translation.json';
+import elTranslation from '../public/locales/el/translation.json';
 
 i18n
-  .use(Backend) // Loads translations from your server/public folder
-  .use(LanguageDetector) // Detects user's OS language automatically
-  .use(initReactI18next) // Passes the i18n instance to React
+  .use(LanguageDetector)
+  .use(initReactI18next)
   .init({
-    fallbackLng: 'en', // Default to English if detection fails
+    resources: {
+      en: { translation: enTranslation },
+      el: { translation: elTranslation }
+    },
+    fallbackLng: 'en',
     debug: false,
     interpolation: {
-      escapeValue: false, // React already safes from XSS
-    },
-    backend: {
-      loadPath: './locales/{{lng}}/{{ns}}.json', // Path to translation files
+      escapeValue: false,
     }
   });
 

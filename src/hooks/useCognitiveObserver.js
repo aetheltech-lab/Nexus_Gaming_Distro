@@ -48,30 +48,36 @@ Example format: "[SYSTEM PROACTIVE DIRECTIVE]: User, I've noticed we just achiev
                     generationConfig: { temperature: 0.1 } 
                 };
 
-                const fallbackModels = ['gemini-3.5-flash', 'gemini-3.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash'];
+                const fallbackModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
                 let decision = null;
                 let success = false;
+                const cleanKey = String(apiKey || '').trim();
 
                 for (const model of fallbackModels) {
                     try {
-                        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+                        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
                         const response = await fetch(url, {
                             method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'x-goog-api-key': cleanKey
+                            },
                             body: JSON.stringify(body)
                         });
 
                         const json = await response.json();
 
                         if (json.error) {
-                            if (json.error.code === 429 || json.error.code === 503 || json.error.message.toLowerCase().includes("quota")) {
-                                console.warn(`[SUBCONSCIOUS] ${model} hit rate limit. Cascading to fallback model...`);
+                            const errCode = Number(json.error.code || response.status);
+                            if (errCode === 404 || errCode === 429 || errCode === 503 || String(json.error.message || '').toLowerCase().includes("quota")) {
+                                console.warn(`[SUBCONSCIOUS] ${model} unavailable (${errCode}). Cascading to fallback model...`);
                                 continue; 
                             }
                             throw new Error(json.error.message);
                         }
 
-                        decision = json.candidates[0].content.parts[0].text.trim();
+                        decision = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+                        if (!decision) continue;
                         success = true;
                         console.log(`[SUBCONSCIOUS] Pulse processed successfully via ${model}`);
                         break; 

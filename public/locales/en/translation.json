@@ -17,7 +17,8 @@
     "logs": "System Logs",
     "media": "Media Grid",
     "anti_virus": "Nexus AV",
-    "calendar": "Calendar"
+    "calendar": "Calendar",
+    "argus": "ARGUS"
   },
   "av": {
     "title": "Nexus AV Core",
@@ -43,6 +44,7 @@
     "neural": "Neural",
     "memory": "Memory",
     "system": "System",
+    "pro": "Nexus Pro",
     "support": "Support",
     "admin_profile": "Admin Profile",
     "admin_name": "Admin Name",
@@ -72,8 +74,63 @@
   },
   "solver": {
     "title": "Problem Solver",
-    "analyze": "Analyze Parameter",
+    "subtitle": "Offline tactical reasoning engine driven by local Microsoft Phi-3.",
+    "variables": "Variables",
+    "constraints": "Constraints & Resources",
+    "save": "Save to Vault",
+    "analyze": "Analyze",
+    "analyzing": "Synthesizing...",
     "placeholder": "Enter system anomaly or objective...",
+    "chat_title": "Collective Intel Link",
     "status_ready": "Awaiting Input"
+  },
+  "world": {
+    "title": "Global Topography Grid",
+    "subtitle": "Live Sync",
+    "syncing": "Scanning...",
+    "filters": "Signal Filters",
+    "feed_title": "Live Network Feed",
+    "no_signals": "No active signals found for this sector.",
+    "search": "Search location...",
+    "map_view": "Map",
+    "satellite": "Satellite"
+  },
+  "designer": {
+    "title": "Logistics",
+    "subtitle": "3D CAD & Material Synthesis",
+    "materials": "Bill of Materials",
+    "drop": "Drop 3D Model or Schematic to Project",
+    "realistic": "Realistic",
+    "hologram": "Hologram",
+    "wireframe": "Wireframe",
+    "exploded": "Exploded View",
+    "explode": "Explode",
+    "assemble": "Assemble",
+    "reset": "Reset",
+    "analyze": "Analyze Model",
+    "export": "Export Blueprint"
+  },
+  "vault": {
+    "title": "Nexus Secure Vault",
+    "subtitle": "Local Encrypted Storage",
+    "mem_palace": "MemPalace Subconscious",
+    "mem_subtitle": "Vector Memory Management",
+    "mem_placeholder": "Manually inject a core memory or preference...",
+    "mem_empty": "The neural vault is empty.",
+    "scanning": "Scanning Vault Directory...",
+    "empty": "The vault is currently empty."
+  },
+  "chat": {
+    "title": "UNIFIED COMMS",
+    "bridge_active": "LIVE BRIDGE ACTIVE",
+    "bridge_offline": "OFFLINE INTERCEPTOR",
+    "placeholder": "Enter command or directive...",
+    "send": "Transmit",
+    "compile": "Compile App",
+    "app_forge": "App Forge",
+    "mobile": "Mobile",
+    "code": "Code",
+    "export": "Export",
+    "share": "Share"
   }
 }

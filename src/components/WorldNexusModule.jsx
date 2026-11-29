@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents, LayersCon
 import L from 'leaflet'; // ⚡ Required for custom colored pins
 import { Globe, AlertTriangle, Briefcase, Zap, MapPin, Filter, Activity, X, RefreshCw, Crosshair, User, Phone, ExternalLink, ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useNexus } from '../context/NexusContext';
 
 // ⚡ CUSTOM COLORED PINS (SVG injection into Leaflet)
 const createSvgPin = (colorClass) => {
@@ -34,6 +35,7 @@ const MapInteractionTracker = ({ onMapClick }) => {
 
 const WorldNexusModule = ({ onClose }) => {
   const { t } = useTranslation();
+  const { openSafeExternal } = useNexus();
   const [activeFilter, setActiveFilter] = useState('ALL');
   const [feedItems, setFeedItems] = useState([]);
   const [mapNodes, setMapNodes] = useState([]);
@@ -190,7 +192,7 @@ const WorldNexusModule = ({ onClose }) => {
   <button onClick={(e) => { e.stopPropagation(); handleDispatchToSolver(sig); }} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded text-[10px] uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-sm">
       <Zap size={12} /> Solve in Matrix
   </button>
-  <button onClick={(e) => { e.stopPropagation(); if(sig.url && window.require) window.require('electron').shell.openExternal(sig.url); }} className="p-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded transition-colors" title="Open Source Link">
+  <button onClick={(e) => { e.stopPropagation(); if (sig.url) openSafeExternal(sig.url); }} className="p-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded transition-colors" title="Open Source Link">
       <ExternalLink size={12} />
   </button>
 </div>
@@ -271,7 +273,7 @@ const WorldNexusModule = ({ onClose }) => {
       <Zap size={12} /> Route to Problem Solver
   </button>
   <button 
-      onClick={(e) => { e.stopPropagation(); if(item.url && window.require) window.require('electron').shell.openExternal(item.url); }} 
+      onClick={(e) => { e.stopPropagation(); if (item.url) openSafeExternal(item.url); }} 
       className="p-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded border border-zinc-700 transition-colors"
       title="Open Source Link"
   >

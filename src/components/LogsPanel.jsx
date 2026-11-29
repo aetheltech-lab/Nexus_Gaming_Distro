@@ -3,10 +3,11 @@ import { useNexus } from '../context/NexusContext'; // ⚡ FIXED IMPORT
 import { FileText, X, Save } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-const LogsPanel = ({ onSetAlarm }) => {
+const LogsPanel = ({ onSetAlarm, onClose, isPopout = false }) => {
   const { playSound, setActiveMode } = useNexus();
   const { t } = useTranslation();
   const [logText, setLogText] = useState('');
+  const handleClose = onClose || (() => setActiveMode('HOME'));
   
   useEffect(() => {
       const saved = localStorage.getItem('jarvis_incident_logs');
@@ -16,15 +17,15 @@ const LogsPanel = ({ onSetAlarm }) => {
   const handleSave = () => {
       localStorage.setItem('jarvis_incident_logs', logText);
       playSound('click');
-      setActiveMode('HOME');
+      handleClose();
   };
 
   const blockClicks = (e) => e.stopPropagation();
 
   return (
-    <div className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm font-sans">
-      <div className="w-full max-w-4xl p-4 pointer-events-auto" onClick={blockClicks}>
-        <div className="bg-zinc-950 border border-zinc-800 shadow-2xl rounded-xl h-[70vh] flex flex-col relative overflow-hidden">
+    <div className={isPopout ? "w-full h-full flex items-center justify-center bg-zinc-950 font-sans p-4" : "w-full h-full flex items-center justify-center bg-black/60 backdrop-blur-sm font-sans"}>
+      <div className="w-full max-w-4xl h-full max-h-[82vh] p-2 pointer-events-auto" onClick={blockClicks}>
+        <div className="bg-zinc-950 border border-zinc-800 shadow-2xl rounded-xl h-full flex flex-col relative overflow-hidden">
           
           <div className="flex justify-between items-center px-6 py-4 border-b border-zinc-800 bg-zinc-900">
             <div className="flex items-center gap-3">
@@ -37,7 +38,7 @@ const LogsPanel = ({ onSetAlarm }) => {
               </div>
             </div>
             <button 
-              onClick={() => setActiveMode('HOME')} 
+              onClick={handleClose} 
               className="text-zinc-500 hover:text-red-400 p-1.5 rounded-md hover:bg-red-500/10 transition-colors"
             >
               <X size={20} />

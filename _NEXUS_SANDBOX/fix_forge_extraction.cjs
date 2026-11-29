@@ -1,1 +1,0 @@
-const { scaffoldSupabaseApp } = require('C:\\Projects\\Nexus_AI\\scripts\\scaffold_supabase.cjs'); scaffoldSupabaseApp('LeadPulseAI', 'https://zujpspgjnalppklnlmua.supabase.co', 'sb_publishable_363SzmLKXKfLzMrvKHEf1w_w224ZPZUS', 'C:\\Projects\\Nexus_AI\\_NEXUS_SANDBOX\\ACTIVE_FORGE_UI.jsx');

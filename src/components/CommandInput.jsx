@@ -32,9 +32,13 @@ const CommandInput = () => {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
 
-        while (true) {
+        let readingStream = true;
+        while (readingStream) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            readingStream = false;
+            break;
+          }
 
           // Decode the chunk (it might contain multiple lines)
           const chunk = decoder.decode(value);

@@ -4,11 +4,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 const ApprovalAirlock = () => {
   const [queue, setQueue] = useState([]);
-  const [activePostIndex, setActivePostIndex] = useState(0);
+  const [activePostId, setActivePostId] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [editedText, setEditedText] = useState("");
   const [activePlatform, setActivePlatform] = useState("instagram");
   const [isDeploying, setIsDeploying] = useState(false);
+  const loadedPostIdRef = React.useRef(null);
 
   // ⚡ FETCH THE AIRLOCK QUEUE
   const fetchQueue = async () => {
@@ -17,13 +18,12 @@ const ApprovalAirlock = () => {
     try {
       const { ipcRenderer } = window.require('electron');
       const result = await ipcRenderer.invoke('manage-approval-airlock', { action: 'READ_QUEUE' });
-      if (result.success) {
+      if (result.success && Array.isArray(result.queue)) {
         setQueue(result.queue);
-        // If we load a new queue, set the editor to the first item
-        if (result.queue.length > 0 && !editedText) {
-          setEditedText(result.queue[0].drafted_text);
-          setActivePlatform(result.queue[0].platform);
-        }
+        setActivePostId((prevId) => {
+          if (prevId && result.queue.some((item) => item.id === prevId)) return prevId;
+          return result.queue[0]?.id || null;
+        });
       }
     } catch (err) {
       console.error("[AIRLOCK_UI] Failed to fetch queue:", err);
@@ -37,14 +37,17 @@ const ApprovalAirlock = () => {
     return () => clearInterval(interval);
   }, []);
 
+  const activePost = queue.find((p) => p.id === activePostId) || queue[0] || null;
+
+  // Only reset editor text when switching to a different post ID (never overwrite active typing during 10s polls)
   useEffect(() => {
-    if (queue.length > 0 && queue[activePostIndex]) {
-      setEditedText(queue[activePostIndex].drafted_text);
-      setActivePlatform(queue[activePostIndex].platform);
-    } else {
-      setEditedText("");
+    const nextId = activePost?.id || null;
+    if (nextId !== loadedPostIdRef.current) {
+      loadedPostIdRef.current = nextId;
+      setEditedText(activePost?.drafted_text || "");
+      setActivePlatform(activePost?.platform || "instagram");
     }
-  }, [activePostIndex, queue]);
+  }, [activePost?.id]);
 
   // ⚡ IPC WINDOW CONTROLS
   const handleWindowControl = (action) => {
@@ -55,22 +58,34 @@ const ApprovalAirlock = () => {
 
   // ⚡ ACTION: DEPLOY
   const handleDeploy = async () => {
-    if (!window.require || queue.length === 0) return;
+    if (!window.require || !activePost) return;
     setIsDeploying(true);
     
-    const targetPost = queue[activePostIndex];
     const { ipcRenderer } = window.require('electron');
-    const userWebhook = localStorage.getItem('nexus_social_webhook') || '';
     
     try {
+      const secretRes = await ipcRenderer.invoke('nexus-secrets-load');
+      const userWebhook = secretRes?.secrets?.webhookUrl || localStorage.getItem('nexus_social_webhook') || '';
+      await ipcRenderer.invoke('manage-approval-airlock', {
+        action: 'UPDATE_POST',
+        id: activePost.id,
+        drafted_text: editedText,
+        platform: activePlatform
+      });
       const result = await ipcRenderer.invoke('deploy-social-post', { 
-        id: targetPost.id,
-        webhookUrl: userWebhook
+        id: activePost.id,
+        webhookUrl: userWebhook,
+        drafted_text: editedText,
+        platform: activePlatform
       });
       
       if (result.success) {
-        setQueue(prev => prev.filter((_, idx) => idx !== activePostIndex));
-        setActivePostIndex(0);
+        loadedPostIdRef.current = null;
+        setQueue((prev) => {
+          const remaining = prev.filter((item) => item.id !== activePost.id);
+          setActivePostId(remaining[0]?.id || null);
+          return remaining;
+        });
       } else {
         alert("Deployment Failed: " + result.error);
       }
@@ -82,22 +97,23 @@ const ApprovalAirlock = () => {
 
   // ⚡ ACTION: PURGE
   const handlePurge = async () => {
-    if (!window.require || queue.length === 0) return;
-    const targetPost = queue[activePostIndex];
+    if (!window.require || !activePost) return;
     const { ipcRenderer } = window.require('electron');
     
     try {
-      const result = await ipcRenderer.invoke('manage-approval-airlock', { action: 'DELETE_POST', id: targetPost.id });
+      const result = await ipcRenderer.invoke('manage-approval-airlock', { action: 'DELETE_POST', id: activePost.id });
       if (result.success) {
-        setQueue(prev => prev.filter((_, idx) => idx !== activePostIndex));
-        setActivePostIndex(0);
+        loadedPostIdRef.current = null;
+        setQueue((prev) => {
+          const remaining = prev.filter((item) => item.id !== activePost.id);
+          setActivePostId(remaining[0]?.id || null);
+          return remaining;
+        });
       }
     } catch (err) {
       console.error("[AIRLOCK_UI] Purge failed:", err);
     }
   };
-
-  const activePost = queue[activePostIndex];
 
   return (
     <div className="w-screen h-screen flex flex-col bg-zinc-950 overflow-hidden font-sans text-zinc-100 select-none">
@@ -138,13 +154,13 @@ const ApprovalAirlock = () => {
                   Airlock is Empty
                 </motion.div>
               ) : (
-                queue.map((post, idx) => (
+                queue.map((post) => (
                   <motion.div 
                     key={post.id}
                     initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }}
-                    onClick={() => setActivePostIndex(idx)}
+                    onClick={() => setActivePostId(post.id)}
                     className={`p-3 rounded-md border cursor-pointer transition-all duration-200 ${
-                      activePostIndex === idx 
+                      activePost?.id === post.id 
                       ? 'bg-zinc-800 border-zinc-700 shadow-sm' 
                       : 'bg-transparent border-zinc-800/50 hover:bg-zinc-800/50 hover:border-zinc-700'
                     }`}
@@ -158,7 +174,7 @@ const ApprovalAirlock = () => {
                     </div>
                     <div className="text-[11px] text-zinc-400 truncate w-full flex items-center">
                       <ImageIcon size={12} className="mr-2 text-zinc-500 shrink-0" />
-                      {post.media_path.split('\\').pop() || "Unknown Media"}
+                      {String(post.media_path || '').split(/[\\/]/).pop() || "No Media Attached"}
                     </div>
                   </motion.div>
                 ))

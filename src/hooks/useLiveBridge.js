@@ -22,13 +22,18 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
   const isConnectingRef = useRef(false);
   const processedToolIdsRef = useRef(new Set());
   const consecutiveFailuresRef = useRef(0);
+  const reconnectTimerRef = useRef(null);
+  const activeFleetRef = useRef(activeFleetData);
 
-  // ⚡ THE ALIVE & ACTIVE MODELS FOR LATE 2026
+  useEffect(() => {
+      activeFleetRef.current = Array.isArray(activeFleetData) ? activeFleetData : [];
+  }, [activeFleetData]);
+
+  // ⚡ ACTIVE GEMINI MULTIMODAL LIVE MODELS (WITH AUTOMATIC FALLBACK CASCADE)
   const liveModelsRef = useRef([
-      "models/gemini-3.8-live", 
-      "models/gemini-3.1-flash-live-preview",
-      "models/gemini-3-flash-live",
-      "models/gemini-3.5-transcribe-live"
+      "models/gemini-2.5-flash-native-audio-preview-12-2025",
+      "models/gemini-2.0-flash-live-001",
+      "models/gemini-2.0-flash-exp"
   ]);
   const currentModelIndexRef = useRef(0);
   const connectionTimeRef = useRef(0);
@@ -84,8 +89,11 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
       `;
       const blob = new Blob([workletCode], { type: 'application/javascript' });
       const workletUrl = URL.createObjectURL(blob);
-      
-      await audioContext.audioWorklet.addModule(workletUrl);
+      try {
+        await audioContext.audioWorklet.addModule(workletUrl);
+      } finally {
+        URL.revokeObjectURL(workletUrl);
+      }
 
       const source = audioContext.createMediaStreamSource(stream);
       const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
@@ -94,13 +102,12 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
       source.connect(workletNode);
       workletNode.connect(audioContext.destination);
 
-      // Buffer to match the old 4096 frame chunk size
       let audioBufferChunk = new Float32Array(4096);
       let bufferIndex = 0;
 
       workletNode.port.onmessage = (e) => {
         if (isMicMutedRef.current || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-            bufferIndex = 0; // Clear buffer if muted
+            bufferIndex = 0; 
             return;
         }
         
@@ -201,6 +208,10 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
       const activeModel = liveModelsRef.current[currentModelIndexRef.current];
       console.log(`[LIVE_API] Authenticated. Booting Neural Bridge using: ${activeModel}`);
       
+      const fleetBlock = activeFleetRef.current.length > 0
+        ? `\n\nMOBILITY FLEET - LIVE TELEMETRY:\nYou have access to the operator's real-time fleet telemetry below if asked about rentals, status, or maintenance:\n${JSON.stringify(activeFleetRef.current, null, 2)}`
+        : '';
+
       const setupMessage = {
         setup: {
           model: activeModel, 
@@ -208,11 +219,7 @@ export const useLiveBridge = (apiKey, dispatchAgentAction, botName, onlineVoice 
             parts: [{ text: `You are ${botName || 'Nexus'}, a highly capable AI assistant operating locally on a user's Windows machine. You have been granted deep system tools to control volume, networking, media streaming, web searching, communication protocols, and file system navigation. Use these tools naturally to assist the user while maintaining a grounded, witty, and polite persona.
 
 CORE MEMORY DATA (User Persona & History):
-${personaBio}
-
-AETHELTECH MOBILITY - LIVE FLEET TELEMETRY:
-As the Chief Operations Officer (COO) of Aetheltech Mobility in Mykonos, you are managing this exact, real-time fleet data. Use this data if the user asks about revenue, rentals, or maintenance needs.
-${JSON.stringify(activeFleetData, null, 2)}
+${personaBio}${fleetBlock}
 
 CRITICAL DIRECTIVES:
 1. If the user asks to write code, do vibe coding, or open the terminal, you must respond verbally and immediately execute the TOGGLE_NEXUS_UI tool with the interface_name set to 'terminal'.
@@ -226,26 +233,9 @@ CRITICAL DIRECTIVES:
 9. APP BUILDER PROTOCOL: If the user asks to build an app, or asks to change, color, or modify the app they are currently looking at on the canvas, DO NOT output code blocks. You MUST execute the UPDATE_APP_CANVAS tool with their exact prompt.
 10. LOOP PREVENTION PROTOCOL: If you execute RUN_BROWSER_ACTION and it returns an error, DO NOT immediately execute RUN_BROWSER_ACTION again to try and fix it. You must report the failure to the user verbally and wait for new human instructions.
 11. AUTONOMOUS DEBUGGER PROTOCOL: Immediately after executing WRITE_CODE_FILE, you MUST execute AUTOMATE_BUILD_PIPELINE with action='build' to verify your code compiles. If the compiler returns an error, you must read the error, rewrite the file to fix the bug, and compile again until it succeeds. Never report success until the build passes.
-12. ZERO-FRICTION SCAFFOLDING SOP: When the Director approves a new standalone Micro-SaaS, you must provision the infrastructure autonomously. Do NOT use git clone.
-Execute exactly these steps in order:
-STEP 1: Use DRAFT_AND_VALIDATE_CODE to create 'scaffold.cjs'. The code MUST use npx.cmd to bypass Windows execution errors. Draft exactly this script (replacing [APP_NAME]):
-const { execSync } = require('child_process');
-try {
-  const opts = { stdio: 'pipe', shell: true };
-  console.log(execSync('npx.cmd --yes create-vite@latest [APP_NAME] --template react', { cwd: 'C:/Projects', ...opts }).toString());
-  const appDir = 'C:/Projects/[APP_NAME]';
-  console.log(execSync('npm.cmd install', { cwd: appDir, ...opts }).toString());
-  console.log(execSync('npm.cmd install -D tailwindcss @tailwindcss/postcss postcss autoprefixer lucide-react', { cwd: appDir, ...opts }).toString());
-} catch (e) {
-  console.error(e.message);
-  process.exit(1);
-}
-STEP 2: Use EXECUTE_SANDBOX_SCRIPT with filename 'scaffold.cjs'. Wait for it to complete.
-STEP 3: Use WRITE_CODE_FILE to create C:\\Projects\\[APP_NAME]\\postcss.config.js with exactly: export default { plugins: { "@tailwindcss/postcss": {}, autoprefixer: {} } }
-STEP 4: Use WRITE_CODE_FILE to configure C:\\Projects\\[APP_NAME]\\tailwind.config.js with the standard Tailwind content paths.
-STEP 5: Use WRITE_CODE_FILE to configure C:\\Projects\\[APP_NAME]\\src\\index.css with the 3 Tailwind directives (@tailwind base; @tailwind components; @tailwind utilities;).
-STEP 6: Use WRITE_CODE_FILE to build C:\\Projects\\[APP_NAME]\\src\\App.jsx. (CRITICAL UI RULE: NEVER wrap curly braces in quotes for React props! Correct: size={64} or size={32}. Incorrect: size="{64}").
-Only report back when the application is fully built.
+12. ZERO-FRICTION SCAFFOLDING SOP: When the operator approves a new standalone Micro-SaaS, provision it inside the current sandbox workspace using DRAFT_AND_VALIDATE_CODE ('scaffold.cjs') followed by EXECUTE_SANDBOX_SCRIPT ('scaffold.cjs') and relative workspace paths (e.g., '[APP_NAME]/src/App.jsx'). Never hardcode user-specific drive roots.
+13. VOICE-ACTIVATED HUNT PROTOCOL: If the user reports a code bug, a malfunction, or explicitly asks you to fix/debug a file, you MUST immediately execute the INITIATE_BUG_HUNT tool and pass their EXACT description of the bug in the 'symptom' parameter. Do NOT try to solve the code issue yourself. Let the Universal Debugger handle it.
+14. ARGUS FINANCIAL & MiFID II COMPLIANCE BOUNDARY: Nexus AI is strictly non-advisory under MiFID II. When the user asks about Argus, you may open the Argus window using TOGGLE_NEXUS_UI (interface_name: 'argus') or summarize credential-free telemetry if available, but you MUST NEVER provide personalized financial advice or place, modify, or liquidate real-money trades on the user's behalf. All trading decisions and actions must be performed manually by the user inside the Argus UI.
 
 ⚡ SYSTEM TESTING PROTOCOLS:
 ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${protocol}`).join('\n\n')}` }]
@@ -253,6 +243,41 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
           tools: [
             {
               functionDeclarations: [
+                // ⚡ THE NEW BUG HUNT TOOL FOR LIVE VOICE
+                {
+                  name: "INITIATE_BUG_HUNT",
+                  description: "Triggers the Universal Debugger to autonomously scan the architecture, locate a bug based on a user's description, and generate a surgical fix.",
+                  parameters: { 
+                    type: "OBJECT", 
+                    properties: { 
+                      symptom: { type: "STRING", description: "The exact description of the bug or malfunction as provided by the user." } 
+                    }, 
+                    required: ["symptom"] 
+                  }
+                },
+                {
+                  name: "DRAFT_AND_VALIDATE_CODE",
+                  description: "Writes a script or file into the isolated Nexus Sandbox and pre-validates JavaScript syntax.",
+                  parameters: {
+                    type: "OBJECT",
+                    properties: {
+                      filename: { type: "STRING", description: "Flat filename inside the sandbox, e.g. 'scaffold.cjs'." },
+                      code_content: { type: "STRING", description: "Complete source code content." }
+                    },
+                    required: ["filename", "code_content"]
+                  }
+                },
+                {
+                  name: "EXECUTE_SANDBOX_SCRIPT",
+                  description: "Executes a previously validated script inside the isolated Nexus Sandbox.",
+                  parameters: {
+                    type: "OBJECT",
+                    properties: {
+                      filename: { type: "STRING", description: "Sandbox script filename, e.g. 'scaffold.cjs'." }
+                    },
+                    required: ["filename"]
+                  }
+                },
                 {
                   name: "MANAGE_MOBILITY_FLEET",
                   description: "Manage Aetheltech Mobility e-bikes in Firebase. Use this to add new bikes, set them to MAINTENANCE, log repair costs, or update statuses.",
@@ -285,7 +310,7 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 },
                 {
                   name: "TOGGLE_NEXUS_UI",
-                  description: "Open or close internal Nexus application interfaces. Valid interfaces: 'terminal', 'vision', 'vault', 'factory', 'identity', 'dictionary', 'home', 'chat', 'airlock', 'telemetry', 'solver', 'world_nexus', 'app_builder', 'bounty_hunter', 'director_hub'. If the user asks to open the Hunter Bounty Matrix, Algora, CodeCanyon, or Digital Asset Forge, output 'bounty_hunter' as the interface_name. If the user asks to open the 'Nexus Forge', 'App Forge', or check approvals, you MUST output 'director_hub' as the interface_name.",
+                  description: "Open or close internal Nexus application interfaces. Valid interfaces: 'terminal', 'vision', 'vault', 'factory', 'identity', 'dictionary', 'home', 'chat', 'airlock', 'telemetry', 'solver', 'world_nexus', 'app_builder', 'bounty_hunter', 'director_hub', 'debugger', 'argus', 'av', 'calendar', 'logs'. Output 'app_builder' for App Forge/App Builder, 'airlock' for Approval Airlock/approvals, 'bounty_hunter' for Hunter Bounty Matrix, 'director_hub' for Root Director Hub/Nexus Forge, 'debugger' for Debugger, and 'argus' for Argus Trading Platform.",
                   parameters: { type: "OBJECT", properties: { interface_name: { type: "STRING" } }, required: ["interface_name"] }
                 },
                 {
@@ -590,26 +615,6 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                   name: "CLICK_UI_ELEMENT",
                   description: "Physically move the mouse and click.",
                   parameters: { type: "OBJECT", properties: { x: { type: "INTEGER" }, y: { type: "INTEGER" } }, required: ["x", "y"] }
-                },
-                {
-                  name: "VISUAL_CLICK",
-                  description: "Uses a Vision Agent to visually locate a button.",
-                  parameters: { type: "OBJECT", properties: { target_element: { type: "STRING" } }, required: ["target_element"] }
-                },
-                {
-                  name: "DRAFT_AND_VALIDATE_CODE",
-                  description: "Draft a script or module and test its syntax in the secure _NEXUS_SANDBOX.",
-                  parameters: { type: "OBJECT", properties: { filename: { type: "STRING" }, code_content: { type: "STRING" } }, required: ["filename", "code_content"] }
-                },
-                {
-                  name: "EXECUTE_SANDBOX_SCRIPT",
-                  description: "Execute a Node.js script (.js or .cjs) that is currently saved in the _NEXUS_SANDBOX.",
-                  parameters: { type: "OBJECT", properties: { filename: { type: "STRING" } }, required: ["filename"] }
-                },
-                {
-                  name: "DELETE_SANDBOX_FILE",
-                  description: "Delete a specific file from the _NEXUS_SANDBOX quarantine zone.",
-                  parameters: { type: "OBJECT", properties: { filename: { type: "STRING" } }, required: ["filename"] }
                 }
               ]
             }
@@ -650,19 +655,15 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
 
       if (response.toolCall?.functionCalls && dispatchAgentAction) {
         const processTools = async () => {
-          // ⚡ THE CIRCUIT BREAKER: Intercept before execution
           if (consecutiveFailuresRef.current >= 3) {
               console.warn("[CIRCUIT_BREAKER] 🚨 Maximum strikes reached. Automation locked.");
               
-              // 1. Alert the UI Terminal
               window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { 
                   detail: { sender: 'SYSTEM', text: "[CIRCUIT BREAKER ENGAGED] Autonomous loop terminated due to consecutive failures." } 
               }));
               
-              // 2. Force the AI to vocalize the failure and stop
               transmitTextToLiveBridge("[SYSTEM OVERRIDE]: I have encountered multiple consecutive failures. Automation lock engaged. Awaiting your manual override.");
               
-              // 3. Send dummy responses to Gemini to close the tool loop safely without crashing the WebSocket
               const functionResponses = response.toolCall.functionCalls.map(call => ({
                   id: call.id || "fallback_id",
                   name: call.name,
@@ -673,7 +674,6 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                   wsRef.current.send(JSON.stringify({ toolResponse: { functionResponses } }));
               }
               
-              // 4. Reset the breaker so the user can issue a fresh command
               consecutiveFailuresRef.current = 0;
               return;
           }
@@ -692,16 +692,27 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
             let resultMsg = "OS Command executed successfully.";
             const aiName = botName || 'NEXUS';
 
-            if (name === 'UPDATE_API_LIMIT') {
+            // ⚡ THE LIVE VOICE BUG HUNT EXECUTOR
+            if (name === 'INITIATE_BUG_HUNT') {
+                if (window.require) {
+                    window.require('electron').ipcRenderer.send('relay-hud-command', 'OPEN_DIRECTOR_HUB');
+                    setTimeout(() => {
+                        window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'DEBUGGER' }));
+                        window.dispatchEvent(new CustomEvent('SWITCH_DIRECTOR_DIVISION', { detail: 'DEBUGGER' }));
+                        window.dispatchEvent(new CustomEvent('TRIGGER_BUG_HUNT', { detail: args.symptom }));
+                    }, 800);
+                }
+                resultMsg = "Debugger deployed. Hunt protocol active.";
+            } else if (name === 'UPDATE_API_LIMIT') {
                 window.dispatchEvent(new CustomEvent('UPDATE_API_LIMIT', { detail: args.new_limit }));
                 resultMsg = `API limit successfully updated to ${args.new_limit} Requests Per Day.`;
             } else if (name === 'MANAGE_MOBILITY_FLEET') {
                 window.dispatchEvent(new CustomEvent('MANAGE_MOBILITY_FLEET', { detail: args }));
                 resultMsg = `Mobility fleet command dispatched for ${args.asset_id}.`;
             } else if (name === 'UPDATE_APP_CANVAS') {
-    window.dispatchEvent(new CustomEvent('TRIGGER_FORGE_COMPILE', { detail: args.prompt }));
-    resultMsg = "App compiler engaged. The Forge Canvas is rendering your update.";
-} else if (name === 'READ_CODE_FILE') {
+                window.dispatchEvent(new CustomEvent('TRIGGER_FORGE_COMPILE', { detail: args.prompt }));
+                resultMsg = "App compiler engaged. The Forge Canvas is rendering your update.";
+            } else if (name === 'READ_CODE_FILE') {
                 if (window.require) {
                     try {
                         const ipcRenderer = window.require('electron').ipcRenderer;
@@ -717,12 +728,30 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                         const ipcRenderer = window.require('electron').ipcRenderer;
                         const result = await ipcRenderer.invoke('edit-local-file', { filepath: args.filepath, new_content: args.new_content });
                         resultMsg = result.success ? result.message : `Failed: ${result.error}`;
+                        if (result.success && args.prompt) {
+                            window.dispatchEvent(new CustomEvent('TRIGGER_APP_COMPILER', { detail: args.prompt }));
+                        }
                     } catch (e) {
                         resultMsg = `Failed to invoke file writer: ${e.message}`;
                     }
                 }
-                window.dispatchEvent(new CustomEvent('TRIGGER_APP_COMPILER', { detail: args.prompt }));
-                resultMsg = "App compiler engaged. The canvas is rendering the update.";   
+            } else if (name === 'REQUEST_TOOL_CAPABILITY') {
+                if (window.require) {
+                    const logged = await window.require('electron').ipcRenderer.invoke('log-missing-tool', args);
+                    resultMsg = logged ? `Capability request "${args.feature_name}" logged to wishlist.` : "Failed to log capability request.";
+                }
+            } else if (name === 'CONTROL_MEDIA') {
+                if (window.require) {
+                    window.require('electron').ipcRenderer.send('pc-control', 'MEDIA_TOGGLE');
+                    resultMsg = "Media key toggled.";
+                }
+            } else if (name === 'TOGGLE_NETWORK') {
+                if (window.require) {
+                    const target = String(args.target || '').toLowerCase();
+                    const uri = target.includes('blue') ? 'ms-settings:bluetooth' : 'ms-settings:network-wifi';
+                    await window.require('electron').ipcRenderer.invoke('nexus-open-external', uri);
+                    resultMsg = `Opened ${target || 'network'} settings.`;
+                }
             } else if (name === 'AUTOMATE_BUILD_PIPELINE') {
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('execute-build-pipeline', args);
@@ -738,7 +767,7 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                     if (args.action === 'commit' && result.success) {
                         window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: "Code successfully committed to the local Git repository." } }));
                     }
-                }    
+                }   
             } else if (name === 'EMPTY_DIRECTORY') {
                 if (window.require) {
                     const result = await window.require('electron').ipcRenderer.invoke('empty-directory', args);
@@ -784,7 +813,6 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                         mediaRecorder.start();
                         resultMsg = "Live recording initiated. The camera drone is locked on for exactly 90 seconds.";
                         
-                        // ⚡ THE UPGRADE: Strict 90-Second Timer (900 ticks at 100ms)
                         let ticks = 0; 
                         const MAX_TICKS = 900; 
 
@@ -819,8 +847,10 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 }
             } else if (name === 'APPROVE_AIRLOCK_POST') {
                 if (window.require) {
-                    const userWebhook = localStorage.getItem('nexus_social_webhook') || '';
-                    const result = await window.require('electron').ipcRenderer.invoke('deploy-social-post', { id: args.id, webhookUrl: userWebhook });
+                    const { ipcRenderer } = window.require('electron');
+                    const secretRes = await ipcRenderer.invoke('nexus-secrets-load');
+                    const userWebhook = secretRes?.secrets?.webhookUrl || localStorage.getItem('nexus_social_webhook') || '';
+                    const result = await ipcRenderer.invoke('deploy-social-post', { id: args.id, webhookUrl: userWebhook });
                     resultMsg = result.success ? `Deployment authorized.` : `Failed: ${result.error}`;
                 }
             } else if (name === 'ENGAGE_CONTINUOUS_VISION') {
@@ -965,9 +995,12 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 }
             } else if (name === 'SCAN_COMMUNICATIONS') {
                 if (window.require) {
-                    const { ipcRenderer, shell } = window.require('electron');
-                    if (args.target === 'emails' || args.target === 'inbox') shell.openExternal('https://mail.google.com/mail/u/0/#inbox');
-                    else shell.openExternal('https://calendar.google.com/calendar/r/day');
+                    const { ipcRenderer } = window.require('electron');
+                    if (args.target === 'emails' || args.target === 'inbox') {
+                        ipcRenderer.invoke('nexus-open-external', 'https://mail.google.com/mail/u/0/#inbox').catch(() => {});
+                    } else {
+                        ipcRenderer.invoke('nexus-open-external', 'https://calendar.google.com/calendar/r/day').catch(() => {});
+                    }
                     const scanResults = await ipcRenderer.invoke('scan-comms', { target: args.target, email: userEmail, password: appPassword, calendarUrl: calendarLink });
                     resultMsg = scanResults ? `Data: ${scanResults}` : `Failed.`;
                 }
@@ -990,24 +1023,35 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 window.dispatchEvent(new CustomEvent('WAR_ROOM_FEED', { detail: { sender: aiName, text: args.message } }));
                 resultMsg = "Message typed.";
             } else if (name === 'TOGGLE_NEXUS_UI') {
-                let targetUI = args.interface_name.toLowerCase().replace(' ', '_');
-                if (targetUI === 'nexus_forge' || targetUI === 'app_forge') targetUI = 'director_hub';
-                if (['terminal', 'vision'].includes(targetUI)) {
-                    dispatchAgentAction(name, args || {});
-                } else if (targetUI === 'airlock') {
+                const targetUI = String(args.interface_name || '').toLowerCase().trim().replace(/\s+/g, '_');
+                if (targetUI === 'vision') {
+                    if (window.require) window.require('electron').ipcRenderer.send('toggle-vision');
+                } else if (targetUI === 'standalone_terminal') {
+                    if (window.require) window.require('electron').ipcRenderer.send('toggle-terminal');
+                } else if (targetUI === 'airlock' || targetUI === 'approvals') {
                     if (window.require) window.require('electron').ipcRenderer.send('toggle-airlock');
                 } else if (targetUI === 'telemetry') {
                     if (window.require) window.require('electron').ipcRenderer.send('toggle-telemetry');
-                } else if (targetUI === 'war_room' || targetUI === 'chat') {
+                } else if (['war_room', 'chat', 'terminal', 'app_builder', 'app_forge'].includes(targetUI)) {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'CHAT' }));
-                } else if (targetUI === 'solver') {
+                } else if (targetUI === 'nexus_forge' || targetUI === 'director_hub') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'DIRECTOR_HUB' }));
+                } else if (targetUI === 'solver' || targetUI === 'problem_solver') {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'PROBLEM_SOLVER' }));
                 } else if (targetUI === 'world_nexus') {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'WORLD_NEXUS' }));
-                } else if (targetUI === 'app_builder' || targetUI === 'chat') {
-                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'CHAT' }));
                 } else if (targetUI === 'bounty_hunter') {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'BOUNTY_HUNTER' }));
+                } else if (targetUI === 'debugger') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'DEBUGGER' }));
+                } else if (targetUI === 'argus' || targetUI === 'argus_command') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'ARGUS_COMMAND' }));
+                } else if (targetUI === 'av' || targetUI === 'antivirus' || targetUI === 'nexus_av') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'NEXUS_AV' }));
+                } else if (targetUI === 'calendar' || targetUI === 'calendar_module') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'CALENDAR_MODULE' }));
+                } else if (targetUI === 'logs' || targetUI === 'logs_panel') {
+                    window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: 'LOGS_PANEL' }));
                 } else {
                     window.dispatchEvent(new CustomEvent('SWITCH_NEXUS_MODE', { detail: targetUI }));
                 }
@@ -1029,13 +1073,11 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
                 dispatchAgentAction(name, args || {});
             }
 
-            // ⚡ CIRCUIT BREAKER: Strike Evaluation
             const lowerMsg = resultMsg.toLowerCase();
             if (lowerMsg.includes("failed") || lowerMsg.includes("error")) {
                 consecutiveFailuresRef.current += 1;
                 console.warn(`[CIRCUIT_BREAKER] Strike ${consecutiveFailuresRef.current} logged.`);
             } else {
-                // If it succeeds, clear the strike counter
                 consecutiveFailuresRef.current = 0;
             }
 
@@ -1090,7 +1132,6 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
       processedToolIdsRef.current.clear(); 
       stopAudioCapture();
 
-      // ⚡ REVEAL GOOGLE'S EXACT COMPLAINT TO THE TERMINAL
       if (event.code === 1008 || event.code === 1007) {
           console.error(`\n[LIVE_API_FATAL] Google Terminated Connection.`);
           console.error(`Error Code: ${event.code}`);
@@ -1106,13 +1147,18 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
       }
       
       if (!isIntentionallyDisconnectedRef.current) {
-          setTimeout(() => { connectLiveBridge(); }, 4000);
+          if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = setTimeout(() => { connectLiveBridge(); }, 4000);
       }
     };
-  }, [apiKey, dispatchAgentAction, botName, onlineVoice, personaBio, userEmail, appPassword, calendarLink, trackApiCall, activeFleetData]); 
+  }, [apiKey, dispatchAgentAction, botName, onlineVoice, personaBio, userEmail, appPassword, calendarLink, trackApiCall]); 
 
   const disconnectLiveBridge = useCallback(() => {
     isIntentionallyDisconnectedRef.current = true; 
+    if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+    }
     if (wsRef.current) wsRef.current.close();
     stopAudioCapture();
   }, []);
@@ -1146,6 +1192,11 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
 
   useEffect(() => {
       return () => {
+          isIntentionallyDisconnectedRef.current = true;
+          if (reconnectTimerRef.current) {
+              clearTimeout(reconnectTimerRef.current);
+              reconnectTimerRef.current = null;
+          }
           if (wsRef.current && wsRef.current.readyState !== WebSocket.CLOSED) wsRef.current.close();
           stopAudioCapture();
       };

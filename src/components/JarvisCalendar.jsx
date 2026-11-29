@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-const JarvisCalendar = ({ onDateSelect, onClose }) => {
+const JarvisCalendar = ({ onDateSelect, onClose, isPopout = false }) => {
   const { t } = useTranslation();
   const [currentDate, setCurrentDate] = useState(new Date());
 
@@ -80,9 +80,13 @@ const JarvisCalendar = ({ onDateSelect, onClose }) => {
       t('calendar.days.we', 'We'), t('calendar.days.th', 'Th'), t('calendar.days.fr', 'Fr'), t('calendar.days.sa', 'Sa')
   ];
 
-  return (
+  const card = (
     <div 
-        className="absolute bottom-[160px] left-1/2 transform -translate-x-1/2 w-72 bg-zinc-950 border border-zinc-800 shadow-2xl rounded-xl p-4 z-[150] font-sans"
+        className={
+          isPopout
+            ? "w-72 bg-zinc-950 border border-zinc-800 shadow-2xl rounded-xl p-4 font-sans"
+            : "absolute bottom-[160px] left-1/2 transform -translate-x-1/2 w-72 bg-zinc-950 border border-zinc-800 shadow-2xl rounded-xl p-4 z-[150] font-sans"
+        }
         onClick={(e) => e.stopPropagation()}
     >
         {/* Civic Header */}
@@ -119,6 +123,16 @@ const JarvisCalendar = ({ onDateSelect, onClose }) => {
         </button>
     </div>
   );
+
+  if (isPopout) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-zinc-950 p-4 font-sans">
+        {card}
+      </div>
+    );
+  }
+
+  return card;
 };
 
 export default JarvisCalendar;

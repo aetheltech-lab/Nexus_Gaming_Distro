@@ -13,12 +13,31 @@ dist
 dist-ssr
 release
 out
-build
+build/*
+!build/installer.nsh
+!build/pyinstaller-spec-next/
+!build/pyinstaller-spec-next/**
+__pycache__/
+*.pyc
+broker-vault.json
+argus_paper_state.json
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 
 # Environment Variables & Secrets
 .env
 .env.*
 *.local
+nexus-secrets.json
+
+# Runtime Sandboxes, Backups & Generated Assets
+_NEXUS_BACKUPS/
+_NEXUS_SANDBOX/
+_NEXUS_HOVES/
+SOCIAL_MEDIA_ASSETS/
+test_patch.txt
 
 # Editor directories and files
 .vscode/*

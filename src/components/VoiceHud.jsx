@@ -25,13 +25,9 @@ const VoiceHud = ({ onCommand }) => {
     if (transcript) console.log(`[${botName}_VOICE] Hearing: "${transcript}"`);
   }, [transcript, botName]);
 
-  if (!browserSupportsSpeechRecognition) {
-    return <div className="fixed bottom-4 right-4 text-red-400 font-bold bg-zinc-950 px-4 py-2 border border-red-500/50 rounded-md text-[11px] shadow-sm uppercase tracking-wider font-sans">SPEECH ENGINE NOT SUPPORTED</div>;
-  }
-
   // --- NEXUS INTENT PARSER ---
   useEffect(() => {
-    if (!transcript) return;
+    if (!transcript || !browserSupportsSpeechRecognition) return;
 
     const lowerText = transcript.toLowerCase();
     
@@ -41,7 +37,11 @@ const VoiceHud = ({ onCommand }) => {
     }, 1500); 
 
     return () => clearTimeout(handler);
-  }, [transcript]);
+  }, [transcript, browserSupportsSpeechRecognition]);
+
+  if (!browserSupportsSpeechRecognition) {
+    return <div className="fixed bottom-4 right-4 text-red-400 font-bold bg-zinc-950 px-4 py-2 border border-red-500/50 rounded-md text-[11px] shadow-sm uppercase tracking-wider font-sans">SPEECH ENGINE NOT SUPPORTED</div>;
+  }
 
   const handleNexusIntent = (text) => {
     // 1. SYSTEM SECURITY (SENTINEL)

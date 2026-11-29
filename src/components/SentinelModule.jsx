@@ -1,6 +1,7 @@
 import React from 'react';
 import { Shield, Activity, Cpu, HardDrive, Zap, Gauge, Monitor, Server } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
+import packageInfo from '../../package.json';
 
 const SentinelModule = () => {
   const { desktopStats, telemetry } = useNexus();
@@ -163,7 +164,7 @@ const SentinelModule = () => {
                 <span className="text-zinc-500">Environment Shield: Operational</span>
             </div>
             <div className="text-zinc-600">
-                NEXUS SENTINEL V8.0.3
+                NEXUS SENTINEL V{packageInfo.version}
             </div>
         </div>
     </div>

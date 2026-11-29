@@ -17,26 +17,6 @@ const VaultExplorer = () => {
     const [newMemoryText, setNewMemoryText] = useState('');
     const [isProcessing, setIsProcessing] = useState(false);
 
-    // ⚡ FAULT-TOLERANT PATH RESOLVER
-    const getVaultPath = () => {
-        if (!window.require) return '';
-        const os = window.require('os');
-        const path = window.require('path');
-        const fs = window.require('fs');
-        
-        const home = os.homedir();
-        const possiblePaths = [
-            path.join(home, 'Documents', 'NEXUS AI SAVES'),
-            path.join(home, 'OneDrive', 'Documents', 'NEXUS AI SAVES'),
-            path.join(home, 'OneDrive - Personal', 'Documents', 'NEXUS AI SAVES')
-        ];
-        
-        for (let p of possiblePaths) {
-            if (fs.existsSync(p)) return p;
-        }
-        return path.join(home, 'Documents', 'NEXUS AI SAVES'); // Fallback
-    };
-
     const loadFiles = async () => {
         setLoading(true);
         if (window.require) {
@@ -51,45 +31,39 @@ const VaultExplorer = () => {
         loadFiles();
     }, []);
 
-    // ⚡ MEMORY PALACE: Load vectors from the physical JSON
-    const loadMemories = () => {
+    // ⚡ MEMORY PALACE: Load vectors from the unified MemoryCore IPC vault
+    const loadMemories = async () => {
         if (!window.require) return;
-        const fs = window.require('fs');
-        const path = window.require('path');
-        
-        const memFile = path.join(getVaultPath(), 'vector_memory.json');
-        
-        if (fs.existsSync(memFile)) {
-            try {
-                const data = JSON.parse(fs.readFileSync(memFile, 'utf8'));
-                // Reverse so the newest memories appear at the top
-                setMemories([...data].reverse());
-            } catch (e) {
-                console.error("[VAULT] Failed to parse memory vectors:", e);
+        try {
+            const { ipcRenderer } = window.require('electron');
+            const res = await ipcRenderer.invoke('get-vault-memories');
+            if (res?.success && Array.isArray(res.memories)) {
+                setMemories([...res.memories].reverse());
+            } else {
                 setMemories([]);
             }
-        } else {
+        } catch (e) {
+            console.error("[VAULT] Failed to load memory vectors:", e);
             setMemories([]);
         }
     };
 
     // ⚡ MEMORY PALACE: Add a new memory manually
     const handleAddMemory = async () => {
-        if (!newMemoryText.trim() || !geminiKey) return;
+        if (!newMemoryText.trim() || !geminiKey || !window.require) return;
         
         setIsProcessing(true);
         playSound('click');
         
         try {
             const { ipcRenderer } = window.require('electron');
-            // This triggers the backend Embedding Engine to vectorize the text
             await ipcRenderer.invoke('store-semantic-memory', { 
                 concept: newMemoryText, 
                 apiKey: geminiKey 
             });
             
             setNewMemoryText('');
-            loadMemories(); // Refresh the list
+            await loadMemories();
             speak("New directive processed and secured in the neural vault.");
         } catch (e) {
             console.error("[VAULT_ERROR]", e);
@@ -98,20 +72,18 @@ const VaultExplorer = () => {
     };
 
     // ⚡ MEMORY PALACE: Delete an existing memory
-    const handleDeleteMemory = (id) => {
+    const handleDeleteMemory = async (id) => {
         if (!window.require) return;
         playSound('click');
         
-        const fs = window.require('fs');
-        const path = window.require('path');
-        const memFile = path.join(getVaultPath(), 'vector_memory.json');
-        
         try {
-            let data = JSON.parse(fs.readFileSync(memFile, 'utf8'));
-            data = data.filter(m => m.id !== id);
-            fs.writeFileSync(memFile, JSON.stringify(data, null, 2));
-            
-            setMemories([...data].reverse());
+            const { ipcRenderer } = window.require('electron');
+            const res = await ipcRenderer.invoke('delete-vault-memory', id);
+            if (res?.success && Array.isArray(res.memories)) {
+                setMemories([...res.memories].reverse());
+            } else {
+                await loadMemories();
+            }
         } catch (e) {
             console.error("[VAULT_DELETE_ERROR]", e);
         }
@@ -218,9 +190,17 @@ const VaultExplorer = () => {
                         <div className="text-[11px] font-semibold text-zinc-500 tracking-wider uppercase mt-1">{t('vault.subtitle', 'Local Encrypted Storage')}</div>
                     </div>
                 </div>
-                <button onClick={loadFiles} className="text-zinc-500 hover:text-white transition-colors p-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 rounded-md shadow-sm">
-                    <RefreshCw size={16} className={loading ? "animate-spin text-blue-500" : ""} />
-                </button>
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={() => { playSound('click'); setActiveView('MEM_PALACE'); loadMemories(); }}
+                        className="px-3 py-2 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-600 hover:text-white text-purple-400 rounded-md text-[11px] font-bold uppercase tracking-wider flex items-center gap-2 transition-colors shadow-sm"
+                    >
+                        <BrainCircuit size={14} /> {t('vault.mem_palace', 'MemPalace')}
+                    </button>
+                    <button onClick={loadFiles} className="text-zinc-500 hover:text-white transition-colors p-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 rounded-md shadow-sm">
+                        <RefreshCw size={16} className={loading ? "animate-spin text-blue-500" : ""} />
+                    </button>
+                </div>
             </div>
             
             <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-3">

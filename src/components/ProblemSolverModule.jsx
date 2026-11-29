@@ -238,7 +238,7 @@ Strict JSON format:
   const safeSteps = project?.actionSteps || [];
 
   return (
-    <div className="flex h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[200]">
+    <div className="flex h-full w-full bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[200]">
       
       <button 
         onClick={onClose}
@@ -385,7 +385,7 @@ Strict JSON format:
         
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-5">
           {localChat.length > 0 ? localChat.map((msg, idx) => {
-            const isUser = msg?.sender === 'JIM_MOBILE' || msg?.sender === 'DIRECTOR' || msg?.sender === 'USER' || msg?.sender === 'JIM';
+            const isUser = msg?.sender === 'USER_MOBILE' || msg?.sender === 'DIRECTOR' || msg?.sender === 'USER';
             
             return (
               <div key={idx} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>

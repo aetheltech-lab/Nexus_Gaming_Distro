@@ -2,6 +2,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { X, Shield } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
+import packageInfo from '../../package.json';
 
 const SectorWindow = ({ title, onClose, children }) => {
   const { botName } = useNexus();
@@ -48,7 +49,7 @@ const SectorWindow = ({ title, onClose, children }) => {
                  </span>
                  <span className="flex items-center gap-4">
                     <span className="opacity-70">Encrypted Uplink Active</span>
-                    <span className="text-blue-500 font-bold">{botName.toUpperCase()} CORE // V.8.0.3</span>
+                    <span className="text-blue-500 font-bold">{(botName || 'NEXUS').toUpperCase()} CORE // V.{packageInfo.version}</span>
                  </span>
             </div>
         </div>

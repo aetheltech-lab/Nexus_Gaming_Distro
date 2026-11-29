@@ -83,6 +83,27 @@ export const systemDictionary = {
       response: "Initializing Global Problem Solver matrix." 
     },
     { 
+      command: "open argus", 
+      action: "Execute Command: CIVIC >> ARGUS TRADING PLATFORM", 
+      type: "system", 
+      path: "OPEN_ARGUS", 
+      response: "Initializing Argus Trading Platform." 
+    },
+    { 
+      command: "open argus command", 
+      action: "Execute Command: CIVIC >> ARGUS TRADING PLATFORM", 
+      type: "system", 
+      path: "OPEN_ARGUS", 
+      response: "Initializing Argus Trading Platform." 
+    },
+    { 
+      command: "open trading", 
+      action: "Execute Command: CIVIC >> ARGUS TRADING PLATFORM", 
+      type: "system", 
+      path: "OPEN_ARGUS", 
+      response: "Initializing Argus Trading Platform." 
+    },
+    { 
       command: "open world nexus", 
       action: "Execute Command: SYSTEM >> WORLD NEXUS", 
       type: "system", 
@@ -119,17 +140,17 @@ export const systemDictionary = {
     },
     { 
       command: "open app forge", 
-      action: "Execute Command: SYSTEM >> APP FORGE", 
+      action: "Execute Command: ENGINE >> APP FORGE", 
       type: "system", 
-      path: "OPEN_DIRECTOR_HUB", 
-      response: "Accessing the Nexus Forge." 
+      path: "OPEN_APP_BUILDER", 
+      response: "Initializing App Forge." 
     },
     { 
       command: "check approvals", 
-      action: "Execute Command: SYSTEM >> NEXUS FORGE", 
+      action: "Execute Command: COMMS >> APPROVAL AIRLOCK", 
       type: "system", 
-      path: "OPEN_DIRECTOR_HUB", 
-      response: "Opening the Forge task ledger." 
+      path: "OPEN_APPROVAL_AIRLOCK", 
+      response: "Opening the Approval Airlock." 
     }
   ]
 };

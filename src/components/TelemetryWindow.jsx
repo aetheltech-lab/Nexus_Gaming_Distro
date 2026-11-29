@@ -16,9 +16,8 @@ const TelemetryWindow = () => {
     const handleClose = () => ipcRenderer?.send('close-telemetry');
 
     const handleManualLimitChange = (e) => {
-        const val = parseInt(e.target.value) || 0;
+        const val = Math.max(1, parseInt(e.target.value, 10) || 1);
         setDailyLimit(val);
-        localStorage.setItem('nexus_daily_limit', val);
     };
 
     let barColor = 'bg-blue-500 shadow-sm';
@@ -77,13 +76,14 @@ const TelemetryWindow = () => {
                     
                     <div className="grid grid-cols-4 gap-4 items-center bg-zinc-900 p-4 border border-zinc-700 shadow-sm transition-all rounded-md">
                         <div className="col-span-2 text-zinc-100 font-bold flex flex-col">
-                            <span>Gemini 3.1 Flash Live</span>
+                            <span>Gemini Live Audio Bridge</span>
                             <span className="text-[10px] text-zinc-500 font-medium tracking-wider mt-1 uppercase">Core Voice / Audio Bridge</span>
                         </div>
                         <div className="text-zinc-300 font-medium">15</div>
                         <div className="text-zinc-300 flex items-center">
                             <input 
                                 type="number" 
+                                min="1"
                                 value={dailyLimit} 
                                 onChange={handleManualLimitChange}
                                 className="w-20 bg-zinc-950 border border-zinc-800 text-zinc-100 text-center rounded-md px-2 py-1 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 shadow-sm font-medium transition-all"
@@ -93,7 +93,7 @@ const TelemetryWindow = () => {
 
                     <div className="grid grid-cols-4 gap-4 items-center bg-zinc-900/50 p-4 border border-zinc-800 hover:bg-zinc-900 transition-all rounded-md cursor-default">
                         <div className="col-span-2 text-zinc-300 flex flex-col">
-                            <span className="font-bold">Gemini Embedding 2</span>
+                            <span className="font-bold">Gemini Embedding 001</span>
                             <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">MemPalace / Vector Vault</span>
                         </div>
                         <div className="text-zinc-500 font-medium">100</div>
@@ -102,7 +102,7 @@ const TelemetryWindow = () => {
                     
                     <div className="grid grid-cols-4 gap-4 items-center bg-zinc-900/50 p-4 border border-zinc-800 hover:bg-zinc-900 transition-all rounded-md cursor-default">
                         <div className="col-span-2 text-zinc-300 flex flex-col">
-                            <span className="font-bold">Gemini 3.7 / 3.5 Flash</span>
+                            <span className="font-bold">Gemini 2.5 Flash Vision</span>
                             <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">Vision Agent Fallback Matrix</span>
                         </div>
                         <div className="text-zinc-500 font-medium">5</div>

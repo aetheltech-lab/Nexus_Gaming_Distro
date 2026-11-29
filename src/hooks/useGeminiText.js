@@ -10,7 +10,8 @@ export const useGeminiText = (apiKey) => {
     setIsProcessing(true);
     setAgentStatus('Compiling logic...');
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`;
+    const cleanKey = String(apiKey || '').trim();
     
     // DYNAMIC WORKSPACE RESOLVER
     let cwd = window.require ? window.require('process').cwd() : 'Unknown';
@@ -43,7 +44,8 @@ Your current working directory is: ${cwd}
 You have tools to SCAN_DIRECTORY, READ_FILE, and WRITE_FILE. 
 Use them autonomously to inspect the local codebase BEFORE writing code, so you understand the exact architecture. 
 You are authorized to write, modify, and scaffold new files and directories.
-Always provide fully formatted code blocks in your final text response to explain what you did. Be concise, witty, and grounded.`;
+Always provide fully formatted code blocks in your final text response to explain what you did. Be concise, witty, and grounded.
+MiFID II & TRADING COMPLIANCE: You are strictly non-advisory. Never provide personalized financial advice and never place, modify, or liquidate real-money trades; all trading actions require manual user execution inside the Argus UI.`;
 
     // Format the conversation history for the API
     let contents = chatHistory.filter(m => m.role !== 'system').map(msg => ({
@@ -94,7 +96,10 @@ Always provide fully formatted code blocks in your final text response to explai
 
         const response = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': cleanKey
+          },
           body: JSON.stringify(currentBody)
         });
 
@@ -113,16 +118,28 @@ Always provide fully formatted code blocks in your final text response to explai
             if (window.require) {
                 const fs = window.require('fs');
                 const path = window.require('path');
+                const resolveContained = (untrustedPath) => {
+                    const root = path.resolve(cwd);
+                    const candidate = String(untrustedPath || '.').trim();
+                    const resolved = path.resolve(root, candidate);
+                    const rel = path.relative(root, resolved);
+                    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+                        throw new Error('Access denied: path traversal outside workspace is blocked.');
+                    }
+                    return resolved;
+                };
                 try {
                     if (name === 'SCAN_DIRECTORY') {
                         setAgentStatus(`Scanning directory: ${args.path}`);
                         console.log(`[AGENT] Scanning: ${args.path}`);
-                        const items = fs.readdirSync(path.resolve(cwd, args.path));
+                        const safeDir = resolveContained(args.path);
+                        const items = fs.readdirSync(safeDir);
                         functionResult = JSON.stringify(items);
                     } else if (name === 'READ_FILE') {
                         setAgentStatus(`Reading file: ${args.file_path}`);
                         console.log(`[AGENT] Reading: ${args.file_path}`);
-                        functionResult = fs.readFileSync(path.resolve(cwd, args.file_path), 'utf8');
+                        const safeFile = resolveContained(args.file_path);
+                        functionResult = fs.readFileSync(safeFile, 'utf8');
                         
                         if (functionResult.length > 50000) {
                             functionResult = functionResult.substring(0, 50000) + "\n\n...[FILE TRUNCATED FOR SAFETY]...";
@@ -130,7 +147,7 @@ Always provide fully formatted code blocks in your final text response to explai
                     } else if (name === 'WRITE_FILE') {
                         setAgentStatus(`Writing file: ${args.file_path}`);
                         console.log(`[AGENT] Writing: ${args.file_path}`);
-                        const fullPath = path.resolve(cwd, args.file_path);
+                        const fullPath = resolveContained(args.file_path);
                         const dir = path.dirname(fullPath);
                         
                         // Auto-scaffold directories if they do not exist

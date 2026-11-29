@@ -83,8 +83,9 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
     controls.enableDamping = true;
     controls.maxPolarAngle = Math.PI / 2 + 0.1;
 
+    let animId = null;
     const animate = () => {
-      requestAnimationFrame(animate);
+      animId = requestAnimationFrame(animate);
       controls.update();
       renderer.render(scene, camera);
     };
@@ -101,8 +102,11 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
     window.addEventListener('resize', handleResize);
 
     return () => {
+      if (animId) cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
-      if (mountRef.current && renderer.domElement) {
+      controls.dispose();
+      renderer.dispose();
+      if (mountRef.current && renderer.domElement && mountRef.current.contains(renderer.domElement)) {
         mountRef.current.removeChild(renderer.domElement);
       }
     };

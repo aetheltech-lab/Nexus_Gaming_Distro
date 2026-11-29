@@ -5,7 +5,7 @@ import { useNexus } from '../context/NexusContext';
 import { useTranslation } from 'react-i18next'; 
 
 const DesignerModule = ({ onClose }) => {
-  const { commsLog, transmitTextToLiveBridge, isLiveConnected, speak, geminiKey, botName, isProUser, switchSettingsTab } = useNexus();
+  const { commsLog, transmitTextToLiveBridge, isLiveConnected, speak, geminiKey, botName, isProUser, switchSettingsTab, openSafeExternal } = useNexus();
   const { t } = useTranslation(); 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const messagesEndRef = useRef(null);
@@ -95,11 +95,14 @@ Return ONLY a valid JSON object matching this schema:
 }
 Do not wrap in markdown quotes. Return pure JSON only.`;
 
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`;
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`;
 
           const response = await fetch(url, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': geminiKey.trim()
+              },
               body: JSON.stringify({
                   contents: [{
                       parts: [
@@ -178,7 +181,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
   const aiNameDisplay = botName || 'Nexus';
 
   return (
-    <div className="flex h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[200]">
+    <div className="flex h-full w-full bg-zinc-950 text-zinc-100 overflow-hidden font-sans relative z-[200]">
       
       <button 
         onClick={onClose}
@@ -227,9 +230,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
                     href="#"
                     onClick={(e) => {
                         e.preventDefault();
-                        if (window.require) {
-                            window.require('electron').shell.openExternal(searchUrl);
-                        }
+                        openSafeExternal(searchUrl);
                     }}
                     className={`flex-1 text-[12px] transition-all duration-300 group flex items-center justify-between ${
                       item.acquired ? 'line-through text-zinc-500 pointer-events-none' : 'text-zinc-300 hover:text-zinc-100'
@@ -276,7 +277,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
         
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-5">
           {commsLog && commsLog.length > 0 ? commsLog.map((msg, idx) => {
-             const isUser = msg.sender === 'JIM_MOBILE' || msg.sender === 'DIRECTOR' || msg.sender === 'USER' || msg.sender === 'JIM';
+             const isUser = msg.sender === 'USER_MOBILE' || msg.sender === 'DIRECTOR' || msg.sender === 'USER';
              
              return (
                <div key={idx} className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}>

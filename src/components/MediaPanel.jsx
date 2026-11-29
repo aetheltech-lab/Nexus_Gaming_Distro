@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useNexus } from '../context/NexusContext';
 import { LayoutGrid, X } from 'lucide-react';
 
-const MediaPanel = () => {
-  const { playSound, installedApps, launchPackage, setActiveMode, botName } = useNexus();
+const MediaPanel = ({ onClose, isPopout = false }) => {
+  const { playSound, installedApps = [], launchPackage, setActiveMode, botName } = useNexus();
+  const safeApps = Array.isArray(installedApps) ? installedApps : [];
 
   const getIconClass = (iconString) => {
       if (!iconString) return 'fas fa-microchip';
@@ -15,18 +16,26 @@ const MediaPanel = () => {
 
   const handleAppClick = (app) => { 
     playSound('click'); 
-    launchPackage(app.id, app.name); 
+    if (typeof launchPackage === 'function') {
+      launchPackage(app.id, app.name);
+    } else if (window.require && app?.name) {
+      window.require('electron').ipcRenderer.send('execute-agent-tool', {
+        tool: 'OPEN_APPLICATION',
+        parameters: { app_name: app.name }
+      });
+    }
   };
   
   const handleClose = () => { 
     playSound('click'); 
-    setActiveMode('HOME'); 
+    if (onClose) onClose();
+    else setActiveMode('HOME'); 
   };
 
   const blockClicks = (e) => e.stopPropagation();
 
   return (
-    <div className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm font-sans">
+    <div className={isPopout ? "w-full h-full flex items-center justify-center bg-zinc-950 font-sans p-4" : "w-full h-full flex items-center justify-center bg-black/60 backdrop-blur-sm font-sans"}>
       <div className="w-full max-w-4xl p-4 pointer-events-auto" onClick={blockClicks}>
         <div className="bg-zinc-950 border border-zinc-800 shadow-2xl relative overflow-hidden flex flex-col max-h-[85vh] rounded-xl">
           
@@ -43,7 +52,7 @@ const MediaPanel = () => {
             
             <div className="flex items-center gap-6">
                <div className="text-right">
-                 <span className="text-blue-500 font-bold text-lg">{installedApps.length} </span>
+                 <span className="text-blue-500 font-bold text-lg">{safeApps.length} </span>
                  <span className="text-zinc-500 text-[11px] uppercase font-semibold tracking-wider">Registered</span>
                </div>
                <button 
@@ -66,7 +75,7 @@ const MediaPanel = () => {
                   <div className="text-[11px] text-blue-400 font-bold tracking-wider uppercase">Register Protocol</div>
               </button>
 
-              {installedApps.map((app) => (
+              {safeApps.map((app) => (
                 <button 
                   key={app.id} 
                   onClick={() => handleAppClick(app)} 

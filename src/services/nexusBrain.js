@@ -42,8 +42,13 @@ export const sendToBrain = async (
         ] 
       } 
     }
+
+    ⚡ AUTONOMOUS DEBUGGER PROTOCOL:
+    If the user reports a code bug, a malfunction, or explicitly asks you to fix/debug a file, you MUST end your response by returning this exact JSON block to trigger the autonomous debugger: 
+    { "action": "INITIATE_BUG_HUNT", "parameters": { "symptom": "[Write a detailed description of the bug here]" } }
     
-    If the user just asks a question, reply with text only. Do NOT change the mode.
+    If the user just asks a normal question, reply with text only. Do NOT change the mode.
+    MiFID II & TRADING COMPLIANCE: You are strictly non-advisory. Never provide personalized investment advice and never place, modify, or liquidate real-money trades; the user must act manually inside the Argus UI.
   `;
 
   // 2. The Neural Link Check
@@ -52,9 +57,8 @@ export const sendToBrain = async (
   }
 
   // ⚡ 3. DYNAMIC ENDPOINT CONFIGURATION (The Forced Upgrade Interceptor)
-  // If the system cache tries to inject the dead 1.5 model, force it to 2.5-flash
   const activeModel = modelName.includes('1.5') ? 'gemini-2.5-flash' : modelName;
-  const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent?key=${apiKey}`;
+  const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${activeModel}:generateContent`;
 
   // ⚡ 4. UPGRADED 2.5 PAYLOAD ARCHITECTURE
   const payload = {
@@ -76,13 +80,15 @@ export const sendToBrain = async (
     
     const response = await fetch(GEMINI_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey.trim()
+      },
       body: JSON.stringify(payload)
     });
 
     if (!response.ok) {
       const errorData = await response.json();
-      // Handle the "Model Discontinued" or "Invalid Model" error specifically
       if (response.status === 404) {
         throw new Error(`Model '${activeModel}' not found or discontinued by Google.`);
       }
@@ -96,6 +102,6 @@ export const sendToBrain = async (
 
   } catch (error) {
     console.error("Neural Bridge Failure:", error);
-    return `ERROR: ${error.message}. Sir, please verify the Model Name and API Key in Settings.`;
+    return `ERROR: ${error.message}. Please verify the Model Name and API Key in Settings.`;
   }
 };

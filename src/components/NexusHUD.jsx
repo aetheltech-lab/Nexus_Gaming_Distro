@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronsUp, Power, RefreshCw, XCircle, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart, Code, Map, Grid, Send, Box, Target, Shield, Briefcase, Crown } from 'lucide-react';
+import { ChevronsUp, Power, RefreshCw, XCircle, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart, Code, Map, Grid, Send, Box, Target, Shield, Briefcase, Crown, TrendingUp } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNexus } from '../context/NexusContext';
 import { useTranslation } from 'react-i18next';
@@ -354,10 +354,6 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                     <line x1={wallStart_Inner.x} y1={wallStart_Inner.y} x2={wallStart_Outer.x} y2={wallStart_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
                     <line x1={wallEnd_Inner.x} y1={wallEnd_Inner.y} x2={wallEnd_Outer.x} y2={wallEnd_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
                  </motion.g>
-                 <motion.g initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
-                    <line x1={wallStart_Inner.x} y1={wallStart_Inner.y} x2={wallStart_Outer.x} y2={wallStart_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
-                    <line x1={wallEnd_Inner.x} y1={wallEnd_Inner.y} x2={wallEnd_Outer.x} y2={wallEnd_Outer.y} className="stroke-cyan-400/80 stroke-[2px] drop-shadow-[0_0_5px_cyan]" />
-                 </motion.g>
 
                  {/* ⚡ THE COVERT ADMIN SLOT (RADIAL GHOST BUTTON) */}
                  {isAdmin && SECTORS[selectedSector].id === 'ENGINE' && (
@@ -386,6 +382,39 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                                      <div className="flex flex-col items-center justify-center w-full h-full" style={{ transform: `rotate(${dirMidAngle + 90}deg)` }}>
                                          <Crown size={12} className="text-amber-500 group-hover:text-amber-300 mb-[2px] drop-shadow-[0_0_5px_rgba(245,158,11,0.8)] animate-pulse" />
                                          <span className="text-[7px] font-black text-amber-500 group-hover:text-amber-300 tracking-widest uppercase drop-shadow-[0_0_2px_rgba(245,158,11,0.8)]">DIRECTOR</span>
+                                     </div>
+                                 </foreignObject>
+                             );
+                         })()}
+                     </motion.g>
+                 )}
+
+                 {/* ⚡ PUBLIC ARGUS TRADING PLATFORM SLOT IN CIVIC SECTOR */}
+                 {SECTORS[selectedSector].id === 'CIVIC' && (
+                     <motion.g data-solid="true"
+                         initial={{ opacity: 0, scale: 0.95 }}
+                         animate={{ opacity: 1, scale: 1 }}
+                         exit={{ opacity: 0, scale: 0.95 }}
+                         transition={{ duration: 0.3, delay: 0.1 }}
+                         onClick={(e) => {
+                             e.stopPropagation();
+                             onCommand('OPEN_ARGUS');
+                         }}
+                         className="cursor-pointer group"
+                     >
+                         <path
+                             d={describeArc(CENTER, CENTER, 215, 250, sectorStartAngle + 2, sectorEndAngle - 2)}
+                             className="fill-cyan-950/80 stroke-cyan-400/80 stroke-[1.5px] hover:fill-cyan-700/80 hover:stroke-cyan-100 transition-colors duration-300 drop-shadow-[0_0_6px_rgba(6,182,212,0.6)]"
+                         />
+                         {(() => {
+                             const argusMidRadius = 232.5;
+                             const argusMidAngle = sectorStartAngle + 22.5;
+                             const pos = polarToCartesian(CENTER, CENTER, argusMidRadius, argusMidAngle);
+                             return (
+                                 <foreignObject x={pos.x - 30} y={pos.y - 20} width="60" height="40" className="pointer-events-none">
+                                     <div className="flex flex-col items-center justify-center w-full h-full" style={{ transform: `rotate(${argusMidAngle + 90}deg)` }}>
+                                         <TrendingUp size={12} className="text-cyan-300 group-hover:text-white mb-[2px] drop-shadow-[0_0_5px_cyan]" />
+                                         <span className="text-[7px] font-black text-cyan-300 group-hover:text-white tracking-widest uppercase drop-shadow-[0_0_2px_cyan]">{t('hud.argus', 'ARGUS')}</span>
                                      </div>
                                  </foreignObject>
                              );
@@ -422,7 +451,6 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                                     // ⚡ STANDARD MODULES: Black Fill, Cyan Outline
                                     : "fill-black/90 stroke-cyan-400 stroke-[2px] hover:fill-cyan-700/80 hover:stroke-cyan-100 transition-colors duration-200 drop-shadow-[0_0_5px_cyan]"
                                 }
-                            />
                             />
                             {(() => {
                                 const midRadius = (SUB_INNER_RADIUS + SUB_OUTER_RADIUS) / 2;

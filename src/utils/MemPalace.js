@@ -33,8 +33,8 @@ const cosineSimilarity = (vecA, vecB) => {
 class MemPalaceEngine {
     constructor(apiKey) {
         this.genAI = new GoogleGenerativeAI(apiKey.trim());
-        // We use the ultra-lightweight translation model to save API quota
-        this.embeddingModel = this.genAI.getGenerativeModel({ model: "gemini-embedding-2-preview" });
+        this.embeddingModel = this.genAI.getGenerativeModel({ model: "gemini-embedding-001" });
+        this.fallbackEmbeddingModel = this.genAI.getGenerativeModel({ model: "text-embedding-004" });
     }
 
     async getAllMemories() {
@@ -49,8 +49,13 @@ class MemPalaceEngine {
     }
 
     async embedText(text) {
-        const result = await this.embeddingModel.embedContent(text);
-        return result.embedding.values;
+        try {
+            const result = await this.embeddingModel.embedContent(text);
+            return result.embedding.values;
+        } catch {
+            const fallbackResult = await this.fallbackEmbeddingModel.embedContent(text);
+            return fallbackResult.embedding.values;
+        }
     }
 
     // Call this to permanently burn a memory into the vault

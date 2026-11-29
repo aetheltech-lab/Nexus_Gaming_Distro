@@ -3,13 +3,25 @@ import { Shield, Activity, ShieldAlert, ShieldCheck, Zap, HardDrive, X, Server, 
 import { useNexus } from '../context/NexusContext';
 import { useTranslation } from 'react-i18next';
 
+const formatQuarantineList = (rawList) => {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.map((item, index) => ({
+    id: item?.id ?? index,
+    name: item?.name || item?.ThreatName || 'Unknown Threat',
+    date: item?.date || (item?.InitialDetectionTime ? new Date(item.InitialDetectionTime).toLocaleString() : 'Unknown Date'),
+    severity: item?.severity || 'CRITICAL',
+    resource: item?.resource || (Array.isArray(item?.Resources) ? item.Resources[0] : item?.Resources) || 'Unknown Location'
+  }));
+};
+
 const NexusAVModule = ({ onClose }) => {
-  const { playSound, telemetry, usagePercentage, speak, geminiKey } = useNexus();
+  const { playSound, usagePercentage, speak, geminiKey } = useNexus();
   const { t } = useTranslation(); 
   const [activeTab, setActiveTab] = useState('DASHBOARD');
   const [scanStatus, setScanStatus] = useState('IDLE'); 
   const [firewallStatus, setFirewallStatus] = useState('VERIFYING...');
   const [threats, setThreats] = useState([]);
+  const [sysTelemetry, setSysTelemetry] = useState(null);
   
   // Surveillance State
   const [isHunting, setIsHunting] = useState(false);
@@ -24,30 +36,38 @@ const NexusAVModule = ({ onClose }) => {
   });
 
   useEffect(() => {
-    const savedSettings = localStorage.getItem('nexus_av_settings');
-    if (savedSettings) setSettings(JSON.parse(savedSettings));
+    try {
+      const savedSettings = localStorage.getItem('nexus_av_settings');
+      if (savedSettings) setSettings((prev) => ({ ...prev, ...JSON.parse(savedSettings) }));
+    } catch {}
+
+    let telemetryTimer = null;
+    const pollSysStats = async () => {
+      if (!window.require) return;
+      try {
+        const stats = await window.require('electron').ipcRenderer.invoke('check-telemetry');
+        if (stats) setSysTelemetry(stats);
+      } catch {}
+    };
 
     const initBackendData = async () => {
       if (window.require) {
         const { ipcRenderer } = window.require('electron');
+        await pollSysStats();
         const fStatus = await ipcRenderer.invoke('nexus-get-firewall');
         setFirewallStatus(fStatus);
 
-        // Fetch ACTUAL Windows Defender quarantine
         const qData = await ipcRenderer.invoke('nexus-get-real-quarantine');
-        if (qData.success && qData.data.length > 0) {
-            const formattedThreats = qData.data.map((t, index) => ({
-                id: index,
-                name: t.ThreatName || 'Unknown Threat',
-                date: t.InitialDetectionTime ? new Date(t.InitialDetectionTime).toLocaleString() : 'Unknown Date',
-                severity: 'CRITICAL',
-                resource: t.Resources ? t.Resources[0] : 'Unknown Location'
-            }));
-            setThreats(formattedThreats);
+        if (qData.success && Array.isArray(qData.data)) {
+            setThreats(formatQuarantineList(qData.data));
         }
       }
     };
     initBackendData();
+    telemetryTimer = setInterval(pollSysStats, 10000);
+    return () => {
+      if (telemetryTimer) clearInterval(telemetryTimer);
+    };
   }, []);
 
   const toggleSetting = async (key) => {
@@ -91,7 +111,7 @@ const NexusAVModule = ({ onClose }) => {
           
           // 1. Rip Processes and Network
           const procRes = await ipcRenderer.invoke('nexus-scan-processes');
-          const netRes = await ipcRenderer.invoke('nexus-scan-network');
+          await ipcRenderer.invoke('nexus-scan-network');
 
           if (procRes.success) {
               const procSummary = procRes.data.map(p => p.Name).slice(0, 15).join(', ');
@@ -120,25 +140,29 @@ const NexusAVModule = ({ onClose }) => {
     setScanStatus('SCANNING');
     if (settings.voiceAlerts) speak(`Initiating ${type} system scan via Windows OS kernel.`);
 
-    if (window.require) {
+    if (!window.require) {
+        setScanStatus('IDLE');
+        return;
+    }
+
+    try {
         const { ipcRenderer } = window.require('electron');
-        let path = null;
+        let targetPath = null;
         if (type === 'Custom') {
-            path = await ipcRenderer.invoke('select-folder');
-            if (!path) {
+            targetPath = await ipcRenderer.invoke('select-folder');
+            if (!targetPath) {
                 setScanStatus('IDLE');
                 return;
             }
         }
 
-        const result = await ipcRenderer.invoke('nexus-start-scan', type, path);
-        if (result.success) {
+        const result = await ipcRenderer.invoke('nexus-start-scan', type, targetPath);
+        if (result?.success) {
             if (result.threatsFound > 0) {
                 setScanStatus('THREAT_FOUND');
                 if (settings.voiceAlerts) speak("Warning. Malicious anomaly detected. It has been secured by Defender.");
-                // Refresh quarantine list
                 const qData = await ipcRenderer.invoke('nexus-get-real-quarantine');
-                if (qData.success) setThreats(qData.data);
+                if (qData?.success) setThreats(formatQuarantineList(qData.data));
             } else {
                 setScanStatus('CLEAN');
                 if (settings.voiceAlerts) speak("Scan complete. System architecture is secure.");
@@ -146,6 +170,9 @@ const NexusAVModule = ({ onClose }) => {
         } else {
             setScanStatus('IDLE');
         }
+    } catch (err) {
+        console.error('[AV_SCAN_UI_ERROR]', err);
+        setScanStatus('IDLE');
     }
   };
 
@@ -214,7 +241,7 @@ const NexusAVModule = ({ onClose }) => {
               <div className="flex items-center justify-center gap-12 bg-zinc-900 border border-zinc-800 p-10 rounded-xl shadow-sm">
                 <div className="flex flex-col items-center gap-3">
                   <div className="relative w-24 h-24 flex items-center justify-center bg-zinc-950 rounded-full border border-zinc-800 shadow-inner">
-                    <span className="text-xl font-bold text-zinc-300">{usagePercentage || 0}%</span>
+                    <span className="text-xl font-bold text-zinc-300">{Math.min(100, Math.round(usagePercentage || 0))}%</span>
                   </div>
                   <span className="text-[10px] font-bold tracking-widest uppercase text-zinc-500">{t('av.cpu_load')}</span>
                 </div>
@@ -228,7 +255,7 @@ const NexusAVModule = ({ onClose }) => {
 
                 <div className="flex flex-col items-center gap-3">
                   <div className="relative w-24 h-24 flex items-center justify-center bg-zinc-950 rounded-full border border-zinc-800 shadow-inner">
-                    <span className="text-xl font-bold text-zinc-300">{telemetry?.ramUsage || '0%'}</span>
+                    <span className="text-xl font-bold text-zinc-300">{sysTelemetry?.ramUsage || '0%'}</span>
                   </div>
                   <span className="text-[10px] font-bold tracking-widest uppercase text-zinc-500">{t('av.ram_alloc')}</span>
                 </div>
