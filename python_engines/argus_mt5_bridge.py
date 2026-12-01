@@ -518,6 +518,38 @@ def write_live_status_bridge(
         except Exception:
             pass
 
+    guard_cfg = guard.get("config") if isinstance(guard.get("config"), dict) else {}
+    starting_cap = float(
+        guard.get("startingCapital")
+        if guard.get("startingCapital") is not None
+        else (guard_cfg.get("startingCapital") or 0.0)
+    )
+    profit_target_pct = float(
+        guard.get("profitTargetPct")
+        if guard.get("profitTargetPct") is not None
+        else (guard_cfg.get("profitTargetPct") or 0.0)
+    )
+    daily_loss_pct = float(
+        guard.get("dailyLossPct")
+        if guard.get("dailyLossPct") is not None
+        else (guard_cfg.get("dailyLossPct") or 0.0)
+    )
+    max_loss_pct = float(
+        guard.get("maxLossPct")
+        if guard.get("maxLossPct") is not None
+        else (guard_cfg.get("maxLossPct") or 0.0)
+    )
+    raw_max_mode = str(
+        guard.get("maxLossMode") or guard_cfg.get("maxLossMode") or "STATIC"
+    ).strip().upper()
+    max_loss_mode = raw_max_mode if raw_max_mode in ("STATIC", "TRAILING_EOD") else "STATIC"
+    clean_block_reason = (
+        str(guard.get("blockReason") or "")
+        .replace("\r", " ")
+        .replace("\n", " ")
+        .strip()[:220]
+    )
+
     pine_cfg = _get_active_pine_config()
     base_risk_val = float(
         pine_cfg.get("riskPctPerTrade") or os.environ.get("ARGUS_RISK_PCT") or 1.0
@@ -549,6 +581,12 @@ def write_live_status_bridge(
             "status": str(guard.get("status") or "OFF"),
             "locked": bool(guard.get("locked", False)),
             "lockType": str(guard.get("lockType") or ""),
+            "startingCapital": round(starting_cap, 2),
+            "profitTargetPct": round(profit_target_pct, 4),
+            "dailyLossPct": round(daily_loss_pct, 4),
+            "maxLossPct": round(max_loss_pct, 4),
+            "maxLossMode": max_loss_mode,
+            "blockReason": clean_block_reason,
             "dailyLossUsedPct": float(guard.get("dailyLossUsedPct", 0.0) or 0.0),
             "remainingDailyRoomPct": float(guard.get("remainingDailyRoomPct", 0.0) or 0.0),
             "maxLossUsedPct": float(guard.get("maxLossUsedPct", 0.0) or 0.0),
@@ -2013,7 +2051,7 @@ def fetch_json(url, headers=None, timeout=10, retries=3):
         target_urls = [f"{base}{suffix}" for base in BINANCE_PUBLIC_MIRRORS]
 
     total_attempts = max(len(target_urls), max(1, int(retries)))
-    req_headers = headers or {"User-Agent": "ArgusTradingPlatform/1.2.1"}
+    req_headers = headers or {"User-Agent": "ArgusTradingPlatform/1.2.2"}
     last_exc = None
 
     for attempt in range(total_attempts):
@@ -9984,7 +10022,7 @@ def kraken_private_request(
             "API-Key": clean_key,
             "API-Sign": api_sign,
             "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
-            "User-Agent": "ArgusTradingPlatform/1.2.1",
+            "User-Agent": "ArgusTradingPlatform/1.2.2",
         }
         req = urllib.request.Request(
             f"{KRAKEN_API_BASE_URL}{uri_path}",
@@ -13807,7 +13845,7 @@ def _load_backtest_history(
                     f"&interval={b_int}&limit=1000&endTime={end_cursor}"
                 )
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.2.1"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.2.2"})
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         page_rows = json.loads(resp.read().decode("utf-8"))
                     if not isinstance(page_rows, list) or not page_rows:

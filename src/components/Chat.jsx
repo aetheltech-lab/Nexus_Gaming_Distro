@@ -309,9 +309,12 @@ CRITICAL RULES:
           const shellEntry = (dictionary.shell || []).find(item => item?.command && lowerMsg === item.command.toLowerCase());
           if (shellEntry) {
               setIsThinking(false);
-              if (window.require) window.require('electron').ipcRenderer.send('relay-hud-command', shellEntry.action);
-              speak(`Executing ${shellEntry.command}.`);
-              setLogs(prev => [...prev, { role: 'bot', content: `Executing ${shellEntry.command}.` }]);
+              const targetCmd = shellEntry.path || shellEntry.action;
+              if (window.require) window.require('electron').ipcRenderer.send('relay-hud-command', targetCmd);
+              if (targetCmd !== 'CHECK_ARGUS_STATUS') {
+                  speak(`Executing ${shellEntry.command}.`);
+                  setLogs(prev => [...prev, { role: 'bot', content: `Executing ${shellEntry.command}.` }]);
+              }
               return;
           }
           const webEntry = [...(dictionary.web || []), ...(dictionary.social || [])].find(
@@ -335,8 +338,10 @@ CRITICAL RULES:
               const { ipcRenderer } = window.require('electron');
               ipcRenderer.send('relay-hud-command', semanticMatch.command, semanticMatch.payload); 
           }
-          speak(semanticMatch.reply);
-          setLogs(prev => [...prev, { role: 'bot', content: semanticMatch.reply }]);
+          if (semanticMatch.reply) {
+              speak(semanticMatch.reply);
+              setLogs(prev => [...prev, { role: 'bot', content: semanticMatch.reply }]);
+          }
           return;
       }
 

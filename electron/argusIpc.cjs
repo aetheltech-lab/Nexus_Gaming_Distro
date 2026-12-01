@@ -356,7 +356,7 @@ function httpsJsonRequest(
 
     const headers = {
       Accept: 'application/json',
-      'User-Agent': 'ArgusTradingPlatform-Desktop/1.2.1',
+      'User-Agent': 'ArgusTradingPlatform-Desktop/1.2.2',
       'X-Argus-Client': 'ARGUS_COMMAND_DESKTOP_V1',
       ...(extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {})
     };
@@ -1101,10 +1101,27 @@ function readArgusLiveStatusSnapshot() {
       };
     }
     const guard = slotData.guard || {};
+    const totalProfitNum = Number(guard.totalProfitPct || 0);
+    const totalProfitStr = `${totalProfitNum >= 0 ? '+' : ''}${totalProfitNum.toFixed(2)}%`;
+    const profitTargetNum = Number(guard.profitTargetPct || 0);
+    const targetRemainingNum = Math.max(0, profitTargetNum - totalProfitNum);
+    const targetClause =
+      profitTargetNum > 0
+        ? ` (Target: +${profitTargetNum.toFixed(2)}% | Remaining: ${targetRemainingNum.toFixed(2)}%)`
+        : '';
+    const dailyDdUsedNum = Math.abs(Number(guard.dailyLossUsedPct || 0));
+    const dailyRoomNum = Math.max(0, Number(guard.remainingDailyRoomPct || 0));
+    const maxDdUsedNum = Math.abs(Number(guard.maxLossUsedPct || 0));
+    const maxLossLimitNum = Number(guard.maxLossPct || 0);
+    const maxModeStr = guard.maxLossMode || 'STATIC';
+    const startingCapNum = Number(guard.startingCapital || 0);
+    const lockReasonLine = guard.locked
+      ? `\n- Lock Reason: ${guard.blockReason || guard.lockType || 'GUARD_LOCKED'}`
+      : '';
     const guardDesc = guard.locked
       ? `LOCKED (${guard.lockType || 'GUARD'})`
       : guard.enabled
-        ? `ARMED (${guard.status || 'OK'}, Daily DD ${Number(guard.dailyLossUsedPct || 0).toFixed(2)}%)`
+        ? `ARMED (${guard.status || 'OK'}, Daily DD -${dailyDdUsedNum.toFixed(2)}%)`
         : 'OFF';
     const openSyms = Array.isArray(slotData.openSymbols) && slotData.openSymbols.length > 0
       ? slotData.openSymbols.join(', ')
@@ -1114,18 +1131,14 @@ function readArgusLiveStatusSnapshot() {
     const altMax = Number(slotData.maxAltcoinPositions ?? 2);
     const altRisk = Number(slotData.altcoinMaxRiskPct ?? 0.75).toFixed(2);
     const summary =
-      `[ARGUS READ-ONLY TELEMETRY — ${slotData.broker || 'UNKNOWN'} ${slotData.accountMode || 'PAPER'} (${ccy})]
-` +
-      `- Equity: ${Number(slotData.equity || 0).toFixed(2)} ${ccy} | Balance: ${Number(slotData.balance || 0).toFixed(2)} ${ccy}
-` +
-      `- Unrealized P/L: ${Number(slotData.unrealizedPl || 0).toFixed(2)} ${ccy} | Daily Net: ${Number(slotData.dailyNetProfit || 0).toFixed(2)} ${ccy}
-` +
-      `- Open Positions: ${Number(slotData.openPositionCount || 0)} (${openSyms}) | Altcoin Pool: ${altOpen}/${altMax} (Max Risk ${altRisk}%)
-` +
-      `- Autopilot: ${slotData.autopilotEnabled ? 'ON' : 'OFF'} (${slotData.strategyPreset || 'QUANT_V4'})
-` +
-      `- Prop Guard: ${guardDesc}
-` +
+      `[ARGUS READ-ONLY TELEMETRY — ${slotData.broker || 'UNKNOWN'} ${slotData.accountMode || 'PAPER'} (${ccy})]\n` +
+      `- Equity: ${Number(slotData.equity || 0).toFixed(2)} ${ccy} | Balance: ${Number(slotData.balance || 0).toFixed(2)} ${ccy}${startingCapNum > 0 ? ` | Starting Capital: ${startingCapNum.toFixed(2)} ${ccy}` : ''}\n` +
+      `- Total Profit: ${totalProfitStr}${targetClause}\n` +
+      `- Daily DD Used: -${dailyDdUsedNum.toFixed(2)}% (Room Left: ${dailyRoomNum.toFixed(2)}%) | Max DD Used: -${maxDdUsedNum.toFixed(2)}%${maxLossLimitNum > 0 ? `/${maxLossLimitNum.toFixed(2)}% (${maxModeStr})` : ''}\n` +
+      `- Unrealized P/L: ${Number(slotData.unrealizedPl || 0).toFixed(2)} ${ccy} | Daily Net: ${Number(slotData.dailyNetProfit || 0).toFixed(2)} ${ccy}\n` +
+      `- Open Positions: ${Number(slotData.openPositionCount || 0)} (${openSyms}) | Altcoin Pool: ${altOpen}/${altMax} (Max Risk ${altRisk}%)\n` +
+      `- Autopilot: ${slotData.autopilotEnabled ? 'ON' : 'OFF'} (${slotData.strategyPreset || 'QUANT_V4'})\n` +
+      `- Prop Guard: ${guardDesc}${lockReasonLine}\n` +
       `- Status: ${slotData.statusMessage || 'Operational'} (Updated: ${slotData.updatedAt || raw.updatedAt || 'unknown'})`;
     return {
       success: true,
@@ -1525,10 +1538,10 @@ function generateAutomatedMarketAdvisories(nowMs = Date.now()) {
     excludeBrokers: [],
     severity: 'INFO',
     category: 'OPERATIONAL_STATUS',
-    title: 'NEXUS AI · ARGUS v1.2.1 EXECUTION & RISK GUARDRAILS',
-    tickerText: 'NEXUS AI · ARGUS v1.2.1 ACTIVE: 27 liquid markets · EU MiCA Kraken Spot (EUR/USDC Trade-Only Guard) · $50M Liquidity & L2 Slippage Gates · Verify Prop Guard & broker rollover specs before overnight holds',
+    title: 'NEXUS AI · ARGUS v1.2.2 EXECUTION & RISK GUARDRAILS',
+    tickerText: 'NEXUS AI · ARGUS v1.2.2 ACTIVE: 27 liquid markets · EU MiCA Kraken Spot (EUR/USDC Trade-Only Guard) · $50M Liquidity & L2 Slippage Gates · Verify Prop Guard & broker rollover specs before overnight holds',
     details: [
-      'ARGUS v1.2.1 runs natively inside Nexus AI with OS-encrypted Windows DPAPI Broker Vault isolation.',
+      'ARGUS v1.2.2 runs natively inside Nexus AI with OS-encrypted Windows DPAPI Broker Vault isolation.',
       'All automated holiday, swap, spread-spike, and broker status advisories compute locally even when offline.',
       'Always verify symbol contract specifications and Prop Guard drawdown thresholds for your active broker slot.'
     ],

@@ -1424,6 +1424,7 @@ class ArgusPositionAndExitRegressionTests(unittest.TestCase):
                         "dailyProfitCapPct": 0.0,
                         "minHoldSeconds": 60,
                         "maxDailyRequests": 1500,
+                        "profitTargetPct": 10.2,
                         "preWeekendClose": False,
                         "preWeekendCloseMinutes": 30,
                     },
@@ -1436,7 +1437,15 @@ class ArgusPositionAndExitRegressionTests(unittest.TestCase):
                 wrote = engine.write_live_status_bridge(
                     broker="FTMO_MT5",
                     account_mode="PAPER",
-                    account={"equityUsd": 100000.0, "balanceUsd": 100000.0, "currency": "EUR"},
+                    account={
+                        "equityUsd": 100000.0,
+                        "balanceUsd": 100000.0,
+                        "currency": "EUR",
+                        "login": "9999999",
+                        "password": "should-never-leak-password",
+                        "apiKey": "should-never-leak-apiKey",
+                        "secretKey": "should-never-leak-secretKey",
+                    },
                     positions=[{"symbol": "BTC/USD"}],
                     guard_report=req_guard,
                     autopilot_enabled=True,
@@ -1447,8 +1456,15 @@ class ArgusPositionAndExitRegressionTests(unittest.TestCase):
                 raw_text = Path(live_status_file).read_text(encoding="utf-8")
                 parsed_status = json.loads(raw_text)
                 self.assertEqual(parsed_status["activeSlot"], "FTMO_MT5_PAPER")
-                self.assertEqual(parsed_status["slots"]["FTMO_MT5_PAPER"]["guard"]["mt5DailyRequests"], 1500)
-                for forbidden in ("password", "apiKey", "secretKey"):
+                guard_slot = parsed_status["slots"]["FTMO_MT5_PAPER"]["guard"]
+                self.assertEqual(guard_slot["mt5DailyRequests"], 1500)
+                self.assertEqual(guard_slot["startingCapital"], 100000.0)
+                self.assertEqual(guard_slot["profitTargetPct"], 10.2)
+                self.assertEqual(guard_slot["dailyLossPct"], 3.5)
+                self.assertEqual(guard_slot["maxLossPct"], 8.0)
+                self.assertEqual(guard_slot["maxLossMode"], "STATIC")
+                self.assertTrue(guard_slot["blockReason"])
+                for forbidden in ("password", "apiKey", "secretKey", "login"):
                     self.assertNotIn(forbidden, raw_text)
             finally:
                 if old_meta is None:

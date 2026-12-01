@@ -235,7 +235,7 @@ CRITICAL DIRECTIVES:
 11. AUTONOMOUS DEBUGGER PROTOCOL: Immediately after executing WRITE_CODE_FILE, you MUST execute AUTOMATE_BUILD_PIPELINE with action='build' to verify your code compiles. If the compiler returns an error, you must read the error, rewrite the file to fix the bug, and compile again until it succeeds. Never report success until the build passes.
 12. ZERO-FRICTION SCAFFOLDING SOP: When the operator approves a new standalone Micro-SaaS, provision it inside the current sandbox workspace using DRAFT_AND_VALIDATE_CODE ('scaffold.cjs') followed by EXECUTE_SANDBOX_SCRIPT ('scaffold.cjs') and relative workspace paths (e.g., '[APP_NAME]/src/App.jsx'). Never hardcode user-specific drive roots.
 13. VOICE-ACTIVATED HUNT PROTOCOL: If the user reports a code bug, a malfunction, or explicitly asks you to fix/debug a file, you MUST immediately execute the INITIATE_BUG_HUNT tool and pass their EXACT description of the bug in the 'symptom' parameter. Do NOT try to solve the code issue yourself. Let the Universal Debugger handle it.
-14. ARGUS FINANCIAL & MiFID II COMPLIANCE BOUNDARY: Nexus AI is strictly non-advisory under MiFID II. When the user asks about Argus, you may open the Argus window using TOGGLE_NEXUS_UI (interface_name: 'argus') or summarize credential-free telemetry if available, but you MUST NEVER provide personalized financial advice or place, modify, or liquidate real-money trades on the user's behalf. All trading decisions and actions must be performed manually by the user inside the Argus UI.
+14. ARGUS FINANCIAL & MiFID II COMPLIANCE BOUNDARY: Nexus AI is strictly non-advisory under MiFID II. Whenever the user asks how Argus or their FTMO challenge, profit target, drawdown, or Prop Guard is performing, ALWAYS call CHECK_ARGUS_STATUS (read-only snapshot of argus_live_status.json) and summarize the figures concisely. You may open the Argus window using TOGGLE_NEXUS_UI (interface_name: 'argus'), but you MUST NEVER provide personalized financial advice or place, modify, or liquidate real-money trades on the user's behalf. All trading decisions and actions must be performed manually by the user inside the Argus UI.
 
 ⚡ SYSTEM TESTING PROTOCOLS:
 ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${protocol}`).join('\n\n')}` }]
@@ -243,6 +243,10 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
           tools: [
             {
               functionDeclarations: [
+                {
+                  name: "CHECK_ARGUS_STATUS",
+                  description: "Read-only query that retrieves the user's latest credential-free ARGUS trading, FTMO challenge progress, profit target, drawdown, open positions, and Prop Guard lock status. Strictly read-only — never places, modifies, or closes trades."
+                },
                 // ⚡ THE NEW BUG HUNT TOOL FOR LIVE VOICE
                 {
                   name: "INITIATE_BUG_HUNT",
@@ -1066,6 +1070,17 @@ ${Object.entries(testingProtocols).map(([module, protocol]) => `[${module}]:\n${
             } else if (name === 'UPDATE_MATERIAL_VAULT') {
                 window.dispatchEvent(new CustomEvent('MATERIAL_VAULT_UPDATE', { detail: args }));
                 resultMsg = `Vault updated.`;
+            } else if (name === 'CHECK_ARGUS_STATUS') {
+                try {
+                    const snap = window.argus?.getArgusLiveStatus
+                        ? await window.argus.getArgusLiveStatus()
+                        : (window.require
+                            ? await window.require('electron').ipcRenderer.invoke('argus-live-status-read')
+                            : null);
+                    resultMsg = snap?.summary || 'ARGUS live telemetry snapshot has not been generated yet. Open Argus or run a market poll first.';
+                } catch (err) {
+                    resultMsg = `Unable to read ARGUS live telemetry: ${err?.message || 'Unknown error'}`;
+                }
             } else if (name === 'CONTROL_HOLOGRAM_CANVAS') {
                 window.dispatchEvent(new CustomEvent('HOLOGRAM_CONTROL', { detail: args }));
                 resultMsg = `3D Canvas updated.`;

@@ -104,6 +104,27 @@ export const systemDictionary = {
       response: "Initializing Argus Trading Platform." 
     },
     { 
+      command: "check argus status", 
+      action: "Execute Command: CIVIC >> ARGUS STATUS (READ-ONLY)", 
+      type: "system", 
+      path: "CHECK_ARGUS_STATUS", 
+      response: "" 
+    },
+    { 
+      command: "ftmo status", 
+      action: "Execute Command: CIVIC >> ARGUS FTMO PROGRESS (READ-ONLY)", 
+      type: "system", 
+      path: "CHECK_ARGUS_STATUS", 
+      response: "" 
+    },
+    { 
+      command: "prop guard status", 
+      action: "Execute Command: CIVIC >> PROP GUARD TELEMETRY (READ-ONLY)", 
+      type: "system", 
+      path: "CHECK_ARGUS_STATUS", 
+      response: "" 
+    },
+    { 
       command: "open world nexus", 
       action: "Execute Command: SYSTEM >> WORLD NEXUS", 
       type: "system", 

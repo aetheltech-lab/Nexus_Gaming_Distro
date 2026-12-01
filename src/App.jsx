@@ -529,6 +529,49 @@ const NexusInterface = () => {
       if (cmd === 'OPEN_BOUNTY_HUNTER') { openModuleWindow('BOUNTY_HUNTER'); return; }
       if (cmd === 'OPEN_DIRECTOR_HUB') { openModuleWindow('DIRECTOR_HUB'); return; }
       if (cmd === 'OPEN_ARGUS' || cmd === 'OPEN_ARGUS_COMMAND') { openModuleWindow('ARGUS_COMMAND'); return; }
+      if (cmd === 'CHECK_ARGUS_STATUS') {
+        (async () => {
+          try {
+            const snapRes = window.argus?.getArgusLiveStatus
+              ? await window.argus.getArgusLiveStatus()
+              : (window.require
+                  ? await window.require('electron').ipcRenderer.invoke('argus-live-status-read')
+                  : null);
+            if (snapRes?.success && snapRes.snapshot) {
+              const s = snapRes.snapshot;
+              const g = s.guard || {};
+              const ccy = s.currency || 'USD';
+              const eqStr = `${Number(s.equity || 0).toFixed(2)} ${ccy}`;
+              const profitNum = Number(g.totalProfitPct || 0);
+              const profitStr = `${profitNum >= 0 ? '+' : ''}${profitNum.toFixed(2)}%`;
+              const targetNum = Number(g.profitTargetPct || 0);
+              const ddNum = Math.abs(Number(g.dailyLossUsedPct || 0));
+              const guardClause = g.locked
+                ? `Prop Guard is locked on ${g.lockType || 'GUARD'}.`
+                : g.enabled
+                  ? `Daily drawdown is -${ddNum.toFixed(2)}%, and Prop Guard is armed.`
+                  : 'Prop Guard is currently off.';
+              const targetClause =
+                targetNum > 0
+                  ? ` toward your +${targetNum.toFixed(2)}% target (${Math.max(0, targetNum - profitNum).toFixed(2)}% remaining)`
+                  : '';
+              const alertBanner = `📊 ARGUS [${s.broker || 'ARGUS'} ${s.accountMode || 'PAPER'}]: Equity ${eqStr} | Profit ${profitStr}${targetNum > 0 ? `/+${targetNum.toFixed(2)}%` : ''} | ${g.locked ? `LOCKED (${g.lockType || 'GUARD'})` : `Daily DD -${ddNum.toFixed(2)}%`} | Pos ${Number(s.openPositionCount || 0)}`;
+              const briefing =
+                `Your ${s.broker || 'ARGUS'} ${s.accountMode || 'PAPER'} account equity stands at ${eqStr}, with ${profitStr} total profit${targetClause}. ` +
+                `${guardClause} Open positions: ${Number(s.openPositionCount || 0)}, and Autopilot is ${s.autopilotEnabled ? 'armed' : 'on standby'}.`;
+              window.dispatchEvent(new CustomEvent('NEXUS_HOLOGRAPHIC_ALERT', { detail: alertBanner }));
+              speak(briefing);
+            } else {
+              const fallbackMsg = snapRes?.summary || 'ARGUS telemetry is not yet populated. Open Argus or run a market poll first.';
+              window.dispatchEvent(new CustomEvent('NEXUS_HOLOGRAPHIC_ALERT', { detail: fallbackMsg }));
+              speak(fallbackMsg);
+            }
+          } catch {
+            speak('Unable to read Argus telemetry snapshot.');
+          }
+        })();
+        return;
+      }
       if (cmd === 'OPEN_LOGS') { openModuleWindow('LOGS_PANEL'); return; }
       if (cmd === 'OPEN_MEDIA') { openModuleWindow('MEDIA_PANEL'); return; }
       if (cmd === 'OPEN_AV') { openModuleWindow('NEXUS_AV'); return; }
@@ -593,7 +636,7 @@ const NexusInterface = () => {
         setTimeout(() => setActiveMode('HOME'), 4000);
       }
     },
-    [openModuleWindow, setActiveMode, setIsListening, toggleMicMute, toggleVision, userProfile, isLiveConnected, connectLiveBridge, disconnectLiveBridge, openSafeExternal]
+    [openModuleWindow, setActiveMode, setIsListening, toggleMicMute, toggleVision, userProfile, isLiveConnected, connectLiveBridge, disconnectLiveBridge, openSafeExternal, speak]
   );
 
   useEffect(() => {

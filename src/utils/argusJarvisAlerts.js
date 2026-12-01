@@ -224,6 +224,162 @@ export function announceArgusPositionsViaJarvis(
 }
 
 /**
+ * Dispatch desktop HUD banner and single-delivery J.A.R.V.I.S. voice + mobile alert.
+ */
+function deliverGuardOrMilestoneAlert(
+  speechText,
+  mobileText,
+  { nexus = null, audioEnabled = true } = {}
+) {
+  if (typeof window !== 'undefined' && mobileText) {
+    window.dispatchEvent(
+      new CustomEvent('NEXUS_HOLOGRAPHIC_ALERT', {
+        detail: mobileText
+      })
+    );
+  }
+
+  if (!audioEnabled) {
+    if (mobileText) {
+      nexus?.transmitToMobile?.(mobileText, 'NEXUS_PC');
+    }
+    return;
+  }
+
+  playArgusPositionBell();
+  if (!speechText) {
+    if (mobileText) {
+      nexus?.transmitToMobile?.(mobileText, 'NEXUS_PC');
+    }
+    return;
+  }
+
+  setTimeout(() => {
+    if (nexus?.isLiveConnected) {
+      speakJarvisAnnouncement(speechText, nexus);
+      if (mobileText) {
+        nexus?.transmitToMobile?.(mobileText, 'NEXUS_PC');
+      }
+    } else if (typeof nexus?.speak === 'function') {
+      // nexus.speak() already transmits to mobile once via NEXUS_PC.
+      speakJarvisAnnouncement(speechText, nexus);
+    } else {
+      speakJarvisAnnouncement(speechText, nexus);
+      if (mobileText) {
+        nexus?.transmitToMobile?.(mobileText, 'NEXUS_PC');
+      }
+    }
+  }, 480);
+}
+
+/**
+ * Alert the user via J.A.R.V.I.S. voice, desktop HUD banner, and mobile Neural Link
+ * when a Prop Guard or FTMO target lock engages.
+ */
+export function announceArgusGuardLockViaJarvis(
+  guardStatus,
+  {
+    brokerLabel = '',
+    accountMode = '',
+    nexus = null,
+    audioEnabled = true,
+    isHidden: _isHidden = false
+  } = {}
+) {
+  if (!guardStatus || typeof guardStatus !== 'object' || !guardStatus.locked) return;
+
+  const title = String(nexus?.userProfile?.title || '').trim() || 'Sir';
+  const venueLabel = [brokerLabel || 'ARGUS', accountMode || ''].filter(Boolean).join(' ');
+  const lockType = String(guardStatus.lockType || 'GUARD').trim().toUpperCase();
+  const totalProfitPct = Number(guardStatus.totalProfitPct || 0);
+  const targetPct = Number(guardStatus.profitTargetPct || guardStatus.config?.profitTargetPct || 0);
+  const dailyLossUsedPct = Math.abs(Number(guardStatus.dailyLossUsedPct || 0));
+  const maxLossUsedPct = Math.abs(Number(guardStatus.maxLossUsedPct || 0));
+
+  let speechText = '';
+  let mobileText = '';
+
+  if (lockType === 'PROFIT_TARGET_REACHED') {
+    const profitStr = `+${totalProfitPct.toFixed(2)}%`;
+    const targetStr = targetPct > 0 ? `+${targetPct.toFixed(2)}%` : profitStr;
+    speechText =
+      `${title}, your ${venueLabel} account has reached its profit target at ${profitStr} versus ${targetStr}. ` +
+      `Autopilot has been disarmed for safety. Please check FTMO Account MetriX to verify the 4 minimum trading days before waiting for review.`;
+    mobileText = `🏆 ARGUS PROP GUARD [${venueLabel}]: Profit Target Reached (${profitStr} vs ${targetStr}). Autopilot disarmed — verify 4 min trading days in FTMO Account MetriX.`;
+  } else if (lockType === 'DAILY_LOSS_LIMIT') {
+    const ddStr = `-${dailyLossUsedPct.toFixed(2)}%`;
+    speechText =
+      `${title}, the Daily Loss Guard on your ${venueLabel} account has triggered at ${ddStr}. ` +
+      `Open ARGUS positions have been closed and trading is paused until the daily UTC reset.`;
+    mobileText = `🛑 ARGUS PROP GUARD [${venueLabel}]: Daily Loss Limit triggered (${ddStr}). Positions closed; trading paused until UTC reset.`;
+  } else if (lockType === 'MAX_LOSS_LIMIT') {
+    const maxStr = `-${maxLossUsedPct.toFixed(2)}%`;
+    speechText =
+      `${title}, the Max Drawdown Guard on your ${venueLabel} account has triggered at ${maxStr}. ` +
+      `Autopilot is now locked to protect your account.`;
+    mobileText = `🛑 ARGUS PROP GUARD [${venueLabel}]: Max Drawdown Guard triggered (${maxStr}). Autopilot is locked.`;
+  } else if (lockType === 'DAILY_PROFIT_CAP') {
+    speechText =
+      `${title}, the Daily Profit Cap on your ${venueLabel} account has been reached. ` +
+      `Autopilot is paused until the next daily reset.`;
+    mobileText = `🎯 ARGUS PROP GUARD [${venueLabel}]: Daily Profit Cap reached (+${totalProfitPct.toFixed(2)}% total). Trading paused until daily reset.`;
+  } else if (lockType === 'PRE_WEEKEND_FLAT') {
+    speechText =
+      `${title}, Pre-Weekend Auto-Flat has closed open ARGUS positions on your ${venueLabel} account and disarmed Autopilot ahead of market close.`;
+    mobileText = `🛡️ ARGUS PROP GUARD [${venueLabel}]: Pre-Weekend Auto-Flat closed open ARGUS positions and disarmed Autopilot.`;
+  } else {
+    const reason = String(guardStatus.blockReason || lockType).replace(/\s+/g, ' ').trim();
+    speechText = `${title}, a Prop Guard lock (${lockType}) is now active on your ${venueLabel} account, and Autopilot has been paused.`;
+    mobileText = `🛡️ ARGUS PROP GUARD [${venueLabel}]: Lock engaged (${reason}).`;
+  }
+
+  deliverGuardOrMilestoneAlert(speechText, mobileText, { nexus, audioEnabled });
+}
+
+/**
+ * Announce a newly crossed profit percentage milestone via J.A.R.V.I.S. voice,
+ * desktop HUD banner, and mobile Neural Link (single delivery).
+ */
+export function announceArgusProfitMilestoneViaJarvis(
+  milestonePct,
+  guardStatus,
+  {
+    brokerLabel = '',
+    accountMode = '',
+    targetPct = 0,
+    nexus = null,
+    audioEnabled = true,
+    isHidden: _isHidden = false
+  } = {}
+) {
+  const milestoneNum = Number(milestonePct);
+  if (!Number.isFinite(milestoneNum) || milestoneNum <= 0) return;
+
+  const title = String(nexus?.userProfile?.title || '').trim() || 'Sir';
+  const venueLabel = [brokerLabel || 'ARGUS', accountMode || ''].filter(Boolean).join(' ');
+  const currentPct = Number(guardStatus?.totalProfitPct || 0);
+  const resolvedTarget = Number(targetPct || guardStatus?.profitTargetPct || 0);
+  const remainingPct = Math.max(0, resolvedTarget - currentPct);
+
+  const milestoneStr = `+${milestoneNum.toFixed(1)}%`;
+  const currentStr = `${currentPct >= 0 ? '+' : ''}${currentPct.toFixed(2)}%`;
+
+  const targetSpeechClause =
+    resolvedTarget > 0
+      ? `, with ${remainingPct.toFixed(2)}% remaining to your ${resolvedTarget.toFixed(1)}% target`
+      : '';
+  const targetMobileClause =
+    resolvedTarget > 0
+      ? ` | ${remainingPct.toFixed(2)}% left to +${resolvedTarget.toFixed(1)}% target`
+      : '';
+
+  const speechText = `${title}, your ${venueLabel} account has crossed ${milestoneStr} total profit (${currentStr} current${targetSpeechClause}).`;
+  const mobileText = `📈 ARGUS MILESTONE [${venueLabel}]: Crossed ${milestoneStr} total profit (${currentStr}${targetMobileClause}).`;
+
+  deliverGuardOrMilestoneAlert(speechText, mobileText, { nexus, audioEnabled });
+}
+
+/**
  * Format an ISO-8601 timestamp, Unix epoch, or legacy time string for ledger cards & CSV.
  * @param {string|number|null|undefined} rawTs
  * @returns {{ short: string, full: string, iso: string }}

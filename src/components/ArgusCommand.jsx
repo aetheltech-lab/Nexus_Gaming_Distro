@@ -6,7 +6,9 @@ import {
 } from 'lucide-react';
 import '../utils/argusBridge';
 import {
+  announceArgusGuardLockViaJarvis,
   announceArgusPositionsViaJarvis,
+  announceArgusProfitMilestoneViaJarvis,
   buildJarvisPositionAnnouncement,
   formatHoldDuration,
   formatTradePrice,
@@ -15,7 +17,7 @@ import {
   speakJarvisAnnouncement
 } from '../utils/argusJarvisAlerts';
 
-const ARGUS_APP_VERSION = '1.2.1';
+const ARGUS_APP_VERSION = '1.2.2';
 const ARGUS_CHECKOUT_ENDPOINT = 'https://createarguscheckoutsession-gi3v637hra-uc.a.run.app';
 const ARGUS_LICENSE_STATUS_ENDPOINT = 'https://checkarguslicensestatus-gi3v637hra-uc.a.run.app';
 const LICENSE_DURATION_DAYS = 7;
@@ -26,6 +28,7 @@ const FOUNDER_STATE_DIGEST = '357ad0ee517607a883b0976795a0bfbda8013ae7f172d8b41f
 const PERSONAL_USE_TERMS_STORAGE_KEY = 'argus_personal_use_terms_v1';
 const LICENSE_REVOKED_STORAGE_KEY = 'argus_license_revoked_v1';
 const LIVE_ALTCOIN_ACK_STORAGE_KEY = 'argus_live_altcoin_ack_v1';
+const PROFIT_MILESTONES_STORAGE_KEY = 'argus_profit_milestones_v1';
 
 const sha256HexBrowser = async (text) => {
   if (typeof window === 'undefined' || !window.crypto?.subtle) return '';
@@ -419,6 +422,13 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   const announcedPositionKeysRef = useRef(new Set());
   const recentAnnouncedBySymbolSideRef = useRef(new Map());
   const seededSlotKeyRef = useRef('');
+  const prevGuardLockRef = useRef({
+    slotKey: '',
+    seeded: false,
+    locked: false,
+    lockType: ''
+  });
+  const seededMilestoneAnchorRef = useRef('');
 
   // Settings, Client Email Binding & Encrypted Broker Vault
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -886,6 +896,13 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     seededSlotKeyRef.current = '';
     announcedPositionKeysRef.current = new Set();
     recentAnnouncedBySymbolSideRef.current = new Map();
+    prevGuardLockRef.current = {
+      slotKey: '',
+      seeded: false,
+      locked: false,
+      lockType: ''
+    };
+    seededMilestoneAnchorRef.current = '';
   }, [brokerProvider, brokerAccountMode]);
 
   useEffect(() => {
@@ -910,6 +927,17 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           ...DEFAULT_GUARD_CONFIG,
           ...(res.config || {})
         });
+        const activeSlotKey = `${brokerProvider}_${brokerAccountMode}`;
+        const persistedLocked = Boolean(res.runtimeState?.locked);
+        const persistedLockType = persistedLocked
+          ? String(res.runtimeState?.lockType || 'GUARD').trim().toUpperCase()
+          : '';
+        prevGuardLockRef.current = {
+          slotKey: activeSlotKey,
+          seeded: true,
+          locked: persistedLocked,
+          lockType: persistedLockType
+        };
         if (res.runtimeState && res.runtimeState.locked) {
           setGuardStatus((prev) => ({
             ...(prev || {}),
@@ -930,6 +958,131 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       cancelled = true;
     };
   }, [brokerVaultLoaded, brokerProvider, brokerAccountMode]);
+
+  useEffect(() => {
+    if (!guardStatus || typeof guardStatus !== 'object') return;
+
+    const slotKey = `${brokerProvider}_${brokerAccountMode}`;
+    const isLocked = Boolean(guardStatus.locked);
+    const lockType = isLocked
+      ? String(guardStatus.lockType || 'GUARD').trim().toUpperCase()
+      : '';
+
+    // 1. Prop Guard lock transition detection (silent seed on first load / slot switch)
+    if (
+      prevGuardLockRef.current.slotKey !== slotKey ||
+      !prevGuardLockRef.current.seeded
+    ) {
+      prevGuardLockRef.current = {
+        slotKey,
+        seeded: true,
+        locked: isLocked,
+        lockType
+      };
+    } else {
+      const newlyLocked =
+        isLocked &&
+        (!prevGuardLockRef.current.locked ||
+          (lockType && lockType !== prevGuardLockRef.current.lockType));
+      prevGuardLockRef.current = {
+        slotKey,
+        seeded: true,
+        locked: isLocked,
+        lockType
+      };
+      if (newlyLocked && (guardConfig.enabled || guardStatus.enabled)) {
+        announceArgusGuardLockViaJarvis(guardStatus, {
+          brokerLabel: getBrokerLabel(brokerProvider),
+          accountMode: brokerAccountMode,
+          nexus,
+          audioEnabled: jarvisAlertsEnabled,
+          isHidden
+        });
+      }
+    }
+
+    // 2. Dynamic profit milestone alerts persisted per slot + starting baseline
+    const totalProfitPct = guardStatus.totalProfitPct;
+    if (typeof totalProfitPct !== 'number' || !Number.isFinite(totalProfitPct)) {
+      return;
+    }
+
+    const startCap = Number(guardStatus.startingCapital || guardConfig.startingCapital || 0);
+    if (!Number.isFinite(startCap) || startCap <= 0) return;
+
+    const targetPct = Number(guardConfig.profitTargetPct || guardStatus.profitTargetPct || 0);
+    const anchorKey = `${slotKey}::${startCap.toFixed(2)}::${targetPct.toFixed(2)}`;
+    const ladder =
+      targetPct > 0 && targetPct < 8 ? [1.5, 2.5, 3.5, 5.0] : [2.5, 5.0, 7.5, 10.0];
+
+    let store = {};
+    try {
+      const raw = JSON.parse(localStorage.getItem(PROFIT_MILESTONES_STORAGE_KEY) || '{}');
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        store = raw;
+      }
+    } catch {
+      store = {};
+    }
+
+    const announcedSet = new Set(
+      Array.isArray(store[anchorKey]) ? store[anchorKey].map((v) => Number(v)) : []
+    );
+
+    if (seededMilestoneAnchorRef.current !== anchorKey) {
+      let seededDirty = false;
+      ladder.forEach((m) => {
+        if (totalProfitPct >= m && !announcedSet.has(m)) {
+          announcedSet.add(m);
+          seededDirty = true;
+        }
+      });
+      if (seededDirty) {
+        try {
+          store[anchorKey] = Array.from(announcedSet).sort((a, b) => a - b);
+          localStorage.setItem(PROFIT_MILESTONES_STORAGE_KEY, JSON.stringify(store));
+        } catch {
+          // Ignore storage quota errors.
+        }
+      }
+      seededMilestoneAnchorRef.current = anchorKey;
+      return;
+    }
+
+    if (!guardConfig.enabled || isLocked) return;
+
+    const newlyCrossed = ladder.filter((m) => totalProfitPct >= m && !announcedSet.has(m));
+    if (newlyCrossed.length > 0) {
+      const highest = Math.max(...newlyCrossed);
+      ladder.forEach((m) => {
+        if (m <= highest) announcedSet.add(m);
+      });
+      try {
+        store[anchorKey] = Array.from(announcedSet).sort((a, b) => a - b);
+        localStorage.setItem(PROFIT_MILESTONES_STORAGE_KEY, JSON.stringify(store));
+      } catch {
+        // Ignore storage quota errors.
+      }
+      announceArgusProfitMilestoneViaJarvis(highest, guardStatus, {
+        brokerLabel: getBrokerLabel(brokerProvider),
+        accountMode: brokerAccountMode,
+        targetPct,
+        nexus,
+        audioEnabled: jarvisAlertsEnabled,
+        isHidden
+      });
+    }
+  }, [
+    guardStatus,
+    guardConfig.enabled,
+    guardConfig.startingCapital,
+    guardConfig.profitTargetPct,
+    brokerProvider,
+    brokerAccountMode,
+    jarvisAlertsEnabled,
+    isHidden,
+    nexus
+  ]);
 
   const applyGuardPreset = (presetKey) => {
     const presetObj = GUARD_PRESETS[presetKey];
@@ -989,6 +1142,28 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         resetBaseline
       });
       if (res?.success) {
+        const slotKey = `${brokerProvider}_${brokerAccountMode}`;
+        prevGuardLockRef.current = {
+          slotKey,
+          seeded: true,
+          locked: false,
+          lockType: ''
+        };
+        if (resetBaseline) {
+          try {
+            const raw = JSON.parse(localStorage.getItem(PROFIT_MILESTONES_STORAGE_KEY) || '{}');
+            if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+              const slotPrefix = `${slotKey}::`;
+              Object.keys(raw).forEach((k) => {
+                if (k.startsWith(slotPrefix)) delete raw[k];
+              });
+              localStorage.setItem(PROFIT_MILESTONES_STORAGE_KEY, JSON.stringify(raw));
+            }
+          } catch {
+            // Ignore storage errors.
+          }
+          seededMilestoneAnchorRef.current = '';
+        }
         setGuardStatus((prev) =>
           prev
             ? {
@@ -5907,7 +6082,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
               <div className="p-2.5 rounded-lg bg-black border border-cyan-500/30 space-y-2">
                 <div className="text-[9px] font-black uppercase tracking-wider text-cyan-400">
-                  Isolated Altcoin Risk Pool &amp; Multi-Stage Exit Controls (v1.2.1)
+                  Isolated Altcoin Risk Pool &amp; Multi-Stage Exit Controls (v1.2.2)
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>
