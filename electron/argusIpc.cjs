@@ -59,6 +59,7 @@ let bulletinsMemoryCache = { fetchedAtMs: 0, payload: null };
 const activeEngineChildren = new Set();
 const engineTaskQueue = [];
 let engineTaskRunning = false;
+let priorityTaskPendingCount = 0;
 const pendingEngineDedupeKeys = new Set();
 let argusHandlersRegistered = false;
 
@@ -66,7 +67,7 @@ let argusHandlersRegistered = false;
  * Dedicated storage folder for ARGUS vault, guard config, and SQLite ledger.
  * Stored under Electron's userData so the encrypted vault always pairs 1-to-1
  * with this app's Local State safeStorage master key and stays isolated from
- * standalone Argus_Command installs.
+ * legacy standalone installs.
  */
 function getArgusDataDir() {
   const isStandaloneArgus =
@@ -175,6 +176,7 @@ function killProcessTree(child) {
 
 function shutdownArgusEngineProcesses() {
   engineTaskQueue.length = 0;
+  priorityTaskPendingCount = 0;
   pendingEngineDedupeKeys.clear();
   for (const child of activeEngineChildren) {
     killProcessTree(child);
@@ -192,12 +194,18 @@ function drainEngineQueue() {
     .then(
       (result) => {
         if (job.dedupeKey) pendingEngineDedupeKeys.delete(job.dedupeKey);
+        if (job.priority) {
+          priorityTaskPendingCount = Math.max(0, priorityTaskPendingCount - 1);
+        }
         engineTaskRunning = false;
         job.resolve(result);
         drainEngineQueue();
       },
       (err) => {
         if (job.dedupeKey) pendingEngineDedupeKeys.delete(job.dedupeKey);
+        if (job.priority) {
+          priorityTaskPendingCount = Math.max(0, priorityTaskPendingCount - 1);
+        }
         engineTaskRunning = false;
         job.resolve({
           success: false,
@@ -209,6 +217,13 @@ function drainEngineQueue() {
 }
 
 function enqueueEngineTask({ dedupeKey = null, priority = false, run }) {
+  if (!priority && priorityTaskPendingCount > 0) {
+    return Promise.resolve({
+      success: true,
+      skipped: true,
+      reason: 'ENGINE_BUSY_SKIPPED'
+    });
+  }
   if (dedupeKey && pendingEngineDedupeKeys.has(dedupeKey)) {
     return Promise.resolve({
       success: true,
@@ -219,8 +234,11 @@ function enqueueEngineTask({ dedupeKey = null, priority = false, run }) {
   if (dedupeKey) {
     pendingEngineDedupeKeys.add(dedupeKey);
   }
+  if (priority) {
+    priorityTaskPendingCount += 1;
+  }
   return new Promise((resolve) => {
-    const job = { dedupeKey, run, resolve };
+    const job = { dedupeKey, priority: Boolean(priority), run, resolve };
     if (priority) {
       engineTaskQueue.unshift(job);
     } else {
@@ -338,7 +356,7 @@ function httpsJsonRequest(
 
     const headers = {
       Accept: 'application/json',
-      'User-Agent': 'ArgusTradingPlatform-Desktop/1.2.0',
+      'User-Agent': 'ArgusTradingPlatform-Desktop/1.2.1',
       'X-Argus-Client': 'ARGUS_COMMAND_DESKTOP_V1',
       ...(extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {})
     };
@@ -421,15 +439,25 @@ function isAllowedRendererUrl(rawUrl) {
     }
 
     if (parsed.protocol === 'file:') {
-      if (parsed.search) {
-        return false;
+      const actualPath = path
+        .resolve(fileURLToPath(parsed))
+        .replace(/\.asar\.unpacked([\\/])/i, '.asar$1');
+      const appRoot =
+        typeof app?.getAppPath === 'function' ? app.getAppPath() : PROJECT_ROOT;
+      const rootDirs = Array.from(
+        new Set([
+          path.resolve(PROJECT_ROOT),
+          path.resolve(appRoot)
+        ])
+      );
+      const expectedCandidates = [];
+      for (const rootDir of rootDirs) {
+        const cleanRoot = rootDir.replace(/\.asar\.unpacked([\\/]|$)/i, '.asar$1');
+        expectedCandidates.push(
+          path.resolve(path.join(cleanRoot, 'dist', 'index.html')),
+          path.resolve(path.join(cleanRoot, 'frontend-dist', 'index.html'))
+        );
       }
-
-      const actualPath = path.resolve(fileURLToPath(parsed));
-      const expectedCandidates = [
-        path.resolve(path.join(PROJECT_ROOT, 'dist', 'index.html')),
-        path.resolve(path.join(PROJECT_ROOT, 'frontend-dist', 'index.html'))
-      ];
 
       return expectedCandidates.some((expectedPath) =>
         process.platform === 'win32'
@@ -444,7 +472,7 @@ function isAllowedRendererUrl(rawUrl) {
         parsed.protocol === 'http:' &&
         (host === 'localhost' || host === '127.0.0.1') &&
         (parsed.port === '5173' || parsed.port === '5174') &&
-        parsed.pathname === '/'
+        (parsed.pathname === '/' || parsed.pathname === '/index.html')
       );
     }
 
@@ -454,15 +482,26 @@ function isAllowedRendererUrl(rawUrl) {
   }
 }
 
-function isTrustedRenderer(event) {
-  if (
-    !event?.senderFrame ||
-    event.senderFrame !== event.sender.mainFrame
-  ) {
+function isTrustedRenderer(event, channelName = 'argus-ipc') {
+  if (!event?.senderFrame) {
+    console.warn(`[ARGUS_IPC_WARN] Rejected IPC call on "${channelName}": missing senderFrame.`);
+    return false;
+  }
+  if (event.senderFrame !== event.sender?.mainFrame) {
+    console.warn(
+      `[ARGUS_IPC_WARN] Rejected IPC call on "${channelName}": subframe origin "${event.senderFrame.url || 'unknown'}".`
+    );
     return false;
   }
 
-  return isAllowedRendererUrl(event.senderFrame.url || '');
+  const senderUrl = event.senderFrame.url || '';
+  const allowed = isAllowedRendererUrl(senderUrl);
+  if (!allowed) {
+    console.warn(
+      `[ARGUS_IPC_WARN] Rejected IPC call on "${channelName}": untrusted renderer URL "${senderUrl}".`
+    );
+  }
+  return allowed;
 }
 
 function resolveArgusPreloadPath() {
@@ -966,7 +1005,8 @@ async function loadBrokerRuntimeProfile(requestedBroker = null, requestedMode = 
     }
 
     const defaultSrv =
-      MT5_DEFAULT_SERVERS[broker]?.[accountMode] || 'RoboForex-Demo';
+      MT5_DEFAULT_SERVERS[broker]?.[accountMode] ||
+      (accountMode === 'REAL' ? `${broker}-Live` : `${broker}-Demo`);
     const login = await decryptBrokerSecret(profile.encrypted.login);
     const password = await decryptBrokerSecret(profile.encrypted.password);
     const server = profile.encrypted.server
@@ -1459,6 +1499,45 @@ function generateAutomatedMarketAdvisories(nowMs = Date.now()) {
     });
   }
 
+  if (utcDay === 0 || utcDay === 6) {
+    items.push({
+      id: `auto-weekend-crypto-shift-${todayIso}`,
+      brokers: ['ALL'],
+      excludeBrokers: [],
+      severity: 'INFO',
+      category: 'WEEKEND_SESSION',
+      title: `WEEKEND MARKET SCHEDULE — 24/7 CRYPTO ACTIVE (${todayIso})`,
+      tickerText: 'AUTO SESSION NOTICE: Weekend schedule active — Forex, Metals & US Equities are closed until Sunday 17:00 ET; 24/7 Crypto Spot & CFD markets remain operational',
+      details: [
+        'Traditional Forex, Precious Metals (XAU/USD, XAG/USD), WTI Oil, and US Equities are closed over the weekend.',
+        '24/7 Crypto markets remain active on Kraken Spot (EU MiCA EUR/USDC), Local Sandbox, and supported 24/7 MT5 crypto feeds.'
+      ],
+      affectedSymbols: ['BTC/USD', 'ETH/USD', 'SOL/USD', 'XRP/USD', 'LINK/USD', 'AVAX/USD'],
+      officialUrl: 'https://aetheltech-lab.github.io/Aetheltech_Portal/',
+      startsAt: '',
+      expiresAt: new Date(todayMidnightMs + 24 * 60 * 60 * 1000).toISOString()
+    });
+  }
+
+  items.push({
+    id: `auto-nexus-argus-guard-baseline-${todayIso}`,
+    brokers: ['ALL'],
+    excludeBrokers: [],
+    severity: 'INFO',
+    category: 'OPERATIONAL_STATUS',
+    title: 'NEXUS AI · ARGUS v1.2.1 EXECUTION & RISK GUARDRAILS',
+    tickerText: 'NEXUS AI · ARGUS v1.2.1 ACTIVE: 27 liquid markets · EU MiCA Kraken Spot (EUR/USDC Trade-Only Guard) · $50M Liquidity & L2 Slippage Gates · Verify Prop Guard & broker rollover specs before overnight holds',
+    details: [
+      'ARGUS v1.2.1 runs natively inside Nexus AI with OS-encrypted Windows DPAPI Broker Vault isolation.',
+      'All automated holiday, swap, spread-spike, and broker status advisories compute locally even when offline.',
+      'Always verify symbol contract specifications and Prop Guard drawdown thresholds for your active broker slot.'
+    ],
+    affectedSymbols: [],
+    officialUrl: 'https://aetheltech-lab.github.io/Aetheltech_Portal/',
+    startsAt: '',
+    expiresAt: new Date(todayMidnightMs + 24 * 60 * 60 * 1000).toISOString()
+  });
+
   return items;
 }
 
@@ -1719,7 +1798,7 @@ function registerArgusIpcHandlers() {
   argusHandlersRegistered = true;
 
   ipcMain.handle('argus-guard-config-get', async (event, payload = {}) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-guard-config-get')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
     if (!checkIpcRateLimit('argus-guard-config-get', 30, 10000)) {
@@ -1760,7 +1839,7 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-guard-config-save', async (event, payload = {}) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-guard-config-save')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
     if (!checkIpcRateLimit('argus-guard-config-save', 15, 10000)) {
@@ -1803,7 +1882,7 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-guard-reset-lock', async (event, payload = {}) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-guard-reset-lock')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
     if (!checkIpcRateLimit('argus-guard-reset-lock', 10, 10000)) {
@@ -1855,7 +1934,7 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-open-new-window', async (event) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-open-new-window')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
     if (!checkIpcRateLimit('argus-open-new-window', 6, 10000)) {
@@ -1873,7 +1952,7 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-broker-vault-status', async (event) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-broker-vault-status')) {
       return {
         success: false,
         error: 'Untrusted renderer.'
@@ -1902,7 +1981,7 @@ function registerArgusIpcHandlers() {
   ipcMain.handle(
     'argus-broker-vault-save',
     async (event, payload = {}) => {
-      if (!isTrustedRenderer(event)) {
+      if (!isTrustedRenderer(event, 'argus-broker-vault-save')) {
         return {
           success: false,
           error: 'Untrusted renderer.'
@@ -1997,7 +2076,8 @@ function registerArgusIpcHandlers() {
           }
 
           const defaultSrv =
-            MT5_DEFAULT_SERVERS[broker]?.[mode] || 'RoboForex-Demo';
+            MT5_DEFAULT_SERVERS[broker]?.[mode] ||
+            (mode === 'REAL' ? `${broker}-Live` : `${broker}-Demo`);
           const resolvedServer =
             server ||
             existing?.display?.server ||
@@ -2162,7 +2242,7 @@ function registerArgusIpcHandlers() {
   ipcMain.handle(
     'argus-broker-switch-mode',
     async (event, payload = {}) => {
-      if (!isTrustedRenderer(event)) {
+      if (!isTrustedRenderer(event, 'argus-broker-switch-mode')) {
         return {
           success: false,
           error: 'Untrusted renderer.'
@@ -2221,7 +2301,7 @@ function registerArgusIpcHandlers() {
   ipcMain.handle(
     'argus-broker-vault-clear',
     async (event, brokerOrPayload) => {
-      if (!isTrustedRenderer(event)) {
+      if (!isTrustedRenderer(event, 'argus-broker-vault-clear')) {
         return {
           success: false,
           error: 'Untrusted renderer.'
@@ -2283,7 +2363,7 @@ function registerArgusIpcHandlers() {
   ipcMain.handle(
     'argus-test-broker-connection',
     async (event, requestPayload = {}) => {
-      if (!isTrustedRenderer(event)) {
+      if (!isTrustedRenderer(event, 'argus-test-broker-connection')) {
         return {
           success: false,
           error: 'Untrusted renderer.'
@@ -2621,7 +2701,7 @@ function registerArgusIpcHandlers() {
   ipcMain.handle(
     'argus-create-checkout-session',
     async (event, payload = {}) => {
-      if (!isTrustedRenderer(event)) {
+      if (!isTrustedRenderer(event, 'argus-create-checkout-session')) {
         return { success: false, error: 'Untrusted renderer.' };
       }
 
@@ -2708,7 +2788,7 @@ function registerArgusIpcHandlers() {
   ipcMain.handle(
     'argus-check-license-status',
     async (event, payload = {}) => {
-      if (!isTrustedRenderer(event)) {
+      if (!isTrustedRenderer(event, 'argus-check-license-status')) {
         return { success: false, error: 'Untrusted renderer.' };
       }
 
@@ -2766,7 +2846,7 @@ function registerArgusIpcHandlers() {
   );
 
   ipcMain.handle('argus-verify-founder-token', async (event, payload = {}) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-verify-founder-token')) {
       return { valid: false, error: 'Untrusted renderer.' };
     }
     if (!checkIpcRateLimit('argus-verify-founder-token', 10, 10000)) {
@@ -2783,14 +2863,14 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-live-status-read', async (event) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-live-status-read')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
     return readArgusLiveStatusSnapshot();
   });
 
   ipcMain.handle('argus-open-external', async (event, rawUrl) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-open-external')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
 
@@ -2829,7 +2909,7 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-fetch-bulletins', async (event, options = {}) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-fetch-bulletins')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
 
@@ -2900,7 +2980,7 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-open-advisory-url', async (event, rawUrl) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-open-advisory-url')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
 
@@ -2925,7 +3005,7 @@ function registerArgusIpcHandlers() {
   });
 
   ipcMain.handle('argus-orderflow-telemetry', async (event, payload = {}) => {
-    if (!isTrustedRenderer(event)) {
+    if (!isTrustedRenderer(event, 'argus-orderflow-telemetry')) {
       return { success: false, error: 'Untrusted renderer.' };
     }
 
@@ -3023,6 +3103,13 @@ function registerArgusIpcHandlers() {
         : 'BTC/USD';
 
     const isBackgroundTelemetry = action === 'GET_L2';
+    if (isBackgroundTelemetry && priorityTaskPendingCount > 0) {
+      return {
+        success: true,
+        skipped: true,
+        reason: 'ENGINE_BUSY_SKIPPED'
+      };
+    }
     const senderId = event?.sender?.id || 0;
     const dedupeKey = isBackgroundTelemetry
       ? `telemetry:${senderId}:${runtimeProfile.broker}:${runtimeProfile.accountMode}:${symbol}`

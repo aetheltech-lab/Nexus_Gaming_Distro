@@ -2013,7 +2013,7 @@ def fetch_json(url, headers=None, timeout=10, retries=3):
         target_urls = [f"{base}{suffix}" for base in BINANCE_PUBLIC_MIRRORS]
 
     total_attempts = max(len(target_urls), max(1, int(retries)))
-    req_headers = headers or {"User-Agent": "ArgusTradingPlatform/1.2.0"}
+    req_headers = headers or {"User-Agent": "ArgusTradingPlatform/1.2.1"}
     last_exc = None
 
     for attempt in range(total_attempts):
@@ -5146,6 +5146,7 @@ def compute_alpaca_ledger_performance(
         save_alpaca_runtime_meta(meta_hwm)
         stored_hwm_dec = current_locked_candidate
 
+    settled_hwm_val = round(float(_argus_auto_decimal(meta_hwm.get("settledHighWaterMarkUsd") or "0")), 2)
     is_real_mode_live = str(account_mode or "PAPER").strip().upper() == "REAL"
     if "unittest" not in sys.modules:
         if not is_real_mode_live:
@@ -5235,6 +5236,7 @@ def compute_alpaca_ledger_performance(
         "monthlyWinRate": monthly_win_rate,
         "sevenDayTotalProfitUsd": round(float(seven_day_total_dec), 2),
         "positiveDailyProfit7dUsd": round(float(positive_daily_sum_dec), 2),
+        "settledHighWaterMark": settled_hwm_val,
         "billableProfitUsd": billable_with_open_usd,
         "lockedBillableProfitUsd": billable_realized_usd,
         "platformFee15Usd": platform_fee_15_usd,
@@ -7819,12 +7821,33 @@ def _alpaca_fetch_official_stock_bars(symbol, interval="5m", count=120):
     return klines, mid_px, bid_px, ask_px
 
 
-def _mt5_fetch_live_rates_and_tick(symbol, interval="15m", count=100):
-    """Fetch native OHLCV bars and live Bid/Ask tick directly from the active MT5 terminal with per-sweep caching."""
-    if "unittest" in sys.modules:
-        return [], 0.0, 0.0, 0.0
+def _mt5_fetch_live_rates_and_tick(symbol, interval="15m", count=100, _allow_in_unittest=False):
+    """Fetch native OHLCV bars and live Bid/Ask tick directly from the active MT5 terminal with per-sweep caching.
+
+    STRICT CREDENTIAL ISOLATION: Never calls bare mt5.initialize() when credentials are absent,
+    preventing unconfigured MT5 slots (e.g. default ROBOFOREX_MT5) from silently latching onto
+    another open MT5 terminal (such as Vantage Markets MT5).
+    """
     active_brk = str(os.environ.get("ARGUS_BROKER") or "ROBOFOREX_MT5").strip().upper()
     if not _is_mt5_broker(active_brk):
+        return [], 0.0, 0.0, 0.0
+
+    creds = _ACTIVE_MT5_SESSION_CREDS
+    login_str = str(creds.get("login") or os.environ.get("MT5_LOGIN") or "").strip()
+    password_str = str(creds.get("password") or os.environ.get("MT5_PASSWORD") or "")
+    server_str = str(creds.get("server") or os.environ.get("MT5_SERVER") or "").strip()
+    term_path = str(creds.get("terminalPath") or os.environ.get("MT5_TERMINAL_PATH") or "").strip()
+    has_valid_creds = bool(login_str.isdigit() and password_str and server_str)
+
+    if not _IN_MT5_AUTOPILOT_STEP and not has_valid_creds:
+        return [], 0.0, 0.0, 0.0
+
+    if has_valid_creds and not _allow_in_unittest and "unittest" not in sys.modules:
+        expected_kw = MT5_BROKER_REGISTRY.get(active_brk, {}).get("server_keywords") or ()
+        if expected_kw and not any(kw in server_str.lower() for kw in expected_kw):
+            return [], 0.0, 0.0, 0.0
+
+    if "unittest" in sys.modules and not _allow_in_unittest:
         return [], 0.0, 0.0, 0.0
 
     norm_interval = str(interval or "15m").lower()
@@ -7848,21 +7871,15 @@ def _mt5_fetch_live_rates_and_tick(symbol, interval="15m", count=100):
                     ok = False
 
             if not ok:
-                creds = _ACTIVE_MT5_SESSION_CREDS
-                login_str = str(creds.get("login") or os.environ.get("MT5_LOGIN") or "").strip()
-                password_str = str(creds.get("password") or os.environ.get("MT5_PASSWORD") or "")
-                server_str = str(creds.get("server") or os.environ.get("MT5_SERVER") or "").strip()
-                term_path = str(creds.get("terminalPath") or os.environ.get("MT5_TERMINAL_PATH") or "").strip()
-                if login_str.isdigit() and password_str and server_str:
-                    init_kw = {
-                        "login": int(login_str),
-                        "password": password_str,
-                        "server": server_str,
-                        "timeout": 8000,
-                    }
-                    ok = mt5.initialize(path=term_path, **init_kw) if term_path else mt5.initialize(**init_kw)
-                else:
-                    ok = mt5.initialize(path=term_path) if term_path else mt5.initialize()
+                if not has_valid_creds:
+                    return [], 0.0, 0.0, 0.0
+                init_kw = {
+                    "login": int(login_str),
+                    "password": password_str,
+                    "server": server_str,
+                    "timeout": 8000,
+                }
+                ok = mt5.initialize(path=term_path, **init_kw) if term_path else mt5.initialize(**init_kw)
             if not ok:
                 return [], 0.0, 0.0, 0.0
             try:
@@ -9967,7 +9984,7 @@ def kraken_private_request(
             "API-Key": clean_key,
             "API-Sign": api_sign,
             "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
-            "User-Agent": "ArgusTradingPlatform/1.2.0",
+            "User-Agent": "ArgusTradingPlatform/1.2.1",
         }
         req = urllib.request.Request(
             f"{KRAKEN_API_BASE_URL}{uri_path}",
@@ -10423,8 +10440,16 @@ def kraken_connect_and_inspect(credentials, account_mode="PAPER"):
     daily_pl = round(sum(float(r.get("pl_usd", 0.0) or 0.0) for r in daily_closed), 2)
     daily_w = sum(1 for r in daily_closed if float(r.get("pl_usd", 0.0) or 0.0) >= 0)
     daily_l = sum(1 for r in daily_closed if float(r.get("pl_usd", 0.0) or 0.0) < 0)
-    hwm = float(meta.get("settledHighWaterMark", 0.0) or 0.0)
+    hwm = round(max(0.0, float(meta.get("settledHighWaterMark", 0.0) or 0.0)), 2)
     billable_pl = max(0.0, round(realized_7d - hwm, 2))
+    fee_15_native = round(billable_pl * 0.15, 2)
+    if quote_ccy == "EUR":
+        kr_fee_15_eur = fee_15_native
+        kr_fee_15_usd = round(fee_15_native / 0.92, 2)
+    else:
+        kr_fee_15_usd = fee_15_native
+        kr_fee_15_eur = round(kr_fee_15_usd * 0.92, 2)
+    kr_clear_85 = round(billable_pl * 0.85, 2)
     equity_total = round(quote_cash + holdings_mkt_val, 2)
 
     return {
@@ -10456,6 +10481,9 @@ def kraken_connect_and_inspect(credentials, account_mode="PAPER"):
             "sevenDayTotalProfitUsd": realized_7d,
             "billableProfitUsd": billable_pl,
             "settledHighWaterMark": hwm,
+            "platformFee15Usd": kr_fee_15_usd,
+            "platformFee15Eur": kr_fee_15_eur,
+            "clientClearProfit85Usd": kr_clear_85,
             "weeklyNetProfitUsd": round(realized_7d + unrealized_total, 2),
             "wins": wins_total,
             "losses": losses_total,
@@ -12011,8 +12039,8 @@ def mt5_connect_and_inspect(credentials, account_mode="PAPER", broker=None):
         import MetaTrader5 as mt5
     except ImportError as exc:
         raise RuntimeError(
-            "The MetaTrader 5 component failed to load in this ARGUS build "
-            f"({type(exc).__name__}: {exc}). Please install the latest ARGUS release; "
+            "The MetaTrader 5 component failed to load in this Nexus AI build "
+            f"({type(exc).__name__}: {exc}). Please install the latest Nexus AI release; "
             "when running from source, run: python -m pip install -r requirements.txt"
         ) from exc
 
@@ -13362,11 +13390,12 @@ def execute_trade_entry(state, l2_data, force_side=None, mt5_creds=None, manual_
     exec_venue = "PAPER_SIMULATION"
     mt5_order_info = None
     if isinstance(mt5_creds, dict) and mt5_creds.get("login") and mt5_creds.get("password") and mt5_creds.get("server"):
+        active_mt5_brk = str(os.environ.get("ARGUS_BROKER") or "ROBOFOREX_MT5").strip().upper()
         mt5_order_info, _ = mt5_execute_market_order(
-            mt5_creds, symbol, side, stop_price, target_price
+            mt5_creds, symbol, side, stop_price, target_price, broker=active_mt5_brk
         )
         if mt5_order_info:
-            exec_venue = "ROBOFOREX_MT5_ECN"
+            exec_venue = f"{active_mt5_brk}_ECN" if _is_mt5_broker(active_mt5_brk) else "MT5_ECN"
             entry_price = mt5_order_info.get("price", entry_price)
 
     now_epoch = time.time()
@@ -13671,7 +13700,7 @@ def _load_backtest_history(
                     }
                     ok = mt5.initialize(path=term_path, **init_kw) if term_path else mt5.initialize(**init_kw)
                 else:
-                    ok = mt5.initialize(path=term_path) if term_path else mt5.initialize()
+                    ok = False
                 if ok:
                     try:
                         mt5_sym = _resolve_mt5_symbol(mt5, canon_sym)
@@ -13778,7 +13807,7 @@ def _load_backtest_history(
                     f"&interval={b_int}&limit=1000&endTime={end_cursor}"
                 )
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.2.0"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.2.1"})
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         page_rows = json.loads(resp.read().decode("utf-8"))
                     if not isinstance(page_rows, list) or not page_rows:
@@ -15304,6 +15333,7 @@ def main():
                 "dailyWinRate": perf["dailyWinRate"],
                 "sevenDayTotalProfitUsd": perf["sevenDayTotalProfitUsd"],
                 "positiveDailyProfit7dUsd": perf["positiveDailyProfit7dUsd"],
+                "settledHighWaterMark": perf["settledHighWaterMark"],
                 "billableProfitUsd": perf["billableProfitUsd"],
                 "lockedBillableProfitUsd": perf["lockedBillableProfitUsd"],
                 "platformFee15Usd": perf["platformFee15Usd"],
@@ -15433,6 +15463,7 @@ def main():
                     order_rows=auto_rows,
                     unrealized_pl_usd=refreshed_unrealized,
                     include_paper_state=False,
+                    account_mode=normalized_mode,
                 )
 
                 result["account"] = {
@@ -15654,8 +15685,10 @@ def main():
             print(json.dumps({
                 "success": True,
                 "broker": broker,
+                "brokerLabel": broker_label,
                 "accountMode": account_mode,
-                "statusMessage": f"{broker_label} ({account_mode}) selected — open Broker Vault and save credentials to connect.",
+                "source": f"{broker}_UNCONFIGURED",
+                "statusMessage": f"No saved credentials for {broker_label} ({account_mode}) in Broker Vault. Open Broker Vault to connect.",
                 "l2": l2_idle,
                 "account": {
                     "balanceUsd": 0.0,

@@ -15,7 +15,7 @@ import {
   speakJarvisAnnouncement
 } from '../utils/argusJarvisAlerts';
 
-const ARGUS_APP_VERSION = '1.2.0';
+const ARGUS_APP_VERSION = '1.2.1';
 const ARGUS_CHECKOUT_ENDPOINT = 'https://createarguscheckoutsession-gi3v637hra-uc.a.run.app';
 const ARGUS_LICENSE_STATUS_ENDPOINT = 'https://checkarguslicensestatus-gi3v637hra-uc.a.run.app';
 const LICENSE_DURATION_DAYS = 7;
@@ -170,7 +170,7 @@ const BROKER_LABELS = {
 
 const MT5_SERVER_PLACEHOLDERS = {
   ROBOFOREX_MT5: { PAPER: 'RoboForex-Demo', REAL: 'RoboForex-ECN' },
-  VANTAGE_MT5: { PAPER: 'VantageMarkets-Demo', REAL: 'VantageMarkets-Live' },
+  VANTAGE_MT5: { PAPER: 'VantageInternational-Demo', REAL: 'VantageInternational-Live' },
   ICMARKETS_MT5: { PAPER: 'ICMarketsSC-Demo', REAL: 'ICMarketsSC-MT5' },
   PEPPERSTONE_MT5: { PAPER: 'Pepperstone-Demo', REAL: 'Pepperstone-Edge01' },
   FTMO_MT5: { PAPER: 'FTMO-Demo', REAL: 'FTMO-Server' },
@@ -422,6 +422,8 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
   // Settings, Client Email Binding & Encrypted Broker Vault
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [isTestingBrokerConnection, setIsTestingBrokerConnection] = useState(false);
+  const [vaultModalNotice, setVaultModalNotice] = useState(null);
   const [clientEmail, setClientEmail] = useState(() => {
     try {
       return (localStorage.getItem('argus_client_email') || '').trim().toLowerCase();
@@ -499,6 +501,11 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   });
   brokerSelectionRef.current = { brokerProvider, brokerAccountMode };
 
+  const lastSavedVaultSelectionRef = useRef({
+    brokerProvider: 'ROBOFOREX_MT5',
+    brokerAccountMode: 'PAPER'
+  });
+
   const selectedSymbolRef = useRef(argusSymbol);
   selectedSymbolRef.current = argusSymbol;
 
@@ -557,6 +564,16 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     vaultModeProfiles?.[brokerProvider]?.PAPER || { hasCredentials: false };
   const liveSlotStatus =
     vaultModeProfiles?.[brokerProvider]?.REAL || { hasCredentials: false };
+
+  const hasAnySavedBrokerSlot = useMemo(() => {
+    return Object.entries(vaultModeProfiles || {}).some(([provKey, modes]) => {
+      if (provKey === 'LOCAL_SIMULATION' || !modes) return false;
+      if (provKey === 'KRAKEN_SPOT') {
+        return Boolean(modes?.PAPER?.hasSavedApiKeys || modes?.REAL?.hasCredentials);
+      }
+      return Boolean(modes?.PAPER?.hasCredentials || modes?.REAL?.hasCredentials);
+    });
+  }, [vaultModeProfiles]);
 
   const [licenseDaysLeft, setLicenseDaysLeft] = useState(() => {
     try {
@@ -789,16 +806,21 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           setVaultModeProfiles(result.modeProfiles);
         }
 
-        if (result.activeBroker && BROKER_LABELS[result.activeBroker]) {
-          setBrokerProvider(result.activeBroker);
-        }
+        const loadedBroker =
+          result.activeBroker && BROKER_LABELS[result.activeBroker]
+            ? result.activeBroker
+            : 'ROBOFOREX_MT5';
+        const loadedMode =
+          result.accountMode === 'PAPER' || result.accountMode === 'REAL'
+            ? result.accountMode
+            : 'PAPER';
 
-        if (
-          result.accountMode === 'PAPER' ||
-          result.accountMode === 'REAL'
-        ) {
-          setBrokerAccountMode(result.accountMode);
-        }
+        lastSavedVaultSelectionRef.current = {
+          brokerProvider: loadedBroker,
+          brokerAccountMode: loadedMode
+        };
+        setBrokerProvider(loadedBroker);
+        setBrokerAccountMode(loadedMode);
       } catch (error) {
         console.error('Could not load broker vault status:', error);
       } finally {
@@ -828,6 +850,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     }));
     setArgusPositions([]);
     setArgusLedger([]);
+    setArgusL2Data(null);
+    setBrokerConnectionMessage('');
+    setBrokerReconciliationReport(null);
+    setBrokerAccountingReport(null);
     setGuardStatus(null);
     setMt5LiveAdvisories([]);
     if (
@@ -1822,6 +1848,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           setVaultModeProfiles(res.modeProfiles);
         }
       }
+      lastSavedVaultSelectionRef.current = {
+        brokerProvider,
+        brokerAccountMode: 'PAPER'
+      };
       setBrokerAccountMode('PAPER');
       setBridgeError(null);
       setStatusMessage(
@@ -1861,6 +1891,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     if (!currentLiveSlot?.hasCredentials) {
       const brokerName = getBrokerLabel(brokerProvider);
       setBrokerAccountMode('REAL');
+      setVaultModalNotice({
+        type: 'info',
+        text: `No saved LIVE (${brokerName}) credentials found. Enter and save your Live ${brokerName} credentials below first.`
+      });
       setShowSettingsModal(true);
       setStatusMessage(
         `No saved LIVE (${brokerName}) credentials found. Please enter and save your Live ${brokerName} credentials in the Broker Vault first.`
@@ -1945,6 +1979,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       }
     }
 
+    lastSavedVaultSelectionRef.current = {
+      brokerProvider,
+      brokerAccountMode: 'REAL'
+    };
     setBrokerAccountMode('REAL');
     setShowLiveConfirmModal(false);
     setLiveConfirmText('');
@@ -2007,6 +2045,25 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     isAlpacaBroker
   ]);
 
+  const handleCancelSettingsModal = useCallback(() => {
+    const persisted = lastSavedVaultSelectionRef.current || {
+      brokerProvider: 'ROBOFOREX_MT5',
+      brokerAccountMode: 'PAPER'
+    };
+    setBrokerProvider(persisted.brokerProvider);
+    setBrokerAccountMode(persisted.brokerAccountMode);
+    setMt5Login('');
+    setMt5Password('');
+    setMt5Server('');
+    setMt5TerminalPath('');
+    setAlpacaApiKey('');
+    setAlpacaSecretKey('');
+    setKrakenApiKey('');
+    setKrakenSecretKey('');
+    setVaultModalNotice(null);
+    setShowSettingsModal(false);
+  }, []);
+
   useEffect(() => {
     if (isHidden) return undefined;
 
@@ -2046,7 +2103,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       if (showSettingsModal) {
         e.preventDefault();
         e.stopPropagation();
-        setShowSettingsModal(false);
+        handleCancelSettingsModal();
         return;
       }
       if (showLicenseModal) {
@@ -2066,7 +2123,8 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     showGuardModal,
     showPineModal,
     showSettingsModal,
-    showLicenseModal
+    showLicenseModal,
+    handleCancelSettingsModal
   ]);
 
   const checkCloudLicenseStatus = useCallback(async (emailToVerify, silent = false) => {
@@ -2117,14 +2175,40 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         const lastSettledUnlockMs = Number(localStorage.getItem('argus_last_settled_unlock_ms') || 0);
         if (unlockedAtMs > lastSettledUnlockMs) {
           localStorage.setItem('argus_last_settled_unlock_ms', String(unlockedAtMs));
-          if (window.argus?.settleHighWaterMark && sevenDaySettledProfitUsd > 0) {
+          if (!isFeeExemptPaperOrDemo && window.argus?.settleHighWaterMark && sevenDaySettledProfitUsd > 0) {
             try {
-              await window.argus.settleHighWaterMark({
+              const hwmRes = await window.argus.settleHighWaterMark({
                 broker: brokerProvider,
-                accountMode: brokerAccountMode,
+                accountMode: 'REAL',
                 settledProfit: sevenDaySettledProfitUsd
               });
+              const nextHwm = Number(
+                hwmRes?.settledHighWaterMark ?? Math.max(settledHwmVal, sevenDaySettledProfitUsd)
+              );
+              setArgusAccount((prev) => ({
+                ...prev,
+                settledHighWaterMark: nextHwm,
+                billableProfitUsd: 0,
+                platformFee15Eur: 0,
+                platformFee15Usd: 0
+              }));
             } catch {}
+          }
+          try {
+            const rawMulti = JSON.parse(localStorage.getItem('argus_multi_broker_profit_v1') || '{}');
+            if (rawMulti && typeof rawMulti === 'object') {
+              const cleared = {};
+              Object.entries(rawMulti).forEach(([k, v]) => {
+                cleared[k] = v && typeof v === 'object' ? { ...v, billableUsd: 0 } : v;
+              });
+              localStorage.setItem('argus_multi_broker_profit_v1', JSON.stringify(cleared));
+              setMultiBrokerBillableTotalUsd(0);
+            }
+          } catch {}
+          if (brokerProvider === 'ALPACA') {
+            syncAlpacaPaperState();
+          } else {
+            invokeArgusBridge('GET_L2');
           }
         }
         localStorage.setItem('argus_license_cycle_start_ms', String(unlockedAtMs));
@@ -2142,7 +2226,16 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       // Ignore transient network errors during background polling
     }
     return false;
-  }, [clientEmail, brokerProvider, brokerAccountMode, sevenDaySettledProfitUsd, needsPersonalUseAcceptance]);
+  }, [
+    clientEmail,
+    brokerProvider,
+    isFeeExemptPaperOrDemo,
+    settledHwmVal,
+    sevenDaySettledProfitUsd,
+    needsPersonalUseAcceptance,
+    syncAlpacaPaperState,
+    invokeArgusBridge
+  ]);
 
   // Poll Firebase automatically on startup, every 15 minutes in background, and every 8s while modal/expired
   useEffect(() => {
@@ -2170,6 +2263,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    setVaultModalNotice(null);
 
     const cleanEmail = sanitizeEmailInput(clientEmail);
     if (isValidClientEmail(cleanEmail)) {
@@ -2178,10 +2272,20 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     }
 
     if (!window.argus?.saveBrokerVault) {
+      lastSavedVaultSelectionRef.current = {
+        brokerProvider,
+        brokerAccountMode
+      };
       setShowSettingsModal(false);
       setStatusMessage('Client profile saved locally.');
       return;
     }
+
+    const brokerName = getBrokerLabel(brokerProvider);
+    const slotAlreadyConfigured =
+      Boolean(vaultModeProfiles?.[brokerProvider]?.[brokerAccountMode]?.hasCredentials) ||
+      brokerProvider === 'LOCAL_SIMULATION' ||
+      (brokerProvider === 'KRAKEN_SPOT' && brokerAccountMode === 'PAPER');
 
     const credentials =
       brokerProvider === 'ALPACA'
@@ -2202,38 +2306,57 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
               terminalPath: mt5TerminalPath.replace(/[\r\n\t<>'"`]/g, '').trim().slice(0, 260)
             };
 
-    const hasTypedCredentials =
+    const hasAnyFieldInput =
       brokerProvider === 'ALPACA'
         ? Boolean(credentials.apiKey || credentials.secretKey)
         : brokerProvider === 'KRAKEN_SPOT'
           ? Boolean(credentials.apiKey || credentials.secretKey || brokerAccountMode === 'PAPER')
-          : Boolean(credentials.login || credentials.password);
+          : brokerProvider === 'LOCAL_SIMULATION'
+            ? true
+            : Boolean(
+                credentials.login ||
+                credentials.password ||
+                credentials.server ||
+                credentials.terminalPath
+              );
 
     try {
-      const result = await window.argus.saveBrokerVault({
-        broker: brokerProvider,
-        accountMode: brokerAccountMode,
-        credentials
-      });
+      let result = null;
+      if (
+        !hasAnyFieldInput &&
+        slotAlreadyConfigured &&
+        window.argus?.switchBrokerMode
+      ) {
+        result = await window.argus.switchBrokerMode({
+          broker: brokerProvider,
+          accountMode: brokerAccountMode
+        });
+      } else {
+        result = await window.argus.saveBrokerVault({
+          broker: brokerProvider,
+          accountMode: brokerAccountMode,
+          credentials
+        });
+      }
 
       if (!result?.success) {
-        if (!hasTypedCredentials) {
-          setShowSettingsModal(false);
-          setStatusMessage(
-            'Active broker mode updated. Enter broker credentials in Vault Settings when ready.'
-          );
-          return;
-        }
-
-        setStatusMessage(
-          result?.error || 'Could not save broker credentials.'
-        );
+        const errMsg =
+          result?.error ||
+          `Please enter valid ${brokerName} (${brokerAccountMode}) credentials before saving.`;
+        setVaultModalNotice({ type: 'error', text: errMsg });
+        setBrokerConnectionMessage(errMsg);
+        setStatusMessage(errMsg);
         return;
       }
 
       if (result.modeProfiles) {
         setVaultModeProfiles(result.modeProfiles);
       }
+
+      lastSavedVaultSelectionRef.current = {
+        brokerProvider,
+        brokerAccountMode
+      };
 
       // Clear sensitive inputs after successful encryption and storage.
       setMt5Login('');
@@ -2247,76 +2370,113 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       // Blank allows the vault to retain an existing server on later saves.
       setMt5Server('');
 
+      setVaultModalNotice(null);
+      setArgusL2Data(null);
+      setBridgeError(null);
       setShowSettingsModal(false);
 
-      const brokerName = getBrokerLabel(brokerProvider);
+      setStatusMessage(
+        hasAnyFieldInput
+          ? `${brokerName} credentials saved in the encrypted broker vault (${brokerAccountMode} slot).`
+          : `Switched active Broker Vault profile to ${brokerName} (${brokerAccountMode}).`
+      );
 
-      setStatusMessage(
-        `${brokerName} credentials saved in the encrypted broker vault (${brokerAccountMode} slot).`
-      );
+      syncAlpacaPaperState();
+      invokeArgusBridge('GET_L2', argusSymbol, {
+        broker: brokerProvider,
+        accountMode: brokerAccountMode
+      })
+        .then((l2Res) => {
+          if (l2Res?.success && !l2Res?.skipped) {
+            setArgusL2Data(l2Res);
+          }
+        })
+        .catch(() => {});
     } catch (error) {
-      setStatusMessage(
-        error?.message || 'Unexpected broker vault error.'
-      );
+      const errMsg = error?.message || 'Unexpected broker vault error.';
+      setVaultModalNotice({ type: 'error', text: errMsg });
+      setBrokerConnectionMessage(errMsg);
+      setStatusMessage(errMsg);
     }
   };
 
   const handleTestBrokerConnection = async () => {
+    if (isTestingBrokerConnection) return;
+
     if (!window.argus?.testBrokerConnection) {
-      setBrokerConnectionMessage(
-        'Broker connection test bridge is unavailable.'
-      );
+      const unavailMsg = 'Broker connection test bridge is unavailable.';
+      setVaultModalNotice({ type: 'error', text: unavailMsg });
+      setBrokerConnectionMessage(unavailMsg);
       return;
     }
 
     const brokerLabel = getBrokerLabel(brokerProvider);
+    const slotAlreadyConfigured = Boolean(
+      vaultModeProfiles?.[brokerProvider]?.[brokerAccountMode]?.hasCredentials
+    );
+
+    if (brokerProvider !== 'LOCAL_SIMULATION') {
+      if (brokerProvider === 'ALPACA') {
+        const hasFullTyped = Boolean(alpacaApiKey.trim() && alpacaSecretKey.trim());
+        const hasPartialTyped =
+          Boolean(alpacaApiKey.trim() || alpacaSecretKey.trim()) && !hasFullTyped;
+        if (hasPartialTyped || (!slotAlreadyConfigured && !hasFullTyped)) {
+          const msg = `Enter both ${brokerLabel} (${brokerAccountMode}) API Key ID and Secret Key before testing.`;
+          setVaultModalNotice({ type: 'error', text: msg });
+          setBrokerConnectionMessage(msg);
+          return;
+        }
+      } else if (brokerProvider === 'KRAKEN_SPOT') {
+        const hasFullTyped = Boolean(krakenApiKey.trim() && krakenSecretKey.trim());
+        const hasPartialTyped =
+          Boolean(krakenApiKey.trim() || krakenSecretKey.trim()) && !hasFullTyped;
+        if (
+          hasPartialTyped ||
+          (brokerAccountMode === 'REAL' && !slotAlreadyConfigured && !hasFullTyped)
+        ) {
+          const msg =
+            brokerAccountMode === 'REAL'
+              ? `Enter both ${brokerLabel} LIVE Trade-Only API Key and Private Key before testing.`
+              : `Complete both Kraken API Key and Private Key fields (or leave both blank for Paper public feed).`;
+          setVaultModalNotice({ type: 'error', text: msg });
+          setBrokerConnectionMessage(msg);
+          return;
+        }
+      } else {
+        const cleanLogin = mt5Login.replace(/[^0-9]/g, '').trim();
+        const hasFullTyped = Boolean(cleanLogin && mt5Password);
+        const hasPartialTyped =
+          Boolean(cleanLogin || mt5Password) && !hasFullTyped && !slotAlreadyConfigured;
+        if (hasPartialTyped || (!slotAlreadyConfigured && !hasFullTyped)) {
+          const msg = `Enter both ${brokerLabel} (${brokerAccountMode}) Account Login ID and Master Password before testing.`;
+          setVaultModalNotice({ type: 'error', text: msg });
+          setBrokerConnectionMessage(msg);
+          return;
+        }
+      }
+    }
 
     const hasUnsavedInputs =
       brokerProvider === 'ALPACA'
-        ? Boolean(alpacaApiKey.trim() && alpacaSecretKey)
+        ? Boolean(alpacaApiKey.trim() || alpacaSecretKey.trim())
         : brokerProvider === 'KRAKEN_SPOT'
-          ? Boolean((krakenApiKey.trim() && krakenSecretKey.trim()) || brokerAccountMode === 'PAPER')
-          : Boolean(mt5Login.trim() && mt5Password);
+          ? Boolean(
+              (krakenApiKey.trim() && krakenSecretKey.trim()) ||
+              brokerAccountMode === 'PAPER'
+            )
+          : brokerProvider === 'LOCAL_SIMULATION'
+            ? true
+            : Boolean(
+                mt5Login.replace(/[^0-9]/g, '').trim() ||
+                mt5Password ||
+                (slotAlreadyConfigured && (mt5Server.trim() || mt5TerminalPath.trim()))
+              );
 
-    if (hasUnsavedInputs && window.argus?.saveBrokerVault) {
-      const pendingCredentials =
-        brokerProvider === 'ALPACA'
-          ? {
-              apiKey: alpacaApiKey.replace(/[^a-zA-Z0-9_-]/g, '').trim().slice(0, 128),
-              secretKey: alpacaSecretKey.trim()
-            }
-          : brokerProvider === 'KRAKEN_SPOT'
-            ? {
-                apiKey: krakenApiKey.replace(/[^a-zA-Z0-9+/=_-]/g, '').trim().slice(0, 160),
-                secretKey: krakenSecretKey.replace(/[^a-zA-Z0-9+/=_-]/g, '').trim().slice(0, 256),
-                quoteCurrency: krakenQuoteCurrency === 'USDC' ? 'USDC' : 'EUR'
-              }
-            : {
-                login: mt5Login.replace(/[^0-9]/g, '').slice(0, 32),
-                password: mt5Password,
-                server: mt5Server.replace(/[\r\n\t<>'"`]/g, '').trim().slice(0, 128),
-                terminalPath: mt5TerminalPath.replace(/[\r\n\t<>'"`]/g, '').trim().slice(0, 260)
-              };
-
-      const saveRes = await window.argus.saveBrokerVault({
-        broker: brokerProvider,
-        accountMode: brokerAccountMode,
-        credentials: pendingCredentials
-      });
-      if (!saveRes?.success) {
-        setBrokerConnectionMessage(
-          saveRes?.error || `Could not save ${brokerLabel} credentials before testing.`
-        );
-        return;
-      }
-      if (saveRes.modeProfiles) {
-        setVaultModeProfiles(saveRes.modeProfiles);
-      }
-      setMt5Password('');
-      setAlpacaSecretKey('');
-      setKrakenSecretKey('');
-    }
-
+    setIsTestingBrokerConnection(true);
+    setVaultModalNotice({
+      type: 'info',
+      text: `Testing ${brokerLabel} (${brokerAccountMode}) connection...`
+    });
     setBrokerConnectionMessage(
       `Testing saved ${brokerLabel} (${brokerAccountMode}) connection...`
     );
@@ -2324,19 +2484,76 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     setBrokerAccountingReport(null);
 
     try {
+      if (hasUnsavedInputs && window.argus?.saveBrokerVault) {
+        const pendingCredentials =
+          brokerProvider === 'ALPACA'
+            ? {
+                apiKey: alpacaApiKey.replace(/[^a-zA-Z0-9_-]/g, '').trim().slice(0, 128),
+                secretKey: alpacaSecretKey.trim()
+              }
+            : brokerProvider === 'KRAKEN_SPOT'
+              ? {
+                  apiKey: krakenApiKey.replace(/[^a-zA-Z0-9+/=_-]/g, '').trim().slice(0, 160),
+                  secretKey: krakenSecretKey.replace(/[^a-zA-Z0-9+/=_-]/g, '').trim().slice(0, 256),
+                  quoteCurrency: krakenQuoteCurrency === 'USDC' ? 'USDC' : 'EUR'
+                }
+              : {
+                  login: mt5Login.replace(/[^0-9]/g, '').slice(0, 32),
+                  password: mt5Password,
+                  server: mt5Server.replace(/[\r\n\t<>'"`]/g, '').trim().slice(0, 128),
+                  terminalPath: mt5TerminalPath.replace(/[\r\n\t<>'"`]/g, '').trim().slice(0, 260)
+                };
+
+        const saveRes = await window.argus.saveBrokerVault({
+          broker: brokerProvider,
+          accountMode: brokerAccountMode,
+          credentials: pendingCredentials
+        });
+        if (!saveRes?.success) {
+          const saveErr =
+            saveRes?.error || `Could not save ${brokerLabel} credentials before testing.`;
+          setVaultModalNotice({ type: 'error', text: saveErr });
+          setBrokerConnectionMessage(saveErr);
+          return;
+        }
+        if (saveRes.modeProfiles) {
+          setVaultModeProfiles(saveRes.modeProfiles);
+        }
+        lastSavedVaultSelectionRef.current = {
+          brokerProvider,
+          brokerAccountMode
+        };
+        setMt5Password('');
+        setAlpacaSecretKey('');
+        setKrakenSecretKey('');
+      } else if (slotAlreadyConfigured && window.argus?.switchBrokerMode) {
+        const switchRes = await window.argus.switchBrokerMode({
+          broker: brokerProvider,
+          accountMode: brokerAccountMode
+        });
+        if (switchRes?.modeProfiles) {
+          setVaultModeProfiles(switchRes.modeProfiles);
+        }
+        lastSavedVaultSelectionRef.current = {
+          brokerProvider,
+          brokerAccountMode
+        };
+      }
+
       const result = await window.argus.testBrokerConnection({
         broker: brokerProvider,
         accountMode: brokerAccountMode
       });
 
       if (!result?.success) {
-        setBrokerConnectionMessage(
-          result?.error ||
-          `${brokerLabel} connection test failed.`
-        );
+        const failMsg = result?.error || `${brokerLabel} connection test failed.`;
+        setVaultModalNotice({ type: 'error', text: failMsg });
+        setBrokerConnectionMessage(failMsg);
         return;
       }
 
+      setArgusL2Data(null);
+      setBridgeError(null);
       setBrokerReconciliationReport(
         result.orderReconciliation || {
           status: 'COMPLETE'
@@ -2369,18 +2586,35 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       const openOrderCount =
         result.openOrderCount ?? account.openOrderCount ?? 0;
 
-      setBrokerConnectionMessage(
+      const verifiedMsg =
         `${brokerLabel} ${result.accountMode || brokerAccountMode} connection verified. ` +
         `Status: ${account.status || 'ACTIVE'} | ` +
         `Account: ${account.accountNumberMasked || 'Verified'} | ` +
         `Positions: ${positionCount} | ` +
-        `Open Orders: ${openOrderCount}.`
-      );
+        `Open Orders: ${openOrderCount}.`;
+
+      setVaultModalNotice({ type: 'success', text: verifiedMsg });
+      setBrokerConnectionMessage(verifiedMsg);
+      setStatusMessage(verifiedMsg);
+
+      invokeArgusBridge('GET_L2', argusSymbol, {
+        broker: brokerProvider,
+        accountMode: brokerAccountMode
+      })
+        .then((l2Res) => {
+          if (l2Res?.success && !l2Res?.skipped) {
+            setArgusL2Data(l2Res);
+          }
+        })
+        .catch(() => {});
     } catch (error) {
-      setBrokerConnectionMessage(
+      const errMsg =
         error?.message ||
-        `Unexpected ${brokerLabel} connection-test error.`
-      );
+        `Unexpected ${brokerLabel} connection-test error.`;
+      setVaultModalNotice({ type: 'error', text: errMsg });
+      setBrokerConnectionMessage(errMsg);
+    } finally {
+      setIsTestingBrokerConnection(false);
     }
   };
 
@@ -2430,12 +2664,22 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
       setShowSettingsModal(false);
 
-      if (result.activeBroker && BROKER_LABELS[result.activeBroker]) {
-        setBrokerProvider(result.activeBroker);
-      }
-      if (result.accountMode === 'PAPER' || result.accountMode === 'REAL') {
-        setBrokerAccountMode(result.accountMode);
-      }
+      const nextBrk =
+        result.activeBroker && BROKER_LABELS[result.activeBroker]
+          ? result.activeBroker
+          : brokerProvider;
+      const nextMd =
+        result.accountMode === 'PAPER' || result.accountMode === 'REAL'
+          ? result.accountMode
+          : 'PAPER';
+      lastSavedVaultSelectionRef.current = {
+        brokerProvider: nextBrk,
+        brokerAccountMode: nextMd
+      };
+      setBrokerProvider(nextBrk);
+      setBrokerAccountMode(nextMd);
+      setArgusL2Data(null);
+      setVaultModalNotice(null);
 
       setStatusMessage(
         `${brokerName} (${modeToClear}) slot cleared.`
@@ -2634,7 +2878,17 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                           : `LICENSE: ${licenseDaysLeft} DAYS REMAINING ${clientEmail ? `· ${clientEmail}` : '· UNBOUND'}`}
                 </button>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300 flex items-center gap-1">
-                  <Globe size={11} /> {argusL2Data?.source || (isAlpacaPaper ? 'ALPACA PAPER' : isAlpacaBroker ? 'ALPACA' : 'SIMULATION FEED')}
+                  <Globe size={11} />{' '}
+                  {argusL2Data?.source ||
+                    (isAlpacaPaper
+                      ? 'ALPACA PAPER'
+                      : isAlpacaBroker
+                        ? 'ALPACA LIVE'
+                        : isKrakenBroker
+                          ? `KRAKEN SPOT (${activeKrakenQuote})`
+                          : isMt5Broker
+                            ? getBrokerLabel(brokerProvider).toUpperCase()
+                            : 'LOCAL SANDBOX')}
                 </span>
                 <span
                   className="text-[10px] font-mono font-bold px-2.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-500/40 text-emerald-300 flex items-center gap-1.5"
@@ -2830,14 +3084,16 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
               <button
                 type="button"
                 onClick={() => {
-                  if (window.argus?.openAdvisoryUrl && appUpdateInfo.downloadUrl) {
-                    window.argus.openAdvisoryUrl(appUpdateInfo.downloadUrl);
+                  const portalHref =
+                    appUpdateInfo.downloadUrl || 'https://aetheltech-lab.github.io/Aetheltech_Portal/';
+                  if (window.argus?.openAdvisoryUrl) {
+                    window.argus.openAdvisoryUrl(portalHref);
                   }
                 }}
                 className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400 text-amber-300 text-[9px] font-mono font-black uppercase flex items-center gap-1 animate-pulse"
-                title={`New ARGUS version v${appUpdateInfo.latestVersion} available on Aetheltech`}
+                title="New Nexus AI update available on the Aetheltech Portal"
               >
-                <ExternalLink size={12} /> Update v{appUpdateInfo.latestVersion}
+                <ExternalLink size={12} /> Nexus AI Update
               </button>
             )}
 
@@ -2942,7 +3198,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
             </button>
 
             <button
-              onClick={() => setShowSettingsModal(true)}
+              onClick={() => {
+                setVaultModalNotice(null);
+                setShowSettingsModal(true);
+              }}
               className="p-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-cyan-400 transition-all flex items-center gap-1.5 text-[10px] font-mono font-bold uppercase"
             >
               <Settings size={14} /> Broker Vault
@@ -4297,15 +4556,26 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       {/* SETTINGS MODAL (4-SLOT ISOLATED PAPER & LIVE VAULT) */}
       {showSettingsModal && (
         <div className="absolute inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-6">
-          <div className="w-full max-w-md bg-zinc-950 border border-cyan-500/50 rounded-2xl p-6 shadow-2xl font-mono">
+          <div className="w-full max-w-md bg-zinc-950 border border-cyan-500/50 rounded-2xl p-6 shadow-2xl font-mono max-h-[92vh] overflow-y-auto custom-scrollbar">
             <div className="flex items-center justify-between border-b border-zinc-800 pb-3 mb-4">
               <h3 className="text-sm font-black uppercase tracking-widest text-cyan-400 flex items-center gap-2">
                 <Key size={16} /> Encrypted Broker Vault (Paper &amp; Live)
               </h3>
-              <button onClick={() => setShowSettingsModal(false)} className="text-zinc-500 hover:text-white">
+              <button
+                type="button"
+                onClick={handleCancelSettingsModal}
+                className="text-zinc-500 hover:text-white"
+              >
                 <X size={18} />
               </button>
             </div>
+
+            {!hasAnySavedBrokerSlot && (
+              <div className="mb-3.5 p-2.5 rounded-lg bg-cyan-950/35 border border-cyan-500/40 text-[9px] text-cyan-100 leading-relaxed">
+                <strong className="text-cyan-300 uppercase">First-Time Nexus AI Vault Notice:</strong>{' '}
+                Nexus AI stores broker credentials in its own isolated Windows DPAPI-encrypted Broker Vault. Select your broker platform below, enter your credentials, and click <strong>Test Connection</strong> or <strong>Save Vault</strong>.
+              </div>
+            )}
 
             <form onSubmit={handleSaveSettings} className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
@@ -4315,7 +4585,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                   </label>
                   <select
                     value={brokerProvider}
-                    onChange={(e) => setBrokerProvider(e.target.value)}
+                    onChange={(e) => {
+                      setVaultModalNotice(null);
+                      setBrokerProvider(e.target.value);
+                    }}
                     className="w-full bg-black border border-zinc-800 focus:border-cyan-500 rounded-lg px-3 py-2 text-xs text-white outline-none"
                   >
                     <option value="ALPACA">Alpaca Markets (0%-Fee US Stocks, Gold GLD &amp; FX ETFs)</option>
@@ -4338,7 +4611,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                   </label>
                   <select
                     value={brokerAccountMode}
-                    onChange={(e) => setBrokerAccountMode(e.target.value)}
+                    onChange={(e) => {
+                      setVaultModalNotice(null);
+                      setBrokerAccountMode(e.target.value);
+                    }}
                     className="w-full bg-black border border-zinc-800 focus:border-cyan-500 rounded-lg px-3 py-2 text-xs text-white outline-none"
                   >
                     <option value="PAPER">PAPER (Demo / Sandbox)</option>
@@ -4534,33 +4810,58 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                 </div>
               )}
 
+              {(vaultModalNotice || brokerConnectionMessage) && (
+                <div
+                  className={`p-2.5 rounded-lg border text-[10px] leading-relaxed break-words ${
+                    vaultModalNotice?.type === 'error'
+                      ? 'bg-red-950/60 border-red-500/60 text-red-200'
+                      : vaultModalNotice?.type === 'success'
+                        ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                        : 'bg-cyan-950/45 border-cyan-500/45 text-cyan-100'
+                  }`}
+                >
+                  {vaultModalNotice?.text || brokerConnectionMessage}
+                </div>
+              )}
+
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
+                  disabled={isTestingBrokerConnection}
                   onClick={handleTestBrokerConnection}
-                  className="px-3 py-2 rounded-lg bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold uppercase"
+                  className="px-3 py-2 rounded-lg bg-cyan-950/60 hover:bg-cyan-900/70 disabled:opacity-50 disabled:cursor-not-allowed border border-cyan-500/40 text-cyan-300 text-[10px] font-bold uppercase flex items-center gap-1.5"
                 >
-                  Test Connection
+                  {isTestingBrokerConnection ? (
+                    <>
+                      <RefreshCw size={12} className="animate-spin text-cyan-300" />
+                      Testing...
+                    </>
+                  ) : (
+                    'Test Connection'
+                  )}
                 </button>
 
                 <button
                   type="button"
+                  disabled={isTestingBrokerConnection}
                   onClick={handleClearBrokerProfile}
-                  className="px-3 py-2 rounded-lg bg-red-950/60 hover:bg-red-900/70 border border-red-500/40 text-red-300 text-[10px] font-bold uppercase"
+                  className="px-3 py-2 rounded-lg bg-red-950/60 hover:bg-red-900/70 disabled:opacity-50 border border-red-500/40 text-red-300 text-[10px] font-bold uppercase"
                 >
                   Clear Profile
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setShowSettingsModal(false)}
-                  className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-400 text-[10px] font-bold uppercase"
+                  disabled={isTestingBrokerConnection}
+                  onClick={handleCancelSettingsModal}
+                  className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-zinc-400 text-[10px] font-bold uppercase"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black text-[10px] font-black uppercase tracking-widest shadow-[0_0_15px_rgba(34,211,238,0.4)] flex items-center gap-1.5"
+                  disabled={isTestingBrokerConnection}
+                  className="px-5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-black text-[10px] font-black uppercase tracking-widest shadow-[0_0_15px_rgba(34,211,238,0.4)] flex items-center gap-1.5"
                 >
                   <CheckCircle2 size={13} /> Save Vault
                 </button>
@@ -5606,7 +5907,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
               <div className="p-2.5 rounded-lg bg-black border border-cyan-500/30 space-y-2">
                 <div className="text-[9px] font-black uppercase tracking-wider text-cyan-400">
-                  Isolated Altcoin Risk Pool &amp; Multi-Stage Exit Controls (v1.2.0)
+                  Isolated Altcoin Risk Pool &amp; Multi-Stage Exit Controls (v1.2.1)
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>

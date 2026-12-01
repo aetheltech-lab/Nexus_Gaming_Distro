@@ -2250,6 +2250,205 @@ class ArgusPositionAndExitRegressionTests(unittest.TestCase):
                 else:
                     os.environ["ARGUS_STATE_DIR"] = prev_dir
 
+    def test_v1_2_1_mt5_empty_credentials_never_call_bare_initialize(self):
+        import types
+        from unittest import mock
+
+        init_calls = []
+
+        fake_mt5 = types.ModuleType("MetaTrader5")
+        fake_mt5.initialize = lambda *args, **kwargs: init_calls.append((args, kwargs)) or True
+        fake_mt5.shutdown = lambda: None
+        fake_mt5.terminal_info = lambda: None
+
+        saved_session = dict(engine._ACTIVE_MT5_SESSION_CREDS)
+        engine._MT5_RATES_CACHE.clear()
+        try:
+            engine._ACTIVE_MT5_SESSION_CREDS.clear()
+            with (
+                mock.patch.dict(sys.modules, {"MetaTrader5": fake_mt5}),
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "ARGUS_BROKER": "ROBOFOREX_MT5",
+                        "MT5_LOGIN": "",
+                        "MT5_PASSWORD": "",
+                        "MT5_SERVER": "",
+                    },
+                    clear=False,
+                ),
+            ):
+                res_robo = engine._mt5_fetch_live_rates_and_tick(
+                    "EUR/USD", interval="15m", count=50, _allow_in_unittest=True
+                )
+                self.assertEqual(res_robo, ([], 0.0, 0.0, 0.0))
+                self.assertEqual(init_calls, [])
+
+            with (
+                mock.patch.dict(sys.modules, {"MetaTrader5": fake_mt5}),
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "ARGUS_BROKER": "VANTAGE_MT5",
+                        "MT5_LOGIN": "",
+                        "MT5_PASSWORD": "",
+                        "MT5_SERVER": "",
+                    },
+                    clear=False,
+                ),
+            ):
+                res_vantage = engine._mt5_fetch_live_rates_and_tick(
+                    "XAU/USD", interval="5m", count=50, _allow_in_unittest=True
+                )
+                self.assertEqual(res_vantage, ([], 0.0, 0.0, 0.0))
+                self.assertEqual(init_calls, [])
+        finally:
+            engine._ACTIVE_MT5_SESSION_CREDS.clear()
+            engine._ACTIVE_MT5_SESSION_CREDS.update(saved_session)
+
+    def test_v1_2_1_vantage_mt5_labels_and_messages_never_leak_roboforex(self):
+        vantage_meta = engine.MT5_BROKER_REGISTRY["VANTAGE_MT5"]
+        self.assertEqual(vantage_meta["label"], "Vantage Markets MT5")
+        self.assertNotIn("roboforex", vantage_meta["label"].lower())
+
+        with self.assertRaises(RuntimeError) as ctx_missing:
+            engine.mt5_connect_and_inspect(
+                {"login": "", "password": "", "server": ""},
+                account_mode="PAPER",
+                broker="VANTAGE_MT5",
+            )
+        self.assertIn("Vantage Markets MT5", str(ctx_missing.exception))
+        self.assertNotIn("roboforex", str(ctx_missing.exception).lower())
+
+        state = {
+            "balance_usd": 10000.0,
+            "weekly_net_profit_usd": 0.0,
+            "wins": 0,
+            "losses": 0,
+            "active_positions": [],
+            "ledger": [],
+            "cooldown_until_by_symbol": {},
+        }
+        from unittest import mock
+
+        with (
+            mock.patch.dict(os.environ, {"ARGUS_BROKER": "VANTAGE_MT5"}, clear=False),
+            mock.patch.object(
+                engine,
+                "mt5_execute_market_order",
+                return_value=({"ticket": 88421, "price": 2650.25}, None),
+            ),
+        ):
+            ok, msg = engine.execute_trade_entry(
+                state,
+                {
+                    "symbol": "XAU/USD",
+                    "signal": "BUY",
+                    "midPrice": 2650.0,
+                    "imbalancePct": 15.0,
+                    "cvdDelta": 120.0,
+                },
+                force_side="BUY",
+                mt5_creds={
+                    "login": "59396428",
+                    "password": "secret",
+                    "server": "VantageInternational-Demo",
+                },
+                manual_override=True,
+            )
+        self.assertTrue(ok)
+        self.assertIn("VANTAGE_MT5_ECN", msg)
+        self.assertNotIn("roboforex", msg.lower())
+        self.assertEqual(state["active_positions"][0]["venue"], "VANTAGE_MT5_ECN")
+
+    def test_v1_2_1_settle_high_water_mark_kraken_spot_mt5_and_alpaca_real(self):
+        import time
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old_state = engine.STATE_FILE
+            old_ledger = engine.ORDER_LEDGER_FILE
+            old_kr_meta = os.environ.get("ARGUS_KRAKEN_META_FILE")
+            old_alp_meta = os.environ.get("ARGUS_ALPACA_META_FILE")
+            old_mt5_meta = os.environ.get("ARGUS_MT5_META_FILE")
+
+            engine.STATE_FILE = os.path.join(tmpdir, "state.json")
+            engine.ORDER_LEDGER_FILE = os.path.join(tmpdir, "ledger.sqlite3")
+            os.environ["ARGUS_KRAKEN_META_FILE"] = os.path.join(tmpdir, "kraken_meta.json")
+            os.environ["ARGUS_ALPACA_META_FILE"] = os.path.join(tmpdir, "alpaca_meta.json")
+            os.environ["ARGUS_MT5_META_FILE"] = os.path.join(tmpdir, "mt5_meta.json")
+            try:
+                # 1. Kraken Spot REAL HWM settlement + EUR 15% fee accounting
+                kr_meta = engine.load_kraken_runtime_meta()
+                kr_meta["quoteCurrency"] = "EUR"
+                kr_meta["closedLedger"] = [
+                    {
+                        "id": "KRK-1",
+                        "record_type": "CLOSED_POSITION",
+                        "symbol": "BTC/USD",
+                        "pl_usd": 200.00,
+                        "closed_epoch": time.time() - 60,
+                    }
+                ]
+                engine.save_kraken_runtime_meta(kr_meta)
+
+                with mock.patch.object(
+                    engine,
+                    "verify_kraken_trade_only_key",
+                    return_value={
+                        "verifiedTradeOnly": True,
+                        "withdrawPermissionDisabled": True,
+                        "balances": {"ZEUR": "1200.00"},
+                        "openOrders": {},
+                    },
+                ):
+                    pre_snap = engine.kraken_connect_and_inspect(
+                        {"apiKey": "KRKKEY1234", "secretKey": "c2VjcmV0", "quoteCurrency": "EUR"},
+                        account_mode="REAL",
+                    )
+                    self.assertEqual(pre_snap["account"]["billableProfitUsd"], 200.00)
+                    self.assertEqual(pre_snap["account"]["platformFee15Eur"], 30.00)
+
+                    kr_settle = engine.settle_high_water_mark("KRAKEN_SPOT", "REAL", 200.00)
+                    self.assertTrue(kr_settle["success"])
+                    self.assertEqual(kr_settle["broker"], "KRAKEN_SPOT")
+                    self.assertEqual(kr_settle["settledHighWaterMark"], 200.00)
+
+                    # Lower subsequent profit never regresses Kraken HWM
+                    kr_no_regress = engine.settle_high_water_mark("KRAKEN_SPOT", "REAL", 95.00)
+                    self.assertEqual(kr_no_regress["settledHighWaterMark"], 200.00)
+
+                    post_snap = engine.kraken_connect_and_inspect(
+                        {"apiKey": "KRKKEY1234", "secretKey": "c2VjcmV0", "quoteCurrency": "EUR"},
+                        account_mode="REAL",
+                    )
+                    self.assertEqual(post_snap["account"]["settledHighWaterMark"], 200.00)
+                    self.assertEqual(post_snap["account"]["billableProfitUsd"], 0.0)
+                    self.assertEqual(post_snap["account"]["platformFee15Eur"], 0.0)
+
+                # 2. MT5 REAL HWM settlement
+                mt5_settle = engine.settle_high_water_mark("VANTAGE_MT5", "REAL", 450.50)
+                self.assertTrue(mt5_settle["success"])
+                self.assertEqual(mt5_settle["settledHighWaterMark"], 450.50)
+
+                # 3. Alpaca REAL HWM settlement
+                alp_settle = engine.settle_high_water_mark("ALPACA", "REAL", 520.00)
+                self.assertTrue(alp_settle["success"])
+                self.assertEqual(alp_settle["settledHighWaterMark"], 520.00)
+                self.assertEqual(alp_settle["settledHighWaterMarkUsd"], "520.00")
+            finally:
+                engine.STATE_FILE = old_state
+                engine.ORDER_LEDGER_FILE = old_ledger
+                for env_k, prev_v in (
+                    ("ARGUS_KRAKEN_META_FILE", old_kr_meta),
+                    ("ARGUS_ALPACA_META_FILE", old_alp_meta),
+                    ("ARGUS_MT5_META_FILE", old_mt5_meta),
+                ):
+                    if prev_v is None:
+                        os.environ.pop(env_k, None)
+                    else:
+                        os.environ[env_k] = prev_v
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

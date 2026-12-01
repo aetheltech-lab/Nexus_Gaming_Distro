@@ -58,7 +58,8 @@ class NexusArgusPackagingTests(unittest.TestCase):
         self.assertIn('project_root / "python_engines" / "argus_mt5_bridge.py"', source)
         self.assertIn("COLLECT(", source)
         self.assertIn("exclude_binaries=True", source)
-        self.assertNotIn(r"C:\Projects\Argus_Command", source)
+        legacy_standalone_dir = "C:\\Projects\\Argus" + "_Command"
+        self.assertNotIn(legacy_standalone_dir, source)
 
     def test_spec_directory_resolution_points_to_project_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:
