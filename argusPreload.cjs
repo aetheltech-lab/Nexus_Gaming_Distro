@@ -33,6 +33,18 @@ const ALLOWED_STRATEGY_PRESETS = new Set([
   'CUSTOM_MANUAL'
 ]);
 
+const ALLOWED_TRADE_DIRECTIONS = new Set([
+  'BOTH',
+  'BUY_ONLY',
+  'SELL_ONLY'
+]);
+
+const ALLOWED_SIZING_MODES = new Set([
+  'RISK_PCT_EQUITY',
+  'FIXED_CURRENCY_RISK',
+  'FIXED_LOT'
+]);
+
 const ALLOWED_GUARD_PRESETS = new Set([
   'CUSTOM_OFF',
   'CUSTOM',
@@ -128,6 +140,14 @@ function sanitizePineConfig(rawPine) {
   const preset = ALLOWED_STRATEGY_PRESETS.has(rawPine.strategyPreset)
     ? rawPine.strategyPreset
     : 'APEX_5M_HYBRID';
+  const tradeDirection = ALLOWED_TRADE_DIRECTIONS.has(rawPine.tradeDirection)
+    ? rawPine.tradeDirection
+    : 'BOTH';
+  const sizingMode = ALLOWED_SIZING_MODES.has(rawPine.sizingMode)
+    ? rawPine.sizingMode
+    : 'RISK_PCT_EQUITY';
+  const emaFast = Math.round(num(rawPine.emaFast, 9, 2, 100));
+  const emaSlow = Math.max(emaFast + 1, Math.round(num(rawPine.emaSlow, 21, 5, 200)));
   const rawAllowed = Array.isArray(rawPine.allowedAssets)
     ? rawPine.allowedAssets
     : [];
@@ -142,14 +162,20 @@ function sanitizePineConfig(rawPine) {
   return {
     enabled: Boolean(rawPine.enabled),
     strategyPreset: preset,
-    emaFast: Math.round(num(rawPine.emaFast, 9, 2, 100)),
-    emaSlow: Math.round(num(rawPine.emaSlow, 21, 5, 200)),
+    tradeDirection,
+    sizingMode,
+    fixedRiskCurrency: Number(num(rawPine.fixedRiskCurrency, 50.0, 1.0, 100000.0).toFixed(2)),
+    emaFast,
+    emaSlow,
     rsiLength: Math.round(num(rawPine.rsiLength, 14, 2, 50)),
-    rsiBuyMax: num(rawPine.rsiBuyMax, 64.0, 30.0, 90.0),
-    rsiSellMin: num(rawPine.rsiSellMin, 38.0, 10.0, 70.0),
+    rsiBuyMax: num(rawPine.rsiBuyMax, 65.0, 10.0, 95.0),
+    rsiSellMin: num(rawPine.rsiSellMin, 35.0, 5.0, 90.0),
     stopLossPct: num(rawPine.stopLossPct, 0.70, 0.15, 10.0),
     takeProfitPct: num(rawPine.takeProfitPct, 1.50, 0.25, 25.0),
     minConviction: num(rawPine.minConviction, 60.0, 30.0, 98.0),
+    trailingEnabled: Boolean(rawPine.trailingEnabled),
+    trailingActivationR: Number(num(rawPine.trailingActivationR, 1.0, 0.25, 5.0).toFixed(2)),
+    trailingDistancePct: Number(num(rawPine.trailingDistancePct, 0.40, 0.05, 5.0).toFixed(2)),
     manualLotSize: num(rawPine.manualLotSize, 0.10, 0.01, 100.0),
     riskPctPerTrade: sanitizeRiskPct(rawPine.riskPctPerTrade ?? 1.0),
     chopFilter: rawPine.chopFilter !== false,
@@ -237,25 +263,56 @@ const argusApi = {
     const weeklyProfitUsd = Number.isFinite(Number(payload.weeklyProfitUsd))
       ? Math.max(0, Number(payload.weeklyProfitUsd))
       : 0;
+    const realizedProfitUsd = Number.isFinite(Number(payload.realizedProfitUsd))
+      ? Math.max(0, Number(payload.realizedProfitUsd))
+      : weeklyProfitUsd;
     const feeCentsEur = Number.isFinite(Number(payload.feeCentsEur))
       ? Math.max(0, Math.round(Number(payload.feeCentsEur)))
       : 0;
+    const rawAcctHash =
+      typeof payload.clientAccountHash === 'string'
+        ? payload.clientAccountHash.trim().toLowerCase()
+        : '';
+    const clientAccountHash = /^[a-f0-9]{64}$/.test(rawAcctHash) ? rawAcctHash : '';
+    const accountCurrency =
+      String(payload.accountCurrency || 'USD').trim().toUpperCase() === 'EUR' ? 'EUR' : 'USD';
 
     return ipcRenderer.invoke('argus-create-checkout-session', {
       clientEmail,
       weeklyProfitUsd,
-      feeCentsEur
+      realizedProfitUsd,
+      feeCentsEur,
+      clientAccountHash,
+      accountCurrency
     });
   },
 
-  checkLicenseStatus(clientEmail) {
+  checkLicenseStatus(emailOrInput) {
+    const isObj = emailOrInput && typeof emailOrInput === 'object';
+    const rawEmail = isObj ? emailOrInput.clientEmail : emailOrInput;
     const cleanEmail =
-      typeof clientEmail === 'string'
-        ? clientEmail.trim().toLowerCase().slice(0, 160)
+      typeof rawEmail === 'string'
+        ? rawEmail.trim().toLowerCase().slice(0, 160)
         : '';
+    const rawAcctHash =
+      isObj && typeof emailOrInput.clientAccountHash === 'string'
+        ? emailOrInput.clientAccountHash.trim().toLowerCase()
+        : '';
+    const clientAccountHash = /^[a-f0-9]{64}$/.test(rawAcctHash) ? rawAcctHash : '';
+    const realizedProfitUsd =
+      isObj && Number.isFinite(Number(emailOrInput.realizedProfitUsd))
+        ? Math.max(0, Number(emailOrInput.realizedProfitUsd))
+        : 0;
+    const accountCurrency =
+      isObj && String(emailOrInput.accountCurrency || 'USD').trim().toUpperCase() === 'EUR'
+        ? 'EUR'
+        : 'USD';
 
     return ipcRenderer.invoke('argus-check-license-status', {
-      clientEmail: cleanEmail
+      clientEmail: cleanEmail,
+      clientAccountHash,
+      realizedProfitUsd,
+      accountCurrency
     });
   },
 
@@ -381,7 +438,9 @@ const argusApi = {
         accountMode: sanitizeAccountMode(accountMode),
         reinvestMode: sanitizeReinvestMode(capitalConfig?.reinvestMode),
         customCapUsd: sanitizeCustomCapUsd(capitalConfig?.customCapUsd),
-        riskPct: sanitizeRiskPct(capitalConfig?.riskPct ?? capitalConfig?.pineConfig?.riskPctPerTrade ?? 1.0)
+        fixedLotSize: sanitizeFixedLotSize(capitalConfig?.fixedLotSize),
+        riskPct: sanitizeRiskPct(capitalConfig?.riskPct ?? capitalConfig?.pineConfig?.riskPctPerTrade ?? 1.0),
+        pineConfig: sanitizePineConfig(capitalConfig?.pineConfig)
       }
     );
   },
@@ -397,14 +456,15 @@ const argusApi = {
     );
   },
 
-  getMt5State(symbol, accountMode, broker) {
+  getMt5State(symbol, accountMode, broker, capitalConfig = {}) {
     return ipcRenderer.invoke(
       'argus-test-broker-connection',
       {
         action: 'GET_MT5_STATE',
         broker: ALLOWED_BROKERS.has(broker) ? broker : undefined,
         accountMode: sanitizeAccountMode(accountMode),
-        symbol: sanitizeSymbol(symbol)
+        symbol: sanitizeSymbol(symbol),
+        pineConfig: sanitizePineConfig(capitalConfig?.pineConfig)
       }
     );
   },
@@ -426,14 +486,15 @@ const argusApi = {
     );
   },
 
-  getKrakenSpotState(symbol, accountMode) {
+  getKrakenSpotState(symbol, accountMode, capitalConfig = {}) {
     return ipcRenderer.invoke(
       'argus-test-broker-connection',
       {
         action: 'GET_KRAKEN_SPOT_STATE',
         broker: 'KRAKEN_SPOT',
         accountMode: sanitizeAccountMode(accountMode),
-        symbol: sanitizeSymbol(symbol)
+        symbol: sanitizeSymbol(symbol),
+        pineConfig: sanitizePineConfig(capitalConfig?.pineConfig)
       }
     );
   },
@@ -461,6 +522,7 @@ const argusApi = {
     const months = Number.isFinite(rawMonths) && rawMonths >= 1
       ? Math.min(12, Math.max(1, Math.round(rawMonths)))
       : 6;
+    const cleanPine = sanitizePineConfig(payload.pineConfig);
     return ipcRenderer.invoke(
       'argus-test-broker-connection',
       {
@@ -469,8 +531,10 @@ const argusApi = {
         accountMode: sanitizeAccountMode(payload.accountMode) || 'PAPER',
         symbol: sanitizeSymbol(payload.symbol),
         months,
-        riskPct: sanitizeRiskPct(payload.riskPct ?? payload?.pineConfig?.riskPctPerTrade ?? 1.0),
-        pineConfig: sanitizePineConfig(payload.pineConfig)
+        reinvestMode: sanitizeReinvestMode(payload.reinvestMode),
+        fixedLotSize: sanitizeFixedLotSize(payload.fixedLotSize ?? cleanPine?.manualLotSize ?? 0.10),
+        riskPct: sanitizeRiskPct(payload.riskPct ?? cleanPine?.riskPctPerTrade ?? 1.0),
+        pineConfig: cleanPine
       }
     );
   },

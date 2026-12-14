@@ -1,12 +1,15 @@
 import importlib.util
+import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 _ENGINE_PATH = ROOT / "python_engines" / "argus_mt5_bridge.py"
@@ -889,39 +892,67 @@ class ArgusPositionAndExitRegressionTests(unittest.TestCase):
         self.assertTrue(chop_res["chopBlocked"])
         self.assertLess(chop_res["efficiencyRatio"], 0.24)
 
-        # 2. R-multiple reversal exit: tiny +0.20R gain on reversal does NOT market-close; it tightens SL instead
-        no_early_close = engine._argus_auto_exit_reason(
+        # 2. Sub-1R protection: +0.20R and +0.65R on reversal NEVER market-close or choke initial SL
+        for curr_px, peak_px in ((100.20, 100.25), (100.65, 100.70)):
+            no_early_close = engine._argus_auto_exit_reason(
+                100.0,
+                curr_px,
+                signal="SELL",
+                peak_bid=peak_px,
+                hold_seconds=300,
+                imbalance_pct=-18.0,
+                symbol="EUR/USD",
+                broker="VANTAGE_MT5",
+                side="BUY",
+                initial_sl_price=99.0,  # 1R = 1.00
+            )
+            self.assertIsNone(no_early_close)
+            unarmed = engine._compute_dynamic_trailing_brackets(
+                100.0,
+                curr_px,
+                peak_px,
+                broker="VANTAGE_MT5",
+                symbol="EUR/USD",
+                side="BUY",
+                signal="SELL",
+                imbalance_pct=-18.0,
+                initial_sl_price=99.0,
+            )
+            self.assertFalse(unarmed["trailingArmed"])
+            self.assertEqual(unarmed["stopPrice"], 99.0)
+
+        # 3. Stage 1 (+1.00R): Arms Breakeven + fee/spread buffer (100.14) without premature close
+        be_armed = engine._compute_dynamic_trailing_brackets(
             100.0,
-            100.20,
-            signal="SELL",
-            peak_bid=100.25,
-            hold_seconds=300,
-            imbalance_pct=-18.0,
-            symbol="EUR/USD",
-            broker="VANTAGE_MT5",
-            side="BUY",
-            initial_sl_price=99.0,  # 1R = 1.00, so +0.20 move = +0.20R (< 0.50R)
-        )
-        self.assertIsNone(no_early_close)
-        tightened = engine._compute_dynamic_trailing_brackets(
-            100.0,
-            100.20,
-            100.25,
+            101.00,
+            101.05,
             broker="VANTAGE_MT5",
             symbol="EUR/USD",
             side="BUY",
-            signal="SELL",
-            imbalance_pct=-18.0,
             initial_sl_price=99.0,
         )
-        self.assertGreater(tightened["stopPrice"], 100.0)
+        self.assertTrue(be_armed["trailingArmed"])
+        self.assertGreater(be_armed["stopPrice"], 100.0)
 
-        # 3. At +0.65R (>= 0.50R), reversal harvest triggers cleanly
+        # 4. Stage 2 (+1.35R+): Breathing trail follows peak with 0.55R gap (101.60 -> 101.05)
+        runner_trail = engine._compute_dynamic_trailing_brackets(
+            100.0,
+            101.50,
+            101.60,
+            broker="VANTAGE_MT5",
+            symbol="EUR/USD",
+            side="BUY",
+            initial_sl_price=99.0,
+        )
+        self.assertTrue(runner_trail["trailingArmed"])
+        self.assertAlmostEqual(runner_trail["stopPrice"], 101.05, places=2)
+
+        # 5. At >= +1.10R with >= 0.30R pullback on reversal, reversal harvest locks gains cleanly
         harvest_ok = engine._argus_auto_exit_reason(
             100.0,
-            100.65,
+            101.15,
             signal="SELL",
-            peak_bid=100.70,
+            peak_bid=101.55,
             hold_seconds=300,
             imbalance_pct=-18.0,
             symbol="EUR/USD",
@@ -2464,6 +2495,833 @@ class ArgusPositionAndExitRegressionTests(unittest.TestCase):
                         os.environ.pop(env_k, None)
                     else:
                         os.environ[env_k] = prev_v
+
+
+class ArgusV840StrategyStudioAndBacktesterTests(unittest.TestCase):
+    """v8.4.0 pre-release regression tests for Strategy Studio, Unified Sizing, 4-Bucket Exits, Symmetric BUY/SELL, and Chart Overlay Decoupling."""
+
+    @staticmethod
+    def _build_trend_bars(start_px=2000.0, count=140, step_pct=0.0012, spread_pts=18):
+        base_ts = 1704067200000  # 2024-01-01T00:00:00Z
+        bars = []
+        px = float(start_px)
+        for i in range(count):
+            open_px = px
+            # Alternating 2-bar staircase (RS ~ 1.82 -> RSI ~ 64.5 up / ~35.5 down)
+            drift = (step_pct if (i % 2 == 0) else (-step_pct * 0.55))
+            close_px = max(1.0, open_px * (1.0 + drift))
+            high_px = max(open_px, close_px) * 1.0015
+            low_px = min(open_px, close_px) * 0.9985
+            bars.append([
+                base_ts + (i * 300000),
+                f"{open_px:.4f}",
+                f"{high_px:.4f}",
+                f"{low_px:.4f}",
+                f"{close_px:.4f}",
+                "1500",
+                spread_pts,
+            ])
+            px = close_px
+        return bars
+
+    def test_v8_4_0_fixed_currency_risk_and_risk_pct_sizing_no_silent_fixed_lot_override(self):
+        old_reinvest = os.environ.get("ARGUS_REINVEST_MODE")
+        old_fixed_lot = os.environ.get("ARGUS_FIXED_LOT_SIZE")
+        try:
+            # Simulate stale FIXED_LOT env to prove CUSTOM_MANUAL sizingMode is never hijacked
+            os.environ["ARGUS_REINVEST_MODE"] = "FIXED_LOT"
+            os.environ["ARGUS_FIXED_LOT_SIZE"] = "0.50"
+
+            bars = self._build_trend_bars(start_px=2000.0, count=200, step_pct=0.0035, spread_pts=15)
+            pine_fixed_ccy = {
+                "enabled": True,
+                "strategyPreset": "CUSTOM_MANUAL",
+                "tradeDirection": "BUY_ONLY",
+                "sizingMode": "FIXED_CURRENCY_RISK",
+                "fixedRiskCurrency": 50.0,
+                "manualLotSize": 0.50,
+                "riskPctPerTrade": 1.0,
+                "emaFast": 5,
+                "emaSlow": 15,
+                "rsiLength": 14,
+                "rsiBuyMax": 85.0,
+                "rsiSellMin": 20.0,
+                "minConviction": 35.0,
+                "stopLossPct": 0.60,
+                "takeProfitPct": 1.20,
+                "trailingEnabled": False,
+                "chopFilter": False,
+            }
+            res_ccy = engine.run_strategy_backtest(
+                symbol="XAU/USD",
+                strategy_preset="CUSTOM_MANUAL",
+                broker="ROBOFOREX_MT5",
+                klines_override=bars,
+                pine_config_override=pine_fixed_ccy,
+            )
+            self.assertTrue(res_ccy["success"])
+            self.assertEqual(res_ccy["sizingModeUsed"], "FIXED_CURRENCY_RISK")
+            self.assertEqual(res_ccy["fixedRiskCurrencyUsed"], 50.0)
+            self.assertFalse(res_ccy["trailingEnabled"])
+            self.assertGreaterEqual(res_ccy["totalTrades"], 1)
+
+            first_trade = res_ccy["allTrades"][0]
+            self.assertIn("risk_amount", first_trade)
+            self.assertIn("pnl_currency", first_trade)
+            self.assertIn("r_multiple", first_trade)
+            self.assertIn("exit_reason", first_trade)
+            # 0.50 lot of XAU/USD (100 oz = 50 oz) with 0.60% SL at $2000 would be ~$600 risk!
+            # Fixed $50 risk must size around ~0.04 lots (~$48-$50 risk), NEVER $600.
+            self.assertLessEqual(first_trade["risk_amount"], 62.5)
+            self.assertGreaterEqual(first_trade["risk_amount"], 20.0)
+
+            # Verify RISK_PCT_EQUITY keeps 1R proportional to 1% of $10,000 equity (~$100)
+            pine_pct = {
+                **pine_fixed_ccy,
+                "sizingMode": "RISK_PCT_EQUITY",
+                "riskPctPerTrade": 1.0,
+            }
+            res_pct = engine.run_strategy_backtest(
+                symbol="XAU/USD",
+                strategy_preset="CUSTOM_MANUAL",
+                broker="ROBOFOREX_MT5",
+                klines_override=bars,
+                pine_config_override=pine_pct,
+            )
+            self.assertTrue(res_pct["success"])
+            self.assertEqual(res_pct["sizingModeUsed"], "RISK_PCT_EQUITY")
+            self.assertGreaterEqual(res_pct["totalTrades"], 1)
+            pct_trade = res_pct["allTrades"][0]
+            self.assertLessEqual(pct_trade["risk_amount"], 125.0)
+            self.assertGreater(pct_trade["risk_amount"], first_trade["risk_amount"])
+        finally:
+            if old_reinvest is None:
+                os.environ.pop("ARGUS_REINVEST_MODE", None)
+            else:
+                os.environ["ARGUS_REINVEST_MODE"] = old_reinvest
+            if old_fixed_lot is None:
+                os.environ.pop("ARGUS_FIXED_LOT_SIZE", None)
+            else:
+                os.environ["ARGUS_FIXED_LOT_SIZE"] = old_fixed_lot
+
+    def test_v8_4_0_exit_classification_trailing_toggle_and_provenance_cost_audit(self):
+        # 1. Direct 4-bucket classification assertions
+        self.assertEqual(engine.classify_backtest_exit("TAKE_PROFIT_TARGET", 1.85), "TP")
+        self.assertEqual(engine.classify_backtest_exit("GAP_TAKE_PROFIT", 2.10), "TP")
+        self.assertEqual(engine.classify_backtest_exit("TRAILING_STOP_HIT", 0.55), "TRAIL")
+        self.assertEqual(engine.classify_backtest_exit("TRAILING_STOP_HIT", 0.04), "BE")
+        self.assertEqual(engine.classify_backtest_exit("TRAILING_STOP_HIT", -0.06), "BE")
+        self.assertEqual(engine.classify_backtest_exit("INITIAL_STOP_LOSS", -1.02), "SL")
+
+        # 2. Construct bars that rally modestly (+0.65%) then reverse (-1.4%):
+        #    - With trailing OFF and TP=2.5% / SL=0.8%, trade hits fixed SL (0 trailWins / 0 BE).
+        #    - With trailing ON (activate at 0.4R, trail 0.15%), trailing stop locks before full SL.
+        base_ts = 1704067200000
+        bars = []
+        px = 100.0
+        for i in range(130):
+            if i < 70:
+                drift = 0.0012 if (i % 3 != 1) else -0.0004
+            elif i < 76:
+                drift = 0.0010
+            elif i < 92:
+                drift = -0.0022
+            else:
+                drift = 0.0002
+            o_px = px
+            c_px = max(10.0, o_px * (1.0 + drift))
+            h_px = max(o_px, c_px) * 1.0008
+            l_px = min(o_px, c_px) * 0.9992
+            bars.append([
+                base_ts + (i * 300000),
+                f"{o_px:.4f}",
+                f"{h_px:.4f}",
+                f"{l_px:.4f}",
+                f"{c_px:.4f}",
+                "1200",
+                12,
+            ])
+            px = c_px
+
+        base_cfg = {
+            "enabled": True,
+            "strategyPreset": "CUSTOM_MANUAL",
+            "tradeDirection": "BUY_ONLY",
+            "sizingMode": "RISK_PCT_EQUITY",
+            "riskPctPerTrade": 1.0,
+            "emaFast": 5,
+            "emaSlow": 14,
+            "rsiLength": 14,
+            "rsiBuyMax": 85.0,
+            "rsiSellMin": 20.0,
+            "minConviction": 35.0,
+            "stopLossPct": 0.80,
+            "takeProfitPct": 2.50,
+            "chopFilter": False,
+        }
+        res_off = engine.run_strategy_backtest(
+            symbol="BTC/USD",
+            strategy_preset="CUSTOM_MANUAL",
+            broker="ROBOFOREX_MT5",
+            klines_override=bars,
+            pine_config_override={**base_cfg, "trailingEnabled": False},
+        )
+        res_on = engine.run_strategy_backtest(
+            symbol="BTC/USD",
+            strategy_preset="CUSTOM_MANUAL",
+            broker="ROBOFOREX_MT5",
+            klines_override=bars,
+            pine_config_override={
+                **base_cfg,
+                "trailingEnabled": True,
+                "trailingActivationR": 0.25,
+                "trailingDistancePct": 0.12,
+            },
+        )
+        self.assertTrue(res_off["success"])
+        self.assertTrue(res_on["success"])
+        self.assertTrue(res_off["isSyntheticFallback"])
+        self.assertIn("SYNTHETIC", res_off["historySource"])
+        self.assertGreater(res_off["avgSpreadPoints"], 0)
+        self.assertGreater(res_off["avgSpreadBps"], 0)
+        self.assertTrue(bool(res_off["commissionModel"]))
+        self.assertEqual(res_off["trailWins"], 0)
+        self.assertEqual(
+            res_off["totalTrades"],
+            res_off["tpWins"] + res_off["trailWins"] + res_off["breakevenCount"] + res_off["slLosses"],
+        )
+        self.assertEqual(
+            res_on["totalTrades"],
+            res_on["tpWins"] + res_on["trailWins"] + res_on["breakevenCount"] + res_on["slLosses"],
+        )
+        # Strict accounting: breakeven scratches are NEVER counted inside wins
+        self.assertEqual(res_on["wins"], res_on["tpWins"] + res_on["trailWins"])
+        self.assertNotEqual(res_off["netReturnR"], res_on["netReturnR"])
+
+    def test_v8_4_0_symmetric_buy_sell_custom_manual_and_rsi_bounds(self):
+        up_bars = self._build_trend_bars(start_px=100.0, count=80, step_pct=0.0020)
+        down_bars = self._build_trend_bars(start_px=100.0, count=80, step_pct=-0.0020)
+        up_closes = [float(r[4]) for r in up_bars]
+        down_closes = [float(r[4]) for r in down_bars]
+
+        # Uptrend checks
+        eval_up_both = engine.evaluate_custom_manual_strategy(
+            up_closes,
+            {"tradeDirection": "BOTH", "emaFast": 6, "emaSlow": 18, "rsiBuyMax": 80.0, "rsiSellMin": 30.0, "chopFilter": False},
+            conviction_score=75.0,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(eval_up_both["signal"], "BUY")
+
+        eval_up_sell_only = engine.evaluate_custom_manual_strategy(
+            up_closes,
+            {"tradeDirection": "SELL_ONLY", "emaFast": 6, "emaSlow": 18, "rsiBuyMax": 80.0, "rsiSellMin": 30.0, "chopFilter": False},
+            conviction_score=75.0,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(eval_up_sell_only["signal"], "WAIT")
+
+        eval_up_rsi_blocked = engine.evaluate_custom_manual_strategy(
+            up_closes,
+            {"tradeDirection": "BUY_ONLY", "emaFast": 6, "emaSlow": 18, "rsiBuyMax": 50.0, "rsiSellMin": 30.0, "chopFilter": False},
+            conviction_score=75.0,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(eval_up_rsi_blocked["signal"], "WAIT")
+
+        # Downtrend symmetric SELL checks
+        eval_dn_both = engine.evaluate_custom_manual_strategy(
+            down_closes,
+            {"tradeDirection": "BOTH", "emaFast": 6, "emaSlow": 18, "rsiBuyMax": 70.0, "rsiSellMin": 20.0, "chopFilter": False},
+            conviction_score=75.0,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(eval_dn_both["signal"], "SELL")
+
+        eval_dn_buy_only = engine.evaluate_custom_manual_strategy(
+            down_closes,
+            {"tradeDirection": "BUY_ONLY", "emaFast": 6, "emaSlow": 18, "rsiBuyMax": 70.0, "rsiSellMin": 20.0, "chopFilter": False},
+            conviction_score=75.0,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(eval_dn_buy_only["signal"], "WAIT")
+
+        eval_dn_rsi_blocked = engine.evaluate_custom_manual_strategy(
+            down_closes,
+            {"tradeDirection": "SELL_ONLY", "emaFast": 6, "emaSlow": 18, "rsiBuyMax": 70.0, "rsiSellMin": 50.0, "chopFilter": False},
+            conviction_score=75.0,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(eval_dn_rsi_blocked["signal"], "WAIT")
+
+        # Out-of-range RSI bounds clamping (10-95 for BUY ceiling, 5-90 for SELL floor)
+        eval_clamped = engine.evaluate_custom_manual_strategy(
+            up_closes,
+            {"tradeDirection": "BOTH", "rsiBuyMax": 999.0, "rsiSellMin": -25.0, "chopFilter": False},
+            conviction_score=75.0,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(eval_clamped["rsiBuyMax"], 95.0)
+        self.assertEqual(eval_clamped["rsiSellMin"], 5.0)
+
+    def test_v8_4_0_chart_visual_overlays_decoupled_from_execution_and_backtester(self):
+        bars = self._build_trend_bars(start_px=150.0, count=150, step_pct=0.0016, spread_pts=10)
+        closes = [float(r[4]) for r in bars]
+
+        clean_pine = {
+            "enabled": True,
+            "strategyPreset": "CUSTOM_MANUAL",
+            "tradeDirection": "BOTH",
+            "sizingMode": "FIXED_CURRENCY_RISK",
+            "fixedRiskCurrency": 40.0,
+            "emaFast": 7,
+            "emaSlow": 19,
+            "rsiLength": 14,
+            "rsiBuyMax": 78.0,
+            "rsiSellMin": 25.0,
+            "minConviction": 40.0,
+            "stopLossPct": 0.70,
+            "takeProfitPct": 1.40,
+            "trailingEnabled": False,
+            "chopFilter": False,
+        }
+        noisy_overlay_pine = {
+            **clean_pine,
+            "chartVisualOverlays": ["RSI", "EMA", "MACD", "BB", "VWAP", "ICHIMOKU", "STOCH"],
+            "tvIndicators": ["MACD", "ICHIMOKU"],
+            "scriptText": "//@version=5\nstrategy('ARBITRARY_IGNORED_TEXT')\nif (true)\n    strategy.entry('FAKE', strategy.short)",
+        }
+
+        live_a = engine.evaluate_custom_manual_strategy(closes, clean_pine, conviction_score=72.0, allow_chop_gate=False)
+        live_b = engine.evaluate_custom_manual_strategy(closes, noisy_overlay_pine, conviction_score=72.0, allow_chop_gate=False)
+        self.assertEqual(live_a, live_b)
+
+        bt_a = engine.run_strategy_backtest(
+            symbol="BTC/USD",
+            strategy_preset="CUSTOM_MANUAL",
+            broker="ROBOFOREX_MT5",
+            klines_override=bars,
+            pine_config_override=clean_pine,
+        )
+        bt_b = engine.run_strategy_backtest(
+            symbol="BTC/USD",
+            strategy_preset="CUSTOM_MANUAL",
+            broker="ROBOFOREX_MT5",
+            klines_override=bars,
+            pine_config_override=noisy_overlay_pine,
+        )
+        self.assertEqual(bt_a["totalTrades"], bt_b["totalTrades"])
+        self.assertEqual(bt_a["netReturnR"], bt_b["netReturnR"])
+        self.assertEqual(bt_a["netReturnCurrency"], bt_b["netReturnCurrency"])
+        self.assertEqual(bt_a["allTrades"], bt_b["allTrades"])
+
+    def test_v8_4_0_custom_manual_live_execution_never_falls_back_to_presets_1_to_4(self):
+        from decimal import Decimal
+
+        up_bars = self._build_trend_bars(start_px=100.0, count=90, step_pct=0.0020)
+        opens = [float(r[1]) for r in up_bars]
+        highs = [float(r[2]) for r in up_bars]
+        lows = [float(r[3]) for r in up_bars]
+        closes = [float(r[4]) for r in up_bars]
+        volumes = [float(r[5]) for r in up_bars]
+
+        custom_sell_only = {
+            "enabled": True,
+            "strategyPreset": "CUSTOM_MANUAL",
+            "tradeDirection": "SELL_ONLY",
+            "sizingMode": "FIXED_CURRENCY_RISK",
+            "fixedRiskCurrency": 45.0,
+            "emaFast": 6,
+            "emaSlow": 18,
+            "rsiLength": 14,
+            "rsiBuyMax": 80.0,
+            "rsiSellMin": 30.0,
+            "minConviction": 48.0,
+            "stopLossPct": 0.60,
+            "takeProfitPct": 1.40,
+            "trailingEnabled": False,
+            "chopFilter": False,
+        }
+        custom_buy_only = {
+            **custom_sell_only,
+            "tradeDirection": "BUY_ONLY",
+        }
+        preset1_cfg = {
+            **custom_buy_only,
+            "strategyPreset": "QUANT_V4_1H_15M",
+        }
+
+        # 1. Strategy fingerprint changes on preset or custom-rule mutation (invalidates 120s signal cache)
+        fp_sell = engine._get_pine_strategy_fingerprint(custom_sell_only)
+        fp_buy = engine._get_pine_strategy_fingerprint(custom_buy_only)
+        fp_p1 = engine._get_pine_strategy_fingerprint(preset1_cfg)
+        self.assertNotEqual(fp_sell, fp_buy)
+        self.assertNotEqual(fp_buy, fp_p1)
+
+        # 2. Execution profile honors CUSTOM_MANUAL across MT5, Kraken Spot & Alpaca (including altcoins)
+        with mock.patch.dict(os.environ, {"ARGUS_PINE_CONFIG": json.dumps(custom_buy_only)}):
+            self.assertEqual(engine.get_active_strategy_id(), "CUSTOM_MANUAL")
+            for brk, sym in (
+                ("ROBOFOREX_MT5", "BTC/USD"),
+                ("ROBOFOREX_MT5", "SOL/USD"),
+                ("ROBOFOREX_MT5", "XAU/USD"),
+                ("KRAKEN_SPOT", "SOL/USD"),
+                ("ALPACA", "BTC/USD"),
+            ):
+                prof = engine.get_broker_execution_profile(brk, sym)
+                self.assertEqual(prof["strategy"], "CUSTOM_MANUAL")
+                self.assertEqual(prof["stopLossPct"], Decimal("0.0060"))
+                self.assertEqual(prof["takeProfitPct"], Decimal("0.0140"))
+                self.assertFalse(prof["trailingEnabled"])
+
+        # Confirm Preset 1 ignores custom SL/TP sliders when QUANT_V4_1H_15M is active
+        with mock.patch.dict(os.environ, {"ARGUS_PINE_CONFIG": json.dumps(preset1_cfg)}):
+            self.assertEqual(engine.get_active_strategy_id(), "QUANT_V4_1H_15M")
+            p1_prof = engine.get_broker_execution_profile("ROBOFOREX_MT5", "BTC/USD")
+            self.assertNotEqual(p1_prof["strategy"], "CUSTOM_MANUAL")
+            self.assertEqual(p1_prof["strategy"], "ARGUS_QUANT_V3")
+            self.assertNotEqual(p1_prof["stopLossPct"], Decimal("0.0060"))
+
+        # 3. Live _enrich_with_5node_council_and_ml isolation:
+        #    Strong bullish Preset 1-4 L2/regime inputs MUST NOT trigger BUY when CUSTOM_MANUAL is SELL_ONLY,
+        #    and low Walk-Forward ML prob (0.15) MUST NOT veto BUY when CUSTOM_MANUAL is BUY_ONLY.
+        bullish_base_l2 = {
+            "symbol": "BTC/USD",
+            "midPrice": closes[-1],
+            "spreadPct": 0.02,
+            "imbalancePct": 28.0,
+            "cvdDelta": 125.0,
+            "takerBuyRatio": 0.72,
+            "signal": "BUY",
+            "convictionScore": 84.0,
+            "quantRegime": {
+                "bullishTrend": True,
+                "bearishTrend": False,
+                "rsi14": 58.0,
+                "rangePos24h": 0.55,
+                "extAboveEma9Pct": 0.10,
+                "roc3Pct": 0.25,
+                "atrPct": 0.45,
+            },
+        }
+        fake_ict = {
+            "smt_divergence": "BULLISH_SMT",
+            "liquidity_sweep": "BULLISH_SSL_SWEEP",
+            "fvg_state": "BULLISH_FVG",
+            "ict_smt_bonus": 10.0,
+            "paxg_gold_l2": None,
+        }
+        fake_weights = {"ta": 0.30, "ml": 0.30, "smt_ict": 0.20, "vol_bubble": 0.20}
+
+        with (
+            mock.patch.object(
+                engine,
+                "_get_cached_klines_for_symbol",
+                return_value=(opens, highs, lows, closes, volumes),
+            ),
+            mock.patch.object(
+                engine,
+                "_run_walk_forward_ml_klines",
+                return_value=(0.15, 0.56, 1.8),
+            ),
+            mock.patch.object(
+                engine,
+                "_detect_ict_smt_and_gold_triangulation",
+                return_value=fake_ict,
+            ),
+            mock.patch.object(
+                engine,
+                "_load_and_update_evolution_weights",
+                return_value=fake_weights,
+            ),
+        ):
+            with mock.patch.dict(os.environ, {"ARGUS_PINE_CONFIG": json.dumps(custom_sell_only)}):
+                enriched_sell_only = engine._enrich_with_5node_council_and_ml(
+                    "BTC/USD", dict(bullish_base_l2)
+                )
+                self.assertEqual(enriched_sell_only["signal"], "WAIT")
+                self.assertEqual(enriched_sell_only["strategy"], "CUSTOM_MANUAL")
+                self.assertEqual(enriched_sell_only["strategyId"], "CUSTOM_MANUAL")
+
+            with mock.patch.dict(os.environ, {"ARGUS_PINE_CONFIG": json.dumps(custom_buy_only)}):
+                enriched_buy_only = engine._enrich_with_5node_council_and_ml(
+                    "BTC/USD", dict(bullish_base_l2)
+                )
+                self.assertEqual(enriched_buy_only["signal"], "BUY")
+                self.assertEqual(enriched_buy_only["strategy"], "CUSTOM_MANUAL")
+                self.assertEqual(enriched_buy_only["strategyId"], "CUSTOM_MANUAL")
+                self.assertGreaterEqual(float(enriched_buy_only["convictionScore"]), 48.0)
+
+    def test_v8_4_0_strategy_id_stamped_across_positions_and_journals(self):
+        from types import SimpleNamespace
+
+        custom_cfg = {
+            "enabled": True,
+            "strategyPreset": "CUSTOM_MANUAL",
+            "tradeDirection": "BOTH",
+            "sizingMode": "FIXED_CURRENCY_RISK",
+            "fixedRiskCurrency": 30.0,
+            "stopLossPct": 1.00,
+            "takeProfitPct": 2.00,
+            "trailingEnabled": False,
+            "minConviction": 45.0,
+            "chopFilter": False,
+        }
+
+        # 1. LOCAL_SIMULATION: altcoin SOL/USD entry + exit under CUSTOM_MANUAL
+        sim_state = {
+            "balance_usd": 10000.0,
+            "weekly_net_profit_usd": 0.0,
+            "wins": 0,
+            "losses": 0,
+            "active_positions": [],
+            "ledger": [],
+            "cooldown_until_by_symbol": {},
+        }
+        l2_sol = {
+            "symbol": "SOL/USD",
+            "signal": "BUY",
+            "midPrice": 100.0,
+            "imbalancePct": 14.0,
+            "cvdDelta": 45.0,
+        }
+        with mock.patch.dict(os.environ, {"ARGUS_PINE_CONFIG": json.dumps(custom_cfg)}):
+            ok, _ = engine.execute_trade_entry(sim_state, l2_sol)
+            self.assertTrue(ok)
+            self.assertEqual(len(sim_state["active_positions"]), 1)
+            pos = sim_state["active_positions"][0]
+            self.assertEqual(pos["strategyId"], "CUSTOM_MANUAL")
+            self.assertEqual(pos["strategy_id"], "CUSTOM_MANUAL")
+            # $30 fixed 1R risk / 1.00% SL = $3,000 notional (NOT Preset 1's hardcoded $2,000)
+            self.assertEqual(pos["notional_usd"], 3000.0)
+            self.assertAlmostEqual(float(pos["stop_price"]), 99.0, places=2)
+            self.assertAlmostEqual(float(pos["target_price"]), 102.0, places=2)
+            self.assertEqual(sim_state["ledger"][0]["record_type"], "OPEN")
+            self.assertEqual(sim_state["ledger"][0]["strategyId"], "CUSTOM_MANUAL")
+
+            # At +1.2% ($101.20), Preset 1-4 altcoin multistage PARTIAL_TP must NOT fire under CUSTOM_MANUAL
+            pos["opened_epoch"] = time.time() - 300.0
+            engine.evaluate_and_update_positions(sim_state, "SOL/USD", 101.20, "BUY")
+            self.assertEqual(len(sim_state["active_positions"]), 1)
+            self.assertFalse(bool(sim_state["active_positions"][0].get("partial_tp_done")))
+            self.assertFalse(bool(sim_state["active_positions"][0].get("trailing_armed")))
+
+            # At +2.1% ($102.10), fixed TP closes position and preserves strategyId="CUSTOM_MANUAL"
+            engine.evaluate_and_update_positions(sim_state, "SOL/USD", 102.10, "BUY")
+            self.assertEqual(len(sim_state["active_positions"]), 0)
+            closed_sim = sim_state["ledger"][0]
+            self.assertEqual(closed_sim["record_type"], "CLOSED_POSITION")
+            self.assertEqual(closed_sim["strategyId"], "CUSTOM_MANUAL")
+            self.assertEqual(closed_sim["close_reason"], "TAKE_PROFIT")
+
+        # 2. MT5 Deal Ledger Pairing: comment="ARGUS:<strategyId>" + ticketStrategyMap fallback
+        now_dt = datetime(2026, 11, 20, 16, 0, tzinfo=timezone.utc)
+        t0 = int(now_dt.timestamp()) - 600
+        t1 = int(now_dt.timestamp()) - 120
+        mt5_deals = [
+            SimpleNamespace(
+                ticket=9001,
+                position_id=701,
+                magic=202604,
+                entry=0,
+                type=0,
+                symbol="BTCUSD",
+                price=90000.0,
+                volume=0.05,
+                time=t0,
+                profit=0.0,
+                commission=-0.20,
+                swap=0.0,
+                fee=0.0,
+                comment="ARGUS:CUSTOM_MANUAL",
+            ),
+            SimpleNamespace(
+                ticket=9002,
+                position_id=701,
+                magic=202604,
+                entry=1,
+                type=1,
+                symbol="BTCUSD",
+                price=90900.0,
+                volume=0.05,
+                time=t1,
+                profit=45.0,
+                commission=-0.20,
+                swap=0.0,
+                fee=0.0,
+                comment="[tp 90900.00]",
+            ),
+            SimpleNamespace(
+                ticket=9003,
+                position_id=702,
+                magic=202604,
+                entry=0,
+                type=0,
+                symbol="EURUSD",
+                price=1.0800,
+                volume=0.10,
+                time=t0,
+                profit=0.0,
+                commission=0.0,
+                swap=0.0,
+                fee=0.0,
+                comment="ARGUS:QUANT_V4_1H_15M",
+            ),
+            SimpleNamespace(
+                ticket=9004,
+                position_id=702,
+                magic=202604,
+                entry=1,
+                type=1,
+                symbol="EURUSD",
+                price=1.0830,
+                volume=0.10,
+                time=t1,
+                profit=30.0,
+                commission=0.0,
+                swap=0.0,
+                fee=0.0,
+                comment="[tp 1.0830]",
+            ),
+        ]
+        with mock.patch.object(engine, "load_mt5_runtime_meta", return_value={"ticketStrategyMap": {}}):
+            mt5_res = engine.build_mt5_ledger_from_deals(
+                mt5_deals,
+                magic_set={202604},
+                broker_upper="FTMO_MT5",
+                account_mode="PAPER",
+                now_dt=now_dt,
+            )
+        mt5_rows = mt5_res[0]
+        pos701_rows = [r for r in mt5_rows if r.get("position_id") == "MT5-701"]
+        pos702_rows = [r for r in mt5_rows if r.get("position_id") == "MT5-702"]
+        self.assertEqual(len(pos701_rows), 2)
+        self.assertTrue(all(r["strategyId"] == "CUSTOM_MANUAL" for r in pos701_rows))
+        self.assertEqual(len(pos702_rows), 2)
+        self.assertTrue(all(r["strategyId"] == "QUANT_V4_1H_15M" for r in pos702_rows))
+
+        # 3. Alpaca SQLite FIFO Position & Closed Journal Stamping
+        alpaca_rows = [
+            {
+                "client_order_id": "ARGUS-PAPER-TEST-101",
+                "broker": "ALPACA",
+                "account_mode": "PAPER",
+                "owner": "ARGUS_COMMAND",
+                "symbol": "BTC/USD",
+                "side": "buy",
+                "state": "FILLED",
+                "broker_status": "FILLED",
+                "filled_qty": "0.02",
+                "filled_avg_price": "90000.00",
+                "created_at": "2026-11-20T14:00:00Z",
+                "updated_at": "2026-11-20T14:00:02Z",
+                "quote_json": json.dumps({"strategyId": "CUSTOM_MANUAL"}),
+                "broker_order_json": json.dumps({"filled_at": "2026-11-20T14:00:02Z"}),
+            },
+            {
+                "client_order_id": "ARGUS-PAPER-TEST-102",
+                "broker": "ALPACA",
+                "account_mode": "PAPER",
+                "owner": "ARGUS_COMMAND",
+                "symbol": "BTC/USD",
+                "side": "sell",
+                "state": "FILLED",
+                "broker_status": "FILLED",
+                "filled_qty": "0.01",
+                "filled_avg_price": "91200.00",
+                "created_at": "2026-11-20T14:15:00Z",
+                "updated_at": "2026-11-20T14:15:02Z",
+                "quote_json": json.dumps({"strategyId": "CUSTOM_MANUAL", "reason": "TAKE_PROFIT"}),
+                "broker_order_json": json.dumps({"filled_at": "2026-11-20T14:15:02Z"}),
+            },
+        ]
+        with (
+            mock.patch.object(engine, "_argus_auto_order_rows", return_value=alpaca_rows),
+            mock.patch.object(engine, "load_alpaca_runtime_meta", return_value={}),
+        ):
+            pos_state = engine._argus_auto_position_state(account_mode="PAPER")
+            owned = pos_state[0]
+            self.assertEqual(len(owned), 1)
+            self.assertEqual(owned[0]["strategyId"], "CUSTOM_MANUAL")
+
+            annotated = engine.annotate_alpaca_position_ownership(
+                [{"symbol": "BTC/USD", "qty": "0.01", "side": "BUY", "entry_price": 90000.0}],
+                owned,
+            )
+            self.assertEqual(annotated[0]["strategyId"], "CUSTOM_MANUAL")
+
+            alpaca_ledger = engine.format_argus_execution_ledger(
+                alpaca_rows, respect_baseline=False, account_mode="PAPER"
+            )
+            self.assertEqual(len(alpaca_ledger), 2)
+            closed_alpaca = next(r for r in alpaca_ledger if r["record_type"] == "CLOSED_POSITION")
+            open_alpaca = next(r for r in alpaca_ledger if r["record_type"] == "OPEN")
+            self.assertEqual(closed_alpaca["strategyId"], "CUSTOM_MANUAL")
+            self.assertEqual(open_alpaca["strategyId"], "CUSTOM_MANUAL")
+
+
+class ArgusMt5NetPnlCommissionAndSwapTests(unittest.TestCase):
+    """Verify MT5 closed-deal accounting reconciles gross profit + round-trip commission + swap + fee
+    to the exact cent (matching FTMO MetriX) across all MT5 broker commission structures."""
+
+    def test_ftmo_closed_deal_reconciles_profit_commission_and_swap_to_exact_18_94(self):
+        import types
+
+        now_dt = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
+        t_open = int((now_dt - timedelta(hours=14)).timestamp())
+        t_close = int((now_dt - timedelta(minutes=10)).timestamp())
+
+        # Topology A: FTMO charges full round-turn commission (-30.00) on DEAL_ENTRY_IN (entry=0)
+        # while profit (+54.35) and overnight swap (-5.41) post on DEAL_ENTRY_OUT (entry=1).
+        ftmo_deals = [
+            types.SimpleNamespace(
+                ticket=88001,
+                position_id=55001,
+                magic=202604,
+                entry=0,
+                type=0,
+                symbol="XAUUSD",
+                price=2650.00,
+                volume=5.00,
+                time=t_open,
+                profit=0.00,
+                commission=-30.00,
+                swap=0.00,
+                fee=0.00,
+                comment="ARGUS:QUANT_V4_1H_15M",
+            ),
+            types.SimpleNamespace(
+                ticket=88002,
+                position_id=55001,
+                magic=202604,
+                entry=1,
+                type=1,
+                symbol="XAUUSD",
+                price=2650.11,
+                volume=5.00,
+                time=t_close,
+                profit=54.35,
+                commission=0.00,
+                swap=-5.41,
+                fee=0.00,
+                comment="[tp 2650.11]",
+            ),
+        ]
+
+        with mock.patch.object(engine, "load_mt5_runtime_meta", return_value={"ticketStrategyMap": {}}):
+            (
+                ledger,
+                daily_realized,
+                daily_wins,
+                daily_losses,
+                weekly_realized,
+                weekly_wins,
+                weekly_losses,
+                monthly_realized,
+                monthly_wins,
+                monthly_losses,
+            ) = engine.build_mt5_ledger_from_deals(
+                ftmo_deals,
+                magic_set={202604},
+                broker_upper="FTMO_MT5",
+                account_mode="REAL",
+                now_dt=now_dt,
+            )
+
+        closed_row = next(r for r in ledger if r["record_type"] == "CLOSED_POSITION")
+        self.assertEqual(closed_row["gross_pnl"], 54.35)
+        self.assertEqual(closed_row["commission"], -30.00)
+        self.assertEqual(closed_row["swap"], -5.41)
+        self.assertEqual(closed_row["net_pnl"], 18.94)
+        self.assertEqual(closed_row["pl_usd"], 18.94)
+        self.assertEqual(daily_realized, 18.94)
+        self.assertEqual(weekly_realized, 18.94)
+        self.assertEqual(monthly_realized, 18.94)
+        self.assertEqual(daily_wins, 1)
+        self.assertEqual(daily_losses, 0)
+
+        # Topology B: 50/50 split ECN commission (-15.00 on entry=0, -15.00 on entry=1) + single exit-deal commission
+        split_and_single_deals = [
+            types.SimpleNamespace(
+                ticket=88101,
+                position_id=55002,
+                magic=202604,
+                entry=0,
+                type=1,
+                symbol="EURUSD",
+                price=1.0850,
+                volume=5.00,
+                time=t_open,
+                profit=0.00,
+                commission=-15.00,
+                swap=0.00,
+                fee=0.00,
+                comment="ARGUS:APEX_5M_HYBRID",
+            ),
+            types.SimpleNamespace(
+                ticket=88102,
+                position_id=55002,
+                magic=202604,
+                entry=1,
+                type=0,
+                symbol="EURUSD",
+                price=1.0839,
+                volume=5.00,
+                time=t_close,
+                profit=54.35,
+                commission=-15.00,
+                swap=-5.41,
+                fee=0.00,
+                comment="ARGUS_CLOSE_OWNED",
+            ),
+            types.SimpleNamespace(
+                ticket=88202,
+                position_id=55003,
+                magic=202604,
+                entry=1,
+                type=1,
+                symbol="GBPUSD",
+                price=1.3000,
+                volume=5.00,
+                time=t_close,
+                profit=54.35,
+                commission=-30.00,
+                swap=-5.41,
+                fee=0.00,
+                comment="ARGUS_EXIT",
+            ),
+        ]
+
+        with mock.patch.object(engine, "load_mt5_runtime_meta", return_value={"ticketStrategyMap": {}}):
+            res2 = engine.build_mt5_ledger_from_deals(
+                split_and_single_deals,
+                magic_set={202604},
+                broker_upper="ROBOFOREX_MT5",
+                account_mode="REAL",
+                now_dt=now_dt,
+            )
+
+        closed_rows2 = [r for r in res2[0] if r["record_type"] == "CLOSED_POSITION"]
+        self.assertEqual(len(closed_rows2), 2)
+        for row in closed_rows2:
+            self.assertEqual(row["gross_pnl"], 54.35)
+            self.assertEqual(row["commission"], -30.00)
+            self.assertEqual(row["swap"], -5.41)
+            self.assertEqual(row["net_pnl"], 18.94)
+            self.assertEqual(row["pl_usd"], 18.94)
+        self.assertEqual(res2[1], 37.88)
+
+    def test_client_account_hash_binds_only_live_non_demo_accounts(self):
+        live_hash = engine.compute_client_account_hash("ftmo_mt5", "15209988", account_mode="REAL", is_demo=False)
+        self.assertEqual(len(live_hash), 64)
+        self.assertEqual(
+            live_hash,
+            engine.compute_client_account_hash("FTMO_MT5", " 15209988 ", account_mode="REAL", is_demo=False),
+        )
+        # Paper / Demo / Local Simulation must ALWAYS return empty string
+        self.assertEqual(engine.compute_client_account_hash("FTMO_MT5", "15209988", account_mode="PAPER", is_demo=False), "")
+        self.assertEqual(engine.compute_client_account_hash("FTMO_MT5", "15209988", account_mode="REAL", is_demo=True), "")
+        self.assertEqual(engine.compute_client_account_hash("LOCAL_SIMULATION", "SIM1", account_mode="REAL", is_demo=False), "")
 
 
 if __name__ == "__main__":

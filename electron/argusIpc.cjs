@@ -356,7 +356,7 @@ function httpsJsonRequest(
 
     const headers = {
       Accept: 'application/json',
-      'User-Agent': 'ArgusTradingPlatform-Desktop/1.2.2',
+      'User-Agent': 'ArgusTradingPlatform-Desktop/1.3.1',
       'X-Argus-Client': 'ARGUS_COMMAND_DESKTOP_V1',
       ...(extraHeaders && typeof extraHeaders === 'object' ? extraHeaders : {})
     };
@@ -1538,10 +1538,10 @@ function generateAutomatedMarketAdvisories(nowMs = Date.now()) {
     excludeBrokers: [],
     severity: 'INFO',
     category: 'OPERATIONAL_STATUS',
-    title: 'NEXUS AI · ARGUS v1.2.2 EXECUTION & RISK GUARDRAILS',
-    tickerText: 'NEXUS AI · ARGUS v1.2.2 ACTIVE: 27 liquid markets · EU MiCA Kraken Spot (EUR/USDC Trade-Only Guard) · $50M Liquidity & L2 Slippage Gates · Verify Prop Guard & broker rollover specs before overnight holds',
+    title: 'NEXUS AI · ARGUS v1.3.1 EXECUTION & RISK GUARDRAILS',
+    tickerText: 'NEXUS AI · ARGUS v1.3.1 ACTIVE: 27 liquid markets · EU MiCA Kraken Spot (EUR/USDC Trade-Only Guard) · $50M Liquidity & L2 Slippage Gates · Verify Prop Guard & broker rollover specs before overnight holds',
     details: [
-      'ARGUS v1.2.2 runs natively inside Nexus AI with OS-encrypted Windows DPAPI Broker Vault isolation.',
+      'ARGUS v1.3.1 runs natively inside Nexus AI with OS-encrypted Windows DPAPI Broker Vault isolation.',
       'All automated holiday, swap, spread-spike, and broker status advisories compute locally even when offline.',
       'Always verify symbol contract specifications and Prop Guard drawdown thresholds for your active broker slot.'
     ],
@@ -2551,6 +2551,16 @@ function registerArgusIpcHandlers() {
                         ? Math.min(3.0, Math.max(0.25, Number(requestPayload.riskPct)))
                         : 1.0
                     ),
+                    ARGUS_SIZING_MODE:
+                      requestPayload?.pineConfig?.sizingMode === 'FIXED_CURRENCY_RISK' ||
+                      requestPayload?.pineConfig?.sizingMode === 'FIXED_LOT'
+                        ? requestPayload.pineConfig.sizingMode
+                        : 'RISK_PCT_EQUITY',
+                    ARGUS_FIXED_RISK_CURRENCY: String(
+                      Number.isFinite(Number(requestPayload?.pineConfig?.fixedRiskCurrency))
+                        ? Math.min(100000, Math.max(1, Number(requestPayload.pineConfig.fixedRiskCurrency)))
+                        : 50
+                    ),
                     ARGUS_BACKTEST_MONTHS: String(
                       Number.isFinite(Number(requestPayload?.months))
                         ? Math.min(12, Math.max(1, Math.round(Number(requestPayload.months))))
@@ -2740,19 +2750,29 @@ function registerArgusIpcHandlers() {
         const rawProfit = Number(payload?.weeklyProfitUsd || 0);
         const weeklyProfitUsd =
           Number.isFinite(rawProfit) && rawProfit > 0 ? rawProfit : 0;
+        const rawRealized = Number(payload?.realizedProfitUsd ?? weeklyProfitUsd);
+        const realizedProfitUsd =
+          Number.isFinite(rawRealized) && rawRealized > 0 ? rawRealized : weeklyProfitUsd;
 
         const rawCents = Math.round(Number(payload?.feeCentsEur || 0));
         const feeCentsEur = Math.max(
           MIN_STRIPE_CHARGE_CENTS_EUR,
           Number.isFinite(rawCents) ? rawCents : MIN_STRIPE_CHARGE_CENTS_EUR
         );
+        const rawAcctHash = String(payload?.clientAccountHash || '').trim().toLowerCase();
+        const clientAccountHash = /^[a-f0-9]{64}$/.test(rawAcctHash) ? rawAcctHash : '';
+        const accountCurrency =
+          String(payload?.accountCurrency || 'USD').trim().toUpperCase() === 'EUR' ? 'EUR' : 'USD';
 
         const data = await httpsJsonRequest(ARGUS_CHECKOUT_ENDPOINT, {
           method: 'POST',
           body: {
             clientEmail: cleanEmail,
             weeklyProfitUsd,
-            feeCentsEur
+            realizedProfitUsd,
+            feeCentsEur,
+            clientAccountHash,
+            accountCurrency
           },
           timeoutMs: 15000
         });
@@ -2824,9 +2844,20 @@ function registerArgusIpcHandlers() {
           };
         }
 
-        const targetUrl = `${ARGUS_LICENSE_STATUS_ENDPOINT}?clientEmail=${encodeURIComponent(
-          cleanEmail
-        )}`;
+        const rawAcctHash = String(payload?.clientAccountHash || '').trim().toLowerCase();
+        const clientAccountHash = /^[a-f0-9]{64}$/.test(rawAcctHash) ? rawAcctHash : '';
+        const realizedProfitUsd = Number.isFinite(Number(payload?.realizedProfitUsd))
+          ? Math.max(0, Number(payload.realizedProfitUsd))
+          : 0;
+        const accountCurrency =
+          String(payload?.accountCurrency || 'USD').trim().toUpperCase() === 'EUR' ? 'EUR' : 'USD';
+
+        const qs = new URLSearchParams({ clientEmail: cleanEmail });
+        if (clientAccountHash) qs.set('clientAccountHash', clientAccountHash);
+        if (realizedProfitUsd > 0) qs.set('realizedProfitUsd', realizedProfitUsd.toFixed(2));
+        qs.set('accountCurrency', accountCurrency);
+
+        const targetUrl = `${ARGUS_LICENSE_STATUS_ENDPOINT}?${qs.toString()}`;
 
         const data = await httpsJsonRequest(targetUrl, {
           method: 'GET',
@@ -2841,11 +2872,30 @@ function registerArgusIpcHandlers() {
           success: Boolean(data?.success),
           licensed: Boolean(data?.licensed),
           revoked: Boolean(data?.revoked),
+          feeOverdueLocked: Boolean(data?.feeOverdueLocked),
           revokedReason: cleanRevokedReason,
           status: data?.status || 'UNKNOWN',
+          serverNowMs: Number(data?.serverNowMs || 0) || null,
+          cycleStartMs: Number(data?.cycleStartMs || 0) || null,
+          cycleExpiresAtMs: Number(data?.cycleExpiresAtMs || data?.expiresAtMs || 0) || null,
           unlockedAtMs: data?.unlockedAtMs || null,
           expiresAtMs: data?.expiresAtMs || null,
           daysRemaining: Number(data?.daysRemaining || 0),
+          settledHighWaterMarkUsd:
+            typeof data?.settledHighWaterMarkUsd === 'number'
+              ? Number(data.settledHighWaterMarkUsd)
+              : undefined,
+          settledHighWaterMarkEur:
+            typeof data?.settledHighWaterMarkEur === 'number'
+              ? Number(data.settledHighWaterMarkEur)
+              : undefined,
+          realizedProfitFloorUsd:
+            typeof data?.realizedProfitFloorUsd === 'number'
+              ? Number(data.realizedProfitFloorUsd)
+              : undefined,
+          unpaidFeeEur:
+            typeof data?.unpaidFeeEur === 'number' ? Number(data.unpaidFeeEur) : undefined,
+          accountBound: Boolean(data?.accountBound),
           unlockPin: data?.unlockPin || null,
           lastPaymentEur: Number(data?.lastPaymentEur || 0)
         };
@@ -3207,6 +3257,16 @@ function registerArgusIpcHandlers() {
                 Number.isFinite(Number(payload.riskPct))
                   ? Math.min(3.0, Math.max(0.25, Number(payload.riskPct)))
                   : 1.0
+              ),
+              ARGUS_SIZING_MODE:
+                payload?.pineConfig?.sizingMode === 'FIXED_CURRENCY_RISK' ||
+                payload?.pineConfig?.sizingMode === 'FIXED_LOT'
+                  ? payload.pineConfig.sizingMode
+                  : 'RISK_PCT_EQUITY',
+              ARGUS_FIXED_RISK_CURRENCY: String(
+                Number.isFinite(Number(payload?.pineConfig?.fixedRiskCurrency))
+                  ? Math.min(100000, Math.max(1, Number(payload.pineConfig.fixedRiskCurrency)))
+                  : 50
               ),
               ARGUS_PINE_CONFIG: payload.pineConfig
                 ? JSON.stringify(payload.pineConfig)

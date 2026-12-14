@@ -4,7 +4,12 @@ import {
   RefreshCw, Cpu, Settings, CheckCircle2, Key, ExternalLink, RotateCcw, AlertTriangle, Globe, Shield, Bell,
   Volume2, VolumeX, FileText, Download
 } from 'lucide-react';
-import '../utils/argusBridge';
+import {
+  computePreset5RiskRewardPreview,
+  generatePineScriptV5Mirror,
+  sanitizePineConfig
+} from '../utils/argusBridge';
+import { useArgusCloudSync } from '../hooks/useArgusCloudSync';
 import {
   announceArgusGuardLockViaJarvis,
   announceArgusPositionsViaJarvis,
@@ -17,7 +22,7 @@ import {
   speakJarvisAnnouncement
 } from '../utils/argusJarvisAlerts';
 
-const ARGUS_APP_VERSION = '1.2.2';
+const ARGUS_APP_VERSION = '1.3.1';
 const ARGUS_CHECKOUT_ENDPOINT = 'https://createarguscheckoutsession-gi3v637hra-uc.a.run.app';
 const ARGUS_LICENSE_STATUS_ENDPOINT = 'https://checkarguslicensestatus-gi3v637hra-uc.a.run.app';
 const LICENSE_DURATION_DAYS = 7;
@@ -330,64 +335,132 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   const [guardStatus, setGuardStatus] = useState(null);
   const [guardSaving, setGuardSaving] = useState(false);
 
-  // Pine Script v5 Strategy & Indicator Studio State
+  // ARGUS Strategy Studio & Decoupled Chart Visual Overlays State
   const [showPineModal, setShowPineModal] = useState(false);
   const [backtestRunning, setBacktestRunning] = useState(false);
   const [backtestResult, setBacktestResult] = useState(null);
   const [backtestMonths, setBacktestMonths] = useState(6);
-  const [tvIndicators, setTvIndicators] = useState(['RSI', 'EMA']);
+  const [pineCopied, setPineCopied] = useState(false);
+  const [chartVisualOverlays, setChartVisualOverlays] = useState(() => {
+    const allowedOverlays = new Set(['RSI', 'EMA', 'MACD', 'BB', 'VWAP', 'ICHIMOKU', 'STOCH']);
+    try {
+      const raw = localStorage.getItem('argus_chart_visual_overlays_v1');
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((item) => allowedOverlays.has(item));
+        }
+      }
+    } catch {}
+    return ['RSI', 'EMA'];
+  });
   const [pineConfig, setPineConfig] = useState(() => {
-    const defaultPine = {
+    const defaultPine = sanitizePineConfig({
       enabled: true,
       strategyPreset: 'APEX_5M_HYBRID',
+      tradeDirection: 'BOTH',
+      sizingMode: 'RISK_PCT_EQUITY',
+      fixedRiskCurrency: 50.0,
       emaFast: 9,
       emaSlow: 21,
       rsiLength: 14,
-      rsiBuyMax: 64.0,
-      rsiSellMin: 38.0,
+      rsiBuyMax: 65.0,
+      rsiSellMin: 35.0,
       stopLossPct: 0.70,
       takeProfitPct: 1.50,
       minConviction: 60.0,
       manualLotSize: 0.10,
       riskPctPerTrade: 1.0,
+      trailingEnabled: false,
+      trailingActivationR: 1.0,
+      trailingDistancePct: 0.40,
       chopFilter: true,
       assetFilterMode: 'ALL',
-      allowedAssets: [...ASSET_BASKET],
-      scriptText: `//@version=5\nstrategy("ARGUS 5m Apex Whale & ECN Scalper", overlay=true)\nemaFast = ta.ema(close, 9)\nemaSlow = ta.ema(close, 21)\nrsiVal  = ta.rsi(close, 14)\nlongCond = emaFast >= emaSlow and rsiVal >= 40 and rsiVal <= 64\nif (longCond)\n    strategy.entry("ARGUS_5M_APEX", strategy.long)`
-    };
+      allowedAssets: [...ASSET_BASKET]
+    });
     try {
       const saved = JSON.parse(localStorage.getItem('argus_pine_config') || 'null');
       if (saved && typeof saved === 'object') {
-        const validPresets = new Set([
-          'QUANT_V4_1H_15M',
-          'APEX_5M_HYBRID',
-          'STOCHASTIC_SMC',
-          'MARKOV_SMC_VOTING',
-          'CUSTOM_MANUAL'
-        ]);
-        const rawRisk = Number(saved.riskPctPerTrade);
-        return {
+        const merged = sanitizePineConfig({
           ...defaultPine,
           ...saved,
-          enabled: true,
-          strategyPreset: validPresets.has(saved.strategyPreset)
-            ? saved.strategyPreset
-            : 'APEX_5M_HYBRID',
-          manualLotSize: Number(saved.manualLotSize) > 0 ? Number(saved.manualLotSize) : 0.10,
-          riskPctPerTrade: Number.isFinite(rawRisk) && rawRisk >= 0.25 && rawRisk <= 3.0 ? rawRisk : 1.0,
-          chopFilter: saved.chopFilter !== undefined ? Boolean(saved.chopFilter) : true,
-          assetFilterMode: saved.assetFilterMode === 'CUSTOM' ? 'CUSTOM' : 'ALL',
+          enabled: true
+        });
+        return {
+          ...merged,
           allowedAssets:
-            saved.assetFilterMode === 'ALL'
+            merged.assetFilterMode === 'ALL'
               ? [...ASSET_BASKET]
-              : Array.isArray(saved.allowedAssets) && saved.allowedAssets.length > 0
-                ? saved.allowedAssets
+              : Array.isArray(merged.allowedAssets) && merged.allowedAssets.length > 0
+                ? merged.allowedAssets
                 : [...ASSET_BASKET]
         };
       }
     } catch {}
-    return defaultPine;
+    return {
+      ...defaultPine,
+      allowedAssets: [...ASSET_BASKET]
+    };
   });
+  const [studioDraftConfig, setStudioDraftConfig] = useState(() => pineConfig);
+  const [isApplyingLiveStrategy, setIsApplyingLiveStrategy] = useState(false);
+  const [liveApplySavedFlash, setLiveApplySavedFlash] = useState(false);
+  const [liveEngineConfirmation, setLiveEngineConfirmation] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('argus_live_strategy_applied_v1') || 'null');
+      if (saved && typeof saved === 'object') {
+        return {
+          strategyId: saved.strategyId || pineConfig.strategyPreset || 'APEX_5M_HYBRID',
+          appliedAtShort: saved.appliedAtShort || '',
+          engineConfirmedStrategyId: saved.engineConfirmedStrategyId || '',
+          verifiedAtShort: saved.verifiedAtShort || ''
+        };
+      }
+    } catch {}
+    return {
+      strategyId: pineConfig.strategyPreset || 'APEX_5M_HYBRID',
+      appliedAtShort: '',
+      engineConfirmedStrategyId: '',
+      verifiedAtShort: ''
+    };
+  });
+
+  const handleOpenStrategyStudio = useCallback(() => {
+    setStudioDraftConfig(pineConfig);
+    setLiveApplySavedFlash(false);
+    setShowPineModal(true);
+  }, [pineConfig]);
+
+  const confirmLiveEngineStrategyEcho = useCallback((rawStrategyId) => {
+    const validIds = new Set([
+      'QUANT_V4_1H_15M',
+      'APEX_5M_HYBRID',
+      'STOCHASTIC_SMC',
+      'MARKOV_SMC_VOTING',
+      'CUSTOM_MANUAL'
+    ]);
+    const cleanSid = String(rawStrategyId || '').trim().toUpperCase();
+    if (!validIds.has(cleanSid)) return;
+    const nowShort = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+    setLiveEngineConfirmation((prev) => {
+      if (prev.engineConfirmedStrategyId === cleanSid && prev.verifiedAtShort) {
+        return prev;
+      }
+      const next = {
+        ...prev,
+        engineConfirmedStrategyId: cleanSid,
+        verifiedAtShort: nowShort
+      };
+      try {
+        localStorage.setItem('argus_live_strategy_applied_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
   const [argusAccount, setArgusAccount] = useState({
     balanceUsd: 10000.0,
     equityUsd: 10000.0,
@@ -654,13 +727,53 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     brokerAccountMode !== 'REAL' ||
     brokerProvider === 'LOCAL_SIMULATION' ||
     Boolean(argusAccount.isDemo);
-  const settledHwmVal = Math.max(0, Number(argusAccount.settledHighWaterMark || 0));
+  const acctCurrencyUpper = String(argusAccount.currency || 'USD').toUpperCase();
+  const acctCcySymbol = acctCurrencyUpper === 'EUR' ? '€' : '$';
+  const liveClientAccountHash =
+    !isFeeExemptPaperOrDemo &&
+    /^[a-f0-9]{64}$/.test(String(argusAccount?.clientAccountHash || ''))
+      ? String(argusAccount.clientAccountHash)
+      : '';
+
+  // Server-authoritative live account HWM, realized floor & clock anchor (anti-account-hopping + anti-clock-rollback)
+  const serverClockAnchorRef = useRef({
+    serverNowMs: 0,
+    perfNowMs: 0,
+    cycleExpiresAtMs: 0
+  });
+  const [serverAccountBinding, setServerAccountBinding] = useState({
+    accountHashKey: '',
+    settledHwmUsd: 0,
+    settledHwmEur: 0,
+    realizedFloorUsd: 0,
+    feeOverdueLocked: false
+  });
+
+  const activeServerBinding =
+    !isFeeExemptPaperOrDemo &&
+    liveClientAccountHash &&
+    serverAccountBinding.accountHashKey === liveClientAccountHash
+      ? serverAccountBinding
+      : null;
+
+  const serverHwmNative = activeServerBinding
+    ? acctCurrencyUpper === 'EUR'
+      ? Number(activeServerBinding.settledHwmEur || 0)
+      : Number(activeServerBinding.settledHwmUsd || 0)
+    : 0;
+
+  const settledHwmVal = Math.max(
+    0,
+    Number(argusAccount.settledHighWaterMark || 0),
+    serverHwmNative
+  );
+  // Always use authentic broker-verified 7D closed net P&L (losses must reduce billable profit)
+  const effectiveRealizedNative = Number.isFinite(sevenDaySettledProfitUsd)
+    ? sevenDaySettledProfitUsd
+    : 0.0;
   const computedBillableUsd = isFeeExemptPaperOrDemo
     ? 0.0
-    : Number(
-        argusAccount.billableProfitUsd ??
-        Math.max(0, sevenDaySettledProfitUsd - settledHwmVal)
-      );
+    : Math.max(0, Number((effectiveRealizedNative - settledHwmVal).toFixed(2)));
   const currentWindowBillableUsd = Math.max(
     0,
     Number.isFinite(computedBillableUsd) ? computedBillableUsd : 0
@@ -702,26 +815,24 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   const effectiveWeeklyProfitUsd = isFeeExemptPaperOrDemo
     ? 0.0
     : Math.max(currentWindowBillableUsd, multiBrokerBillableTotalUsd);
-  const acctCurrencyUpper = String(argusAccount.currency || 'USD').toUpperCase();
-  const acctCcySymbol = acctCurrencyUpper === 'EUR' ? '€' : '$';
-  const platformFeeDueUsd = isFeeExemptPaperOrDemo
-    ? 0.0
-    : Number(
-        (argusAccount.platformFee15Usd !== undefined && currentWindowBillableUsd >= multiBrokerBillableTotalUsd
-          ? Number(argusAccount.platformFee15Usd)
-          : effectiveWeeklyProfitUsd * 0.15
-        ).toFixed(2)
-      );
   const platformFeeDueEur = isFeeExemptPaperOrDemo
     ? 0.0
     : Number(
-        (argusAccount.platformFee15Eur !== undefined && currentWindowBillableUsd >= multiBrokerBillableTotalUsd
-          ? Number(argusAccount.platformFee15Eur)
-          : acctCurrencyUpper === 'EUR'
-            ? effectiveWeeklyProfitUsd * 0.15
-            : platformFeeDueUsd * 0.92
+        (acctCurrencyUpper === 'EUR'
+          ? effectiveWeeklyProfitUsd * 0.15
+          : effectiveWeeklyProfitUsd * 0.15 * 0.92
         ).toFixed(2)
       );
+  const platformFeeDueUsd = isFeeExemptPaperOrDemo
+    ? 0.0
+    : Number(
+        (acctCurrencyUpper === 'EUR'
+          ? (effectiveWeeklyProfitUsd * 0.15) / 0.92
+          : effectiveWeeklyProfitUsd * 0.15
+        ).toFixed(2)
+      );
+  const platformFeeDueNative =
+    acctCurrencyUpper === 'EUR' ? platformFeeDueEur : platformFeeDueUsd;
   const clientClearProfit85Usd = isFeeExemptPaperOrDemo
     ? Number(Math.max(0, sevenDaySettledProfitUsd).toFixed(2))
     : Number((effectiveWeeklyProfitUsd * 0.85).toFixed(2));
@@ -732,9 +843,12 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   const effectiveLicenseRevoked = !isFounderAdmin && isLicenseRevoked;
   const needsPersonalUseAcceptance = !isFounderAdmin && !personalUseTermsAccepted;
   const hasBillableFeeDue = !isFeeExemptPaperOrDemo && platformFeeDueEur >= 1.0;
-  const isLicenseExpired = !isFounderAdmin && hasBillableFeeDue && licenseDaysLeft <= 0;
+  const serverOverdueLockActive =
+    Boolean(activeServerBinding?.feeOverdueLocked) && hasBillableFeeDue;
+  const isLicenseExpired =
+    !isFounderAdmin && (serverOverdueLockActive || (hasBillableFeeDue && licenseDaysLeft <= 0));
   const isLicenseExpiringSoon =
-    !isFounderAdmin && hasBillableFeeDue && licenseDaysLeft > 0 && licenseDaysLeft <= 2;
+    !isFounderAdmin && !isLicenseExpired && hasBillableFeeDue && licenseDaysLeft > 0 && licenseDaysLeft <= 2;
 
   useEffect(() => {
     if (!effectiveLicenseRevoked) return;
@@ -755,27 +869,43 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           setLicenseDaysLeft(999);
           return;
         }
-        const now = Date.now();
+        const perfNow = typeof performance !== 'undefined' ? performance.now() : 0;
+        const anchor = serverClockAnchorRef.current;
+        const now =
+          anchor.serverNowMs > 0
+            ? anchor.serverNowMs + Math.max(0, perfNow - anchor.perfNowMs)
+            : Date.now();
         if (isFeeExemptPaperOrDemo) {
           localStorage.setItem('argus_license_cycle_start_ms', String(now));
           setLicenseDaysLeft(LICENSE_DURATION_DAYS);
           return;
         }
-        let startMs = Number(localStorage.getItem('argus_license_cycle_start_ms'));
-        if (!startMs || Number.isNaN(startMs)) {
-          startMs = now;
-          localStorage.setItem('argus_license_cycle_start_ms', String(startMs));
+        let remaining = LICENSE_DURATION_DAYS;
+        if (anchor.cycleExpiresAtMs > 0) {
+          remaining =
+            anchor.cycleExpiresAtMs > now
+              ? Math.max(1, Math.ceil((anchor.cycleExpiresAtMs - now) / MS_PER_DAY))
+              : 0;
+        } else {
+          let startMs = Number(localStorage.getItem('argus_license_cycle_start_ms'));
+          if (!startMs || Number.isNaN(startMs)) {
+            startMs = now;
+            localStorage.setItem('argus_license_cycle_start_ms', String(startMs));
+          }
+          const elapsedDays = Math.floor((now - startMs) / MS_PER_DAY);
+          if (elapsedDays >= LICENSE_DURATION_DAYS && !hasBillableFeeDue) {
+            localStorage.setItem('argus_license_cycle_start_ms', String(now));
+            setLicenseDaysLeft(LICENSE_DURATION_DAYS);
+            return;
+          }
+          remaining = Math.max(0, LICENSE_DURATION_DAYS - elapsedDays);
         }
-        const elapsedDays = Math.floor((now - startMs) / MS_PER_DAY);
-        if (elapsedDays >= LICENSE_DURATION_DAYS && !hasBillableFeeDue) {
-          localStorage.setItem('argus_license_cycle_start_ms', String(now));
-          setLicenseDaysLeft(LICENSE_DURATION_DAYS);
-          return;
+        if (serverOverdueLockActive) {
+          remaining = 0;
         }
-        const remaining = Math.max(0, LICENSE_DURATION_DAYS - elapsedDays);
         setLicenseDaysLeft(remaining);
 
-        if (remaining <= 0 && hasBillableFeeDue) {
+        if ((remaining <= 0 && hasBillableFeeDue) || serverOverdueLockActive) {
           setArgusAutopilot(false);
           localStorage.setItem('argus_public_autopilot', 'false');
           setBridgeError(
@@ -788,7 +918,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     checkLicenseTimer();
     const licenseInterval = setInterval(checkLicenseTimer, 60000);
     return () => clearInterval(licenseInterval);
-  }, [isFounderAdmin, isFeeExemptPaperOrDemo, hasBillableFeeDue]);
+  }, [isFounderAdmin, isFeeExemptPaperOrDemo, hasBillableFeeDue, serverOverdueLockActive]);
   useEffect(() => {
     try {
       // Remove legacy credential storage from older versions.
@@ -1269,13 +1399,26 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     setBacktestRunning(true);
     setBacktestResult(null);
     try {
+      const targetPine = showPineModal ? studioDraftConfig : pineConfig;
+      const effectiveReinvestMode =
+        targetPine.strategyPreset === 'CUSTOM_MANUAL'
+          ? targetPine.sizingMode === 'FIXED_LOT'
+            ? 'FIXED_LOT'
+            : 'AUTO'
+          : reinvestMode;
+      const effectiveFixedLot =
+        targetPine.strategyPreset === 'CUSTOM_MANUAL'
+          ? Number(targetPine.manualLotSize) || Number(fixedLotSize) || 0.1
+          : Number(fixedLotSize) || Number(targetPine.manualLotSize) || 0.1;
       const res = await window.argus.runStrategyBacktest({
         symbol: argusSymbol,
         broker: brokerProvider,
         accountMode: brokerAccountMode,
         months: Number(backtestMonths) || 6,
-        riskPct: Number(pineConfig.riskPctPerTrade) || 1.0,
-        pineConfig
+        riskPct: Number(targetPine.riskPctPerTrade) || 1.0,
+        reinvestMode: effectiveReinvestMode,
+        fixedLotSize: effectiveFixedLot,
+        pineConfig: targetPine
       });
       setBacktestResult(res || { success: false, error: 'Empty backtest response.' });
     } catch (err) {
@@ -1286,7 +1429,17 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     } finally {
       setBacktestRunning(false);
     }
-  }, [argusSymbol, brokerProvider, brokerAccountMode, backtestMonths, pineConfig]);
+  }, [
+    argusSymbol,
+    brokerProvider,
+    brokerAccountMode,
+    backtestMonths,
+    showPineModal,
+    studioDraftConfig,
+    pineConfig,
+    reinvestMode,
+    fixedLotSize
+  ]);
 
   const handleExportBacktestCsv = useCallback(() => {
     const trades = backtestResult?.allTrades || backtestResult?.recentTrades || [];
@@ -1294,19 +1447,32 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       setStatusMessage('No backtest trades to export yet. Run a historical backtest first.');
       return;
     }
+    const acctCcy = backtestResult?.accountCurrency || 'USD';
+    const disclaimerRow = [
+      `SIMULATED HISTORICAL BACKTEST (${acctCcy}) — HYPOTHETICAL RESULTS ONLY — NOT INVESTMENT ADVICE (MiFID II / ESMA). Past or simulated performance does not guarantee future results.`,
+      `Source: ${backtestResult?.historySource || 'ARCHIVE'}`,
+      `Window: ${backtestResult?.dataFrom || 'N/A'} -> ${backtestResult?.dataTo || 'N/A'}`,
+      `Sizing: ${backtestResult?.sizingModeUsed || backtestResult?.sizingMode || 'RISK_PCT_EQUITY'}`,
+      `AvgSpreadPts: ${backtestResult?.avgSpreadPoints ?? 'N/A'}`,
+      `SlippagePts: ${backtestResult?.slippagePoints ?? 'N/A'}`,
+      `Commission: ${backtestResult?.commissionModel || 'INCLUDED'}`
+    ];
     const headers = [
-      'Entry Time (UTC)',
-      'Exit Time (UTC)',
-      'Symbol',
-      'Side',
-      'Lots',
-      'Entry Price',
-      'Initial SL',
-      'Exit Price',
-      'P/L (R)',
-      `P/L (${backtestResult?.accountCurrency || 'USD'})`,
-      'Bars Held',
-      'Exit Reason'
+      'entry_time_utc',
+      'exit_time_utc',
+      'symbol',
+      'side',
+      'lots',
+      'entry_price',
+      'initial_sl',
+      'initial_tp',
+      'exit_price',
+      'risk_amount',
+      'pnl_currency',
+      'r_multiple',
+      'exit_category',
+      'exit_reason',
+      'bars_held'
     ];
     const rows = trades.map((t) => [
       t.entryTime || '',
@@ -1316,13 +1482,17 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       t.lots ?? '',
       t.entryPrice ?? '',
       t.initialSl ?? '',
+      t.initialTp ?? '',
       t.exitPrice ?? '',
-      t.pnlR ?? '',
-      t.pnlCurrency ?? t.pnlUsd ?? '',
-      t.barsHeld ?? '',
-      t.reason || ''
+      t.risk_amount ?? t.riskAmount ?? '',
+      t.pnl_currency ?? t.pnlCurrency ?? t.pnlUsd ?? '',
+      t.r_multiple ?? t.pnlR ?? '',
+      t.exitCategory || '',
+      t.exit_reason || t.reason || '',
+      t.barsHeld ?? ''
     ]);
     const csvContent = [
+      disclaimerRow.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','),
       headers.join(','),
       ...rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
     ].join('\n');
@@ -1459,11 +1629,14 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       const openedTs = formatTradeTimestamp(openedRaw);
       const plNum = Number(pos.pl_usd);
       const plPctNum = Number(pos.pl_pct);
+      const strategyId =
+        pos.strategyId || pos.strategy_id || pineConfig.strategyPreset || 'QUANT_V4_1H_15M';
       return {
         key: `open-${pos.id || idx}`,
         status: 'OPEN',
         side: String(pos.side || 'BUY').toUpperCase(),
         symbol: pos.symbol || '',
+        strategyId,
         qty: pos.qty ?? '',
         openedAtRaw: openedTs.iso || openedRaw,
         openedShort: openedTs.short || '—',
@@ -1498,17 +1671,26 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       const closedRaw = hasExplicitClose ? (item.closed_at || item.timestamp || '') : '';
       const openedTs = formatTradeTimestamp(openedRaw);
       const closedTs = formatTradeTimestamp(closedRaw);
-      const plNum = Number(item.pl_usd);
+      const netPlRaw = item.net_pnl !== undefined && item.net_pnl !== null ? item.net_pnl : item.pl_usd;
+      const plNum = Number(netPlRaw);
+      const grossNum =
+        item.gross_pnl !== undefined && item.gross_pnl !== null ? Number(item.gross_pnl) : NaN;
+      const commNum =
+        item.commission !== undefined && item.commission !== null ? Number(item.commission) : NaN;
+      const swapNum =
+        item.swap !== undefined && item.swap !== null ? Number(item.swap) : NaN;
       const plPctNum = Number(item.pl_pct);
       const holdLabel = hasExplicitClose
         ? formatHoldDuration(item.hold_seconds, openedRaw, closedRaw)
         : '';
+      const strategyId = item.strategyId || item.strategy_id || 'QUANT_V4_1H_15M';
 
       return {
         key: `ledger-${item.client_order_id || item.id || idx}`,
         status: hasExplicitClose ? 'CLOSED' : (item.paper_order_status || item.state || 'OPENED'),
         side,
         symbol: item.symbol || '',
+        strategyId,
         qty: item.filled_qty ?? item.qty ?? '',
         openedAtRaw: openedTs.iso || openedRaw,
         openedShort: openedTs.short || '—',
@@ -1520,6 +1702,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         exitPrice: hasExplicitClose ? item.exit_price : null,
         isLiveMark: false,
         holdLabel: holdLabel || '—',
+        grossPnl: hasExplicitClose && Number.isFinite(grossNum) ? grossNum : null,
+        commission: hasExplicitClose && Number.isFinite(commNum) ? commNum : null,
+        swap: hasExplicitClose && Number.isFinite(swapNum) ? swapNum : null,
+        netPnl: hasExplicitClose && Number.isFinite(plNum) ? plNum : null,
         plUsd: hasExplicitClose && Number.isFinite(plNum) ? plNum : null,
         plPct: hasExplicitClose && Number.isFinite(plPctNum) ? plPctNum : null,
         reason: item.close_reason || item.risk_verdict || item.paper_order_status || '—',
@@ -1528,43 +1714,58 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     });
 
     return [...activeRows, ...ledgerRows];
-  }, [argusPositions, argusLedger]);
+  }, [argusPositions, argusLedger, pineConfig.strategyPreset]);
 
   const handleExportPositionJournalCsv = useCallback(() => {
     if (!journalRows.length) {
       setStatusMessage('No position or ledger records to export yet.');
       return;
     }
+    const ccyLabel = argusAccount.currency || 'USD';
     const headers = [
       'Status',
       'Side',
       'Asset',
+      'Strategy ID',
       'Qty / Lots',
       'Opened At (UTC/ISO)',
       'Open Price',
       'Closed At (UTC/ISO)',
       'Close Price',
       'Hold Duration',
-      `Amount Gained/Lost (${argusAccount.currency || 'USD'})`,
+      `Gross P&L (${ccyLabel})`,
+      `Commission (${ccyLabel})`,
+      `Swap (${ccyLabel})`,
+      `Net P&L (${ccyLabel})`,
       'P/L %',
       'Exit / Notes',
       'Position / Order ID'
     ];
-    const csvRows = journalRows.map((row) => [
-      row.status,
-      row.side,
-      row.symbol,
-      row.qty ?? '',
-      row.openedAtRaw || '',
-      row.entryPrice ?? '',
-      row.closedAtRaw || '',
-      row.exitPrice ?? '',
-      row.holdLabel || '',
-      row.plUsd !== null ? row.plUsd.toFixed(2) : '',
-      row.plPct !== null ? row.plPct.toFixed(2) : '',
-      row.reason || '',
-      row.refId || ''
-    ]);
+    const csvRows = journalRows.map((row) => {
+      const hasNet = typeof row.plUsd === 'number';
+      const hasGross = typeof row.grossPnl === 'number';
+      const hasComm = typeof row.commission === 'number';
+      const hasSwap = typeof row.swap === 'number';
+      return [
+        row.status,
+        row.side,
+        row.symbol,
+        row.strategyId || 'QUANT_V4_1H_15M',
+        row.qty ?? '',
+        row.openedAtRaw || '',
+        row.entryPrice ?? '',
+        row.closedAtRaw || '',
+        row.exitPrice ?? '',
+        row.holdLabel || '',
+        hasGross ? row.grossPnl.toFixed(2) : hasNet ? row.plUsd.toFixed(2) : '',
+        hasComm ? row.commission.toFixed(2) : hasGross ? '0.00' : '',
+        hasSwap ? row.swap.toFixed(2) : hasGross ? '0.00' : '',
+        hasNet ? row.plUsd.toFixed(2) : '',
+        row.plPct !== null && typeof row.plPct === 'number' ? row.plPct.toFixed(2) : '',
+        row.reason || '',
+        row.refId || ''
+      ];
+    });
     const csvContent = [
       headers.join(','),
       ...csvRows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
@@ -1585,27 +1786,38 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   }, [journalRows, argusAccount.currency, brokerProvider]);
 
   const invokeArgusBridge = useCallback(
-    async (action = 'GET_L2', symOverride = null, forceSide = '') => {
+    async (action = 'GET_L2', symOverride = null, forceSide = '', pineOverride = null) => {
       if (effectiveLicenseRevoked && action === 'FORCE_PAPER_TRADE') {
         setShowLicenseModal(true);
         setBridgeError(
           `Trading disabled — License Revoked: ${revokedReason || 'Terms of Service violation.'}`
         );
-        return;
+        return null;
       }
       if (!window.argus?.invokeTelemetry) {
         setBridgeError('Secure ARGUS bridge unavailable. Restart the application.');
-        return;
+        return null;
       }
-      const isBackgroundPoll = action === 'GET_L2' && !symOverride;
+      const isBackgroundPoll = action === 'GET_L2' && !symOverride && !pineOverride;
       if (isBackgroundPoll && telemetryInFlightRef.current) {
-        return;
+        return null;
       }
       if (isBackgroundPoll) {
         telemetryInFlightRef.current = true;
       }
       setIsSyncing(true);
       try {
+        const activePine = pineOverride || pineConfig;
+        const effectiveReinvest =
+          activePine.strategyPreset === 'CUSTOM_MANUAL'
+            ? activePine.sizingMode === 'FIXED_LOT'
+              ? 'FIXED_LOT'
+              : 'AUTO'
+            : reinvestMode;
+        const effectiveFixedLot =
+          activePine.strategyPreset === 'CUSTOM_MANUAL' && activePine.sizingMode === 'FIXED_LOT'
+            ? Number(activePine.manualLotSize) || Number(fixedLotSize) || 0.10
+            : Number(fixedLotSize) || 0.10;
         const targetSym = ASSET_BASKET.includes(symOverride || argusSymbol)
           ? (symOverride || argusSymbol)
           : 'BTC/USD';
@@ -1615,20 +1827,23 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           broker: brokerProvider,
           accountMode: brokerAccountMode,
           autoPilotEnabled: effectiveLicenseRevoked ? false : argusAutopilot,
-          reinvestMode,
+          reinvestMode: effectiveReinvest,
           customCapUsd: Number(customReinvestCap) || 0,
-          fixedLotSize: Number(fixedLotSize) || 0.10,
-          riskPct: Number(pineConfig.riskPctPerTrade) || 1.0,
-          pineConfig,
+          fixedLotSize: effectiveFixedLot,
+          riskPct: Number(activePine.riskPctPerTrade) || 1.0,
+          pineConfig: activePine,
           forceSide
         });
 
         if (res && res.skipped) {
-          return;
+          return res;
         }
 
         if (res && res.success) {
           setBridgeError(null);
+          confirmLiveEngineStrategyEcho(
+            res.activeStrategyId || res.l2?.strategyId || res.strategy
+          );
           if (!res.l2?.symbol || res.l2.symbol === selectedSymbolRef.current) {
             setArgusL2Data(res.l2 || null);
           }
@@ -1679,11 +1894,14 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
               setStatusMessage(res.statusMessage);
             }
           }
+          return res;
         } else {
           setBridgeError((res && res.error) || 'Unknown telemetry error from Python bridge.');
+          return res || null;
         }
       } catch (err) {
         setBridgeError(err.message || 'IPC invocation failed.');
+        return null;
       } finally {
         if (isBackgroundPoll) {
           telemetryInFlightRef.current = false;
@@ -1700,11 +1918,12 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       pineConfig,
       brokerProvider,
       brokerAccountMode,
-      processPositionOpenAlerts
+      processPositionOpenAlerts,
+      confirmLiveEngineStrategyEcho
     ]
   );
 
-  const runAlpacaPaperAutopilot = useCallback(async () => {
+  const runAlpacaPaperAutopilot = useCallback(async (pineOverride = null) => {
     if (effectiveLicenseRevoked) {
       setArgusAutopilot(false);
       return;
@@ -1729,16 +1948,26 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     setIsSyncing(true);
 
     try {
+      const activePine = pineOverride || sizingConfigRef.current.pineConfig;
+      const effectiveReinvest =
+        activePine?.strategyPreset === 'CUSTOM_MANUAL'
+          ? activePine.sizingMode === 'FIXED_LOT'
+            ? 'FIXED_LOT'
+            : 'AUTO'
+          : reinvestMode;
       const result =
         await window.argus.runAlpacaPaperAutopilotStep(
           argusSymbol,
           brokerAccountMode,
           {
-            reinvestMode,
+            reinvestMode: effectiveReinvest,
             customCapUsd: Number(customReinvestCap) || 0,
-            fixedLotSize: Number(sizingConfigRef.current.fixedLotSize) || 0.10,
-            riskPct: Number(sizingConfigRef.current.pineConfig?.riskPctPerTrade) || 1.0,
-            pineConfig: sizingConfigRef.current.pineConfig
+            fixedLotSize:
+              activePine?.strategyPreset === 'CUSTOM_MANUAL' && activePine?.sizingMode === 'FIXED_LOT'
+                ? Number(activePine.manualLotSize) || Number(sizingConfigRef.current.fixedLotSize) || 0.10
+                : Number(sizingConfigRef.current.fixedLotSize) || 0.10,
+            riskPct: Number(activePine?.riskPctPerTrade) || 1.0,
+            pineConfig: activePine
           }
         );
 
@@ -1765,6 +1994,9 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       }
 
       setBridgeError(null);
+      confirmLiveEngineStrategyEcho(
+        result.activeStrategyId || result.l2?.strategyId || result.strategy
+      );
 
       if (Object.prototype.hasOwnProperty.call(result, 'l2')) {
         const nextL2 = result.l2 && typeof result.l2 === 'object' ? result.l2 : null;
@@ -1858,10 +2090,11 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     customReinvestCap,
     fixedLotSize,
     pineConfig,
-    processPositionOpenAlerts
+    processPositionOpenAlerts,
+    confirmLiveEngineStrategyEcho
   ]);
 
-  const syncAlpacaPaperState = useCallback(async () => {
+  const syncAlpacaPaperState = useCallback(async (pineOverride = null) => {
     if (brokerProvider !== 'ALPACA') {
       return;
     }
@@ -1876,11 +2109,14 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     setIsSyncing(true);
 
     try {
+      const activePine = pineOverride || sizingConfigRef.current.pineConfig;
       const result =
         await window.argus.getAlpacaPaperState(brokerAccountMode, {
           reinvestMode,
           customCapUsd: Number(customReinvestCap) || 0,
-          riskPct: Number(sizingConfigRef.current.pineConfig?.riskPctPerTrade) || 1.0
+          fixedLotSize: Number(sizingConfigRef.current.fixedLotSize) || 0.10,
+          riskPct: Number(activePine?.riskPctPerTrade) || 1.0,
+          pineConfig: activePine
         });
 
       if (result?.skipped) {
@@ -2308,13 +2544,41 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
     try {
       let data = null;
+      const checkPayload = {
+        clientEmail: cleanEmail,
+        clientAccountHash: liveClientAccountHash,
+        realizedProfitUsd: isFeeExemptPaperOrDemo ? 0 : Math.max(0, sevenDaySettledProfitUsd),
+        accountCurrency: acctCurrencyUpper
+      };
       if (window.argus?.checkLicenseStatus) {
-        data = await window.argus.checkLicenseStatus(cleanEmail);
+        data = await window.argus.checkLicenseStatus(checkPayload);
       } else {
-        const res = await fetch(
-          `${ARGUS_LICENSE_STATUS_ENDPOINT}?clientEmail=${encodeURIComponent(cleanEmail)}`
-        );
+        const qs = new URLSearchParams({ clientEmail: cleanEmail });
+        if (liveClientAccountHash) qs.set('clientAccountHash', liveClientAccountHash);
+        if (!isFeeExemptPaperOrDemo && sevenDaySettledProfitUsd > 0) {
+          qs.set('realizedProfitUsd', Math.max(0, sevenDaySettledProfitUsd).toFixed(2));
+        }
+        qs.set('accountCurrency', acctCurrencyUpper);
+        const res = await fetch(`${ARGUS_LICENSE_STATUS_ENDPOINT}?${qs.toString()}`);
         data = await res.json();
+      }
+
+      if (data?.success && Number(data.serverNowMs) > 0) {
+        serverClockAnchorRef.current = {
+          serverNowMs: Number(data.serverNowMs),
+          perfNowMs: typeof performance !== 'undefined' ? performance.now() : 0,
+          cycleExpiresAtMs: Number(data.cycleExpiresAtMs || data.expiresAtMs || 0)
+        };
+      }
+
+      if (data?.success && liveClientAccountHash) {
+        setServerAccountBinding({
+          accountHashKey: liveClientAccountHash,
+          settledHwmUsd: Math.max(0, Number(data.settledHighWaterMarkUsd || 0)),
+          settledHwmEur: Math.max(0, Number(data.settledHighWaterMarkEur || 0)),
+          realizedFloorUsd: Math.max(0, Number(data.realizedProfitFloorUsd || 0)),
+          feeOverdueLocked: Boolean(data.feeOverdueLocked)
+        });
       }
 
       if (data?.success && data?.revoked === true) {
@@ -2345,57 +2609,95 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         setRevokedReason('');
       }
 
-      if (data?.success && data?.licensed) {
-        const unlockedAtMs = Number(data.unlockedAtMs) || Date.now();
+      if (data?.success && data?.feeOverdueLocked === true && !isFeeExemptPaperOrDemo) {
+        setLicenseDaysLeft(0);
+        setArgusAutopilot(false);
+        try {
+          localStorage.setItem('argus_public_autopilot', 'false');
+        } catch {}
+        setBridgeError(
+          'WEEKLY LICENSE EXPIRED: Live broker account has an unsettled 15% performance fee above High-Water Mark. Settle via PAY to unlock trading.'
+        );
+        return false;
+      }
+
+      const hasAuthoritativeHwm =
+        typeof data?.settledHighWaterMarkUsd === 'number' ||
+        typeof data?.settledHighWaterMarkEur === 'number';
+      const serverSettledNative =
+        acctCurrencyUpper === 'EUR'
+          ? Number(data?.settledHighWaterMarkEur || 0)
+          : Number(data?.settledHighWaterMarkUsd || 0);
+
+      if (data?.success && (data?.licensed || (hasAuthoritativeHwm && serverSettledNative > settledHwmVal))) {
+        const unlockedAtMs = Number(data.unlockedAtMs || data.serverNowMs) || Date.now();
         const lastSettledUnlockMs = Number(localStorage.getItem('argus_last_settled_unlock_ms') || 0);
-        if (unlockedAtMs > lastSettledUnlockMs) {
+        if (unlockedAtMs > lastSettledUnlockMs || (hasAuthoritativeHwm && serverSettledNative > settledHwmVal)) {
           localStorage.setItem('argus_last_settled_unlock_ms', String(unlockedAtMs));
-          if (!isFeeExemptPaperOrDemo && window.argus?.settleHighWaterMark && sevenDaySettledProfitUsd > 0) {
+          const targetSettledProfit = hasAuthoritativeHwm
+            ? serverSettledNative
+            : sevenDaySettledProfitUsd;
+          if (!isFeeExemptPaperOrDemo && window.argus?.settleHighWaterMark && targetSettledProfit > 0) {
             try {
               const hwmRes = await window.argus.settleHighWaterMark({
                 broker: brokerProvider,
                 accountMode: 'REAL',
-                settledProfit: sevenDaySettledProfitUsd
+                settledProfit: targetSettledProfit
               });
               const nextHwm = Number(
-                hwmRes?.settledHighWaterMark ?? Math.max(settledHwmVal, sevenDaySettledProfitUsd)
+                hwmRes?.settledHighWaterMark ?? Math.max(settledHwmVal, targetSettledProfit)
               );
+              const nextBillable = Math.max(
+                0,
+                Number((effectiveRealizedNative - nextHwm).toFixed(2))
+              );
+              const nextFeeNative = Number((nextBillable * 0.15).toFixed(2));
               setArgusAccount((prev) => ({
                 ...prev,
                 settledHighWaterMark: nextHwm,
-                billableProfitUsd: 0,
-                platformFee15Eur: 0,
-                platformFee15Usd: 0
+                billableProfitUsd: nextBillable,
+                platformFee15Eur:
+                  acctCurrencyUpper === 'EUR'
+                    ? nextFeeNative
+                    : Number((nextFeeNative * 0.92).toFixed(2)),
+                platformFee15Usd:
+                  acctCurrencyUpper === 'EUR'
+                    ? Number((nextFeeNative / 0.92).toFixed(2))
+                    : nextFeeNative
               }));
             } catch {}
           }
-          try {
-            const rawMulti = JSON.parse(localStorage.getItem('argus_multi_broker_profit_v1') || '{}');
-            if (rawMulti && typeof rawMulti === 'object') {
-              const cleared = {};
-              Object.entries(rawMulti).forEach(([k, v]) => {
-                cleared[k] = v && typeof v === 'object' ? { ...v, billableUsd: 0 } : v;
-              });
-              localStorage.setItem('argus_multi_broker_profit_v1', JSON.stringify(cleared));
-              setMultiBrokerBillableTotalUsd(0);
-            }
-          } catch {}
+          if (data?.licensed) {
+            try {
+              const rawMulti = JSON.parse(localStorage.getItem('argus_multi_broker_profit_v1') || '{}');
+              if (rawMulti && typeof rawMulti === 'object') {
+                const cleared = {};
+                Object.entries(rawMulti).forEach(([k, v]) => {
+                  cleared[k] = v && typeof v === 'object' ? { ...v, billableUsd: 0 } : v;
+                });
+                localStorage.setItem('argus_multi_broker_profit_v1', JSON.stringify(cleared));
+                setMultiBrokerBillableTotalUsd(0);
+              }
+            } catch {}
+          }
           if (brokerProvider === 'ALPACA') {
             syncAlpacaPaperState();
           } else {
             invokeArgusBridge('GET_L2');
           }
         }
-        localStorage.setItem('argus_license_cycle_start_ms', String(unlockedAtMs));
-        setLicenseDaysLeft(Number(data.daysRemaining) || LICENSE_DURATION_DAYS);
-        setBridgeError(null);
-        if (!needsPersonalUseAcceptance) {
-          setShowLicenseModal(false);
+        if (data?.licensed) {
+          localStorage.setItem('argus_license_cycle_start_ms', String(unlockedAtMs));
+          setLicenseDaysLeft(Number(data.daysRemaining) || LICENSE_DURATION_DAYS);
+          setBridgeError(null);
+          if (!needsPersonalUseAcceptance) {
+            setShowLicenseModal(false);
+          }
+          if (!silent) {
+            setStatusMessage(`Cloud license verified for ${cleanEmail} (${data.daysRemaining || 7} days active).`);
+          }
+          return true;
         }
-        if (!silent) {
-          setStatusMessage(`Cloud license verified for ${cleanEmail} (${data.daysRemaining || 7} days active).`);
-        }
-        return true;
       }
     } catch {
       // Ignore transient network errors during background polling
@@ -2405,8 +2707,11 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     clientEmail,
     brokerProvider,
     isFeeExemptPaperOrDemo,
+    liveClientAccountHash,
+    acctCurrencyUpper,
     settledHwmVal,
     sevenDaySettledProfitUsd,
+    effectiveRealizedNative,
     needsPersonalUseAcceptance,
     syncAlpacaPaperState,
     invokeArgusBridge
@@ -2924,7 +3229,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         data = await window.argus.createStripeCheckoutSession({
           clientEmail: cleanEmail,
           weeklyProfitUsd: checkoutProfitUsd,
-          feeCentsEur: checkoutFeeCentsEur
+          realizedProfitUsd: Math.max(0, effectiveRealizedNative),
+          feeCentsEur: checkoutFeeCentsEur,
+          clientAccountHash: liveClientAccountHash,
+          accountCurrency: acctCurrencyUpper
         });
       } else {
         const response = await fetch(ARGUS_CHECKOUT_ENDPOINT, {
@@ -2933,7 +3241,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           body: JSON.stringify({
             clientEmail: cleanEmail,
             weeklyProfitUsd: checkoutProfitUsd,
-            feeCentsEur: checkoutFeeCentsEur
+            realizedProfitUsd: Math.max(0, effectiveRealizedNative),
+            feeCentsEur: checkoutFeeCentsEur,
+            clientAccountHash: liveClientAccountHash,
+            accountCurrency: acctCurrencyUpper
           })
         });
         data = await response.json();
@@ -2964,6 +3275,61 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       setIsCheckoutLoading(false);
     }
   };
+
+  const { cloudSyncActive } = useArgusCloudSync({
+    currentUser: nexus?.currentUser || null,
+    argusVersion: ARGUS_APP_VERSION,
+    brokerProvider,
+    brokerLabel: getBrokerLabel(brokerProvider),
+    brokerAccountMode,
+    currency: argusAccount.currency || 'USD',
+    statusMessage,
+    argusSymbol,
+    argusAccount,
+    dailyNetProfitUsd,
+    rawWeeklyProfitUsd,
+    dailyWins,
+    dailyLosses,
+    dailyWinRate,
+    platformFeeDueEur,
+    isFeeExemptPaperOrDemo,
+    argusAutopilot,
+    pineConfig,
+    reinvestMode,
+    customReinvestCap,
+    fixedLotSize,
+    guardConfig,
+    guardStatus,
+    vaultModeProfiles,
+    brokerLabelsMap: BROKER_LABELS,
+    assetBasket: ASSET_BASKET,
+    defaultGuardConfig: DEFAULT_GUARD_CONFIG,
+    argusPositions,
+    argusLedger,
+    effectiveLicenseRevoked,
+    revokedReason,
+    isLicenseExpired,
+    needsPersonalUseAcceptance,
+    profitMilestonesStorageKey: PROFIT_MILESTONES_STORAGE_KEY,
+    setArgusAutopilot,
+    setPineConfig,
+    setReinvestMode,
+    setCustomReinvestCap,
+    setFixedLotSize,
+    setGuardConfig,
+    setGuardStatus,
+    setStatusMessage,
+    setBridgeError,
+    setBrokerProvider,
+    setBrokerAccountMode,
+    setVaultModeProfiles,
+    setArgusL2Data,
+    lastSavedVaultSelectionRef,
+    prevGuardLockRef,
+    seededMilestoneAnchorRef,
+    invokeArgusBridge,
+    syncAlpacaPaperState
+  });
 
   const getTradingViewChartUrl = (sym) => {
     const clean = ASSET_BASKET.includes(sym) ? sym : 'BTC/USD';
@@ -3005,7 +3371,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       ICHIMOKU: 'IchimokuCloud@tv-basicstudies',
       STOCH: 'StochasticRSI@tv-basicstudies'
     };
-    const activeStudies = (tvIndicators.length ? tvIndicators : ['RSI', 'EMA'])
+    const activeStudies = chartVisualOverlays
       .map((k) => studyCodeMap[k])
       .filter(Boolean)
       .join('%1F');
@@ -3072,6 +3438,15 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
                   5-NODE COUNCIL: {argusL2Data?.macroRegime || 'ACTIVE'}
                 </span>
+                {cloudSyncActive && (
+                  <span
+                    className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-300 flex items-center gap-1.5"
+                    title="Live PC ↔ Nexus Mobile Cloud Sync Active"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                    MOBILE SYNC
+                  </span>
+                )}
               </div>
               <p className="text-zinc-400 text-[10px] font-mono mt-1">
                 STATUS: <span className="text-cyan-300">{statusMessage}</span>
@@ -3640,13 +4015,11 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
               </span>
             </div>
             <div className="flex items-baseline justify-between mt-0.5">
-              <span className={`text-base font-black ${effectiveWeeklyProfitUsd > 0 || rawWeeklyProfitUsd >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                {effectiveWeeklyProfitUsd > 0
-                  ? `+${acctCcySymbol}${effectiveWeeklyProfitUsd.toFixed(2)}`
-                  : `${rawWeeklyProfitUsd >= 0 ? '+' : '-'}${acctCcySymbol}${Math.abs(rawWeeklyProfitUsd).toFixed(2)}`}
+              <span className={`text-base font-black ${rawWeeklyProfitUsd >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                {rawWeeklyProfitUsd >= 0 ? '+' : '-'}{acctCcySymbol}{Math.abs(rawWeeklyProfitUsd).toFixed(2)}
               </span>
               <span className="text-[8px] text-amber-300 font-bold">
-                {isFeeExemptPaperOrDemo ? 'Fee: €0.00 (Demo)' : `15% Fee: -${acctCcySymbol}${platformFeeDueUsd.toFixed(2)}`}
+                {isFeeExemptPaperOrDemo ? 'Fee: €0.00 (Demo)' : `15% Fee: -${acctCcySymbol}${platformFeeDueNative.toFixed(2)}`}
               </span>
             </div>
             <div className="flex items-center justify-between text-[8px] text-zinc-300">
@@ -3665,7 +4038,11 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           <div className="bg-black border border-zinc-800 p-2.5 rounded-xl shadow-inner flex flex-col justify-between">
             <div className="flex items-center justify-between text-[8px] font-black uppercase tracking-wider text-zinc-500">
               <span>Active Pools (3+3)</span>
-              <span className="text-emerald-400">Multi-Stage Trail ON</span>
+              <span className={pineConfig.strategyPreset === 'CUSTOM_MANUAL' && !pineConfig.trailingEnabled ? 'text-cyan-300' : 'text-emerald-400'}>
+                {pineConfig.strategyPreset === 'CUSTOM_MANUAL' && !pineConfig.trailingEnabled
+                  ? 'Fixed SL / TP'
+                  : 'Multi-Stage Trail ON'}
+              </span>
             </div>
             {(() => {
               const cryptoOpen = argusPositions.filter((p) => {
@@ -3730,7 +4107,27 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
               </button>
             </div>
 
-            {reinvestMode === 'CUSTOM' ? (
+            {pineConfig.strategyPreset === 'CUSTOM_MANUAL' &&
+            pineConfig.sizingMode === 'FIXED_CURRENCY_RISK' ? (
+              <div className="flex items-center justify-between gap-1 mt-0.5">
+                <span className="text-[8px] text-cyan-300 font-bold">Fixed 1R ({acctCcySymbol}):</span>
+                <input
+                  type="number"
+                  min="1"
+                  max="100000"
+                  step="5"
+                  value={pineConfig.fixedRiskCurrency ?? 50}
+                  onChange={(e) => {
+                    const val = Math.max(1, Math.min(100000, Number(e.target.value) || 50));
+                    const updated = { ...pineConfig, fixedRiskCurrency: val };
+                    setPineConfig(updated);
+                    localStorage.setItem('argus_pine_config', JSON.stringify(updated));
+                  }}
+                  className="w-16 bg-zinc-950 border border-cyan-500/50 focus:border-cyan-400 rounded px-1.5 py-0.5 text-[10px] font-black text-white outline-none text-right"
+                  title="Fixed monetary Stop-Loss risk per trade (Preset 5 Custom Strategy)"
+                />
+              </div>
+            ) : reinvestMode === 'CUSTOM' ? (
               <div className="flex items-center gap-1 mt-0.5">
                 <span className="text-[9px] text-amber-300 font-bold">Cap $:</span>
                 <input
@@ -3783,7 +4180,12 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
             )}
 
             <div className="flex items-center justify-between text-[8px] text-zinc-400 truncate">
-              {reinvestMode === 'CUSTOM' ? (
+              {pineConfig.strategyPreset === 'CUSTOM_MANUAL' &&
+              pineConfig.sizingMode === 'FIXED_CURRENCY_RISK' ? (
+                <span className="text-cyan-300 truncate">
+                  SL Risk: {acctCcySymbol}{Number(pineConfig.fixedRiskCurrency ?? 50).toFixed(2)} / trade (Fixed 1R)
+                </span>
+              ) : reinvestMode === 'CUSTOM' ? (
                 <span>
                   Pocket Reserve:{' '}
                   <strong className="text-emerald-300">
@@ -4287,13 +4689,35 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                 Live TradingView Candles ({argusSymbol})
               </span>
               <div className="flex items-center gap-1.5">
+                {(() => {
+                  const activeSid = pineConfig.strategyPreset || 'APEX_5M_HYBRID';
+                  const isVerifiedLive =
+                    liveEngineConfirmation.engineConfirmedStrategyId === activeSid;
+                  return (
+                    <span
+                      className={`text-[8px] px-2 py-0.5 rounded font-black uppercase border ${
+                        activeSid === 'CUSTOM_MANUAL'
+                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/50'
+                          : 'bg-zinc-900 text-cyan-300 border-cyan-500/35'
+                      }`}
+                      title={
+                        isVerifiedLive
+                          ? `Verified active on live ARGUS engine (${activeSid}${liveEngineConfirmation.verifiedAtShort ? ` · ${liveEngineConfirmation.verifiedAtShort}` : ''})`
+                          : `Configured live ARGUS strategy (${activeSid})`
+                      }
+                    >
+                      {isVerifiedLive ? '● LIVE ✓ ' : '● LIVE: '}
+                      {activeSid}
+                    </span>
+                  );
+                })()}
                 <button
                   type="button"
-                  onClick={() => setShowPineModal(true)}
+                  onClick={handleOpenStrategyStudio}
                   className="text-[9px] px-2.5 py-0.5 rounded bg-purple-950/80 hover:bg-purple-900 text-purple-200 border border-purple-500/50 font-black uppercase transition-all"
-                  title="Open ARGUS Pine Script v5 Indicator & Strategy Studio"
+                  title="Open ARGUS Strategy Studio & Custom Rule Builder"
                 >
-                  ⚡ Pine Studio
+                  ⚡ Strategy Studio
                 </button>
                 <span className="text-[9px] px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-700">
                   5m FEED
@@ -4302,7 +4726,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
             </div>
             <div className="flex-1 min-h-0 rounded-lg overflow-hidden border border-zinc-800 bg-zinc-950">
               <iframe
-                key={argusSymbol}
+                key={`${argusSymbol}_${chartVisualOverlays.join('-')}`}
                 title={`TradingView_${argusSymbol}`}
                 src={getTradingViewChartUrl(argusSymbol)}
                 className="w-full h-full border-0"
@@ -4355,9 +4779,30 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                     return (
                       <div key={pos.id || i} className="p-2 rounded bg-zinc-950 border border-cyan-500/30 space-y-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`font-black ${pos.side === 'BUY' ? 'text-emerald-400' : 'text-red-400'}`}>
-                            {pos.side} {pos.symbol}
-                          </span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={`font-black ${pos.side === 'BUY' ? 'text-emerald-400' : 'text-red-400'}`}>
+                              {pos.side} {pos.symbol}
+                            </span>
+                            {(() => {
+                              const posSid =
+                                pos.strategyId ||
+                                pos.strategy_id ||
+                                pineConfig.strategyPreset ||
+                                'QUANT_V4_1H_15M';
+                              return (
+                                <span
+                                  className={`px-1.5 py-0.2 rounded text-[7px] font-black uppercase border truncate ${
+                                    posSid === 'CUSTOM_MANUAL'
+                                      ? 'bg-purple-950/80 text-purple-200 border-purple-500/50'
+                                      : 'bg-zinc-900 text-cyan-300 border-zinc-700'
+                                  }`}
+                                  title={`Triggered by strategyId: ${posSid}`}
+                                >
+                                  {posSid}
+                                </span>
+                              );
+                            })()}
+                          </div>
                           {isAlpacaBroker && pos.ownershipLabel && (
                             <span className={`text-[7px] font-black uppercase ${
                               pos.ownershipStatus === 'ARGUS_QUANTITY_MATCH'
@@ -5326,492 +5771,1058 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         </div>
       )}
 
-      {/* PINE SCRIPT V5 INDICATOR & STRATEGY STUDIO MODAL */}
-      {showPineModal && (
-        <div className="absolute inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-6">
-          <div className="w-full max-w-2xl bg-zinc-950 border border-purple-500/50 rounded-2xl p-6 shadow-2xl font-mono space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h3 className="text-sm font-black uppercase tracking-widest text-purple-300 flex items-center gap-2">
-                ⚡ ARGUS Pine Script v5 Strategy &amp; Indicator Studio
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowPineModal(false)}
-                className="text-zinc-500 hover:text-white"
-              >
-                <X size={18} />
-              </button>
-            </div>
+      {/* ARGUS STRATEGY STUDIO & CUSTOM RULE BUILDER MODAL */}
+      {showPineModal && (() => {
+        const draftCfg = studioDraftConfig || pineConfig;
+        const sanitizedDraftCmp = sanitizePineConfig({
+          ...draftCfg,
+          assetFilterMode: pineConfig.assetFilterMode,
+          allowedAssets: pineConfig.allowedAssets,
+          enabled: true
+        });
+        const sanitizedLiveCmp = sanitizePineConfig({
+          ...pineConfig,
+          enabled: true
+        });
+        const studioCompareKeys = [
+          'strategyPreset',
+          'tradeDirection',
+          'sizingMode',
+          'fixedRiskCurrency',
+          'emaFast',
+          'emaSlow',
+          'rsiLength',
+          'rsiBuyMax',
+          'rsiSellMin',
+          'minConviction',
+          'stopLossPct',
+          'takeProfitPct',
+          'manualLotSize',
+          'riskPctPerTrade',
+          'trailingEnabled',
+          'trailingActivationR',
+          'trailingDistancePct',
+          'chopFilter'
+        ];
+        const hasUnappliedStudioChanges = studioCompareKeys.some(
+          (k) => sanitizedDraftCmp[k] !== sanitizedLiveCmp[k]
+        );
+        const liveStrategyId = pineConfig.strategyPreset || 'APEX_5M_HYBRID';
+        const isLiveEngineEchoVerified =
+          liveEngineConfirmation.engineConfirmedStrategyId === liveStrategyId;
 
-            {/* FIXED STRATEGIES & MANUAL CUSTOM STRATEGY SELECTOR DROPDOWN */}
-            <div className="p-3 rounded-xl bg-black border border-purple-500/40 space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-[9px] font-black uppercase tracking-wider text-purple-300">
-                  Execution Strategy Engine (Fixed Presets or Manual Custom Strategy)
-                </label>
-                <span className="text-[8px] px-2 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-500/40 font-bold">
-                  {pineConfig.strategyPreset === 'CUSTOM_MANUAL'
-                    ? '🛠️ MANUAL / CUSTOM STRATEGY UNLOCKED'
-                    : pineConfig.strategyPreset === 'MARKOV_SMC_VOTING'
-                      ? '🔀 MARKOV + SMC 11-INDICATOR VOTING ACTIVE'
-                      : pineConfig.strategyPreset === 'STOCHASTIC_SMC'
-                        ? '📡 STOCHASTIC 8,3,3 + SMC REGIME ACTIVE'
-                        : pineConfig.strategyPreset === 'APEX_5M_HYBRID'
-                          ? '⚡ 5M APEX WHALE & SCALPER ACTIVE'
-                          : '🛡️ 1H/15M INSTITUTIONAL ACTIVE'}
-                </span>
-              </div>
-              <select
-                value={pineConfig.strategyPreset || 'APEX_5M_HYBRID'}
-                onChange={(e) => {
-                  const preset = e.target.value;
-                  if (preset === 'CUSTOM_MANUAL') {
-                    setPineConfig({
-                      ...pineConfig,
-                      enabled: true,
-                      strategyPreset: 'CUSTOM_MANUAL',
-                      emaFast: pineConfig.emaFast || 9,
-                      emaSlow: pineConfig.emaSlow || 21,
-                      rsiLength: pineConfig.rsiLength || 14,
-                      rsiBuyMax: pineConfig.rsiBuyMax || 64.0,
-                      minConviction: pineConfig.minConviction || 60.0,
-                      stopLossPct: pineConfig.stopLossPct || 0.70,
-                      takeProfitPct: pineConfig.takeProfitPct || 1.50,
-                      manualLotSize: pineConfig.manualLotSize || Number(fixedLotSize) || 0.10,
-                      scriptText: `//@version=5\nstrategy("User Custom Manual Strategy", overlay=true)\nemaFast = ta.ema(close, ${pineConfig.emaFast || 9})\nemaSlow = ta.ema(close, ${pineConfig.emaSlow || 21})\nrsiVal  = ta.rsi(close, ${pineConfig.rsiLength || 14})\nlongCond = emaFast > emaSlow and rsiVal <= ${pineConfig.rsiBuyMax || 64.0}\nif (longCond)\n    strategy.entry("CUSTOM_MANUAL_LONG", strategy.long)`
-                    });
-                  } else if (preset === 'STOCHASTIC_SMC') {
-                    setPineConfig({
-                      ...pineConfig,
-                      enabled: true,
-                      strategyPreset: 'STOCHASTIC_SMC',
-                      rsiBuyMax: 65.0,
-                      minConviction: 60.0,
-                      stopLossPct: 0.65,
-                      takeProfitPct: 1.50,
-                      scriptText: `//@version=5\nstrategy("Stochastic 8,3,3 + SMC Regime Strategy", overlay=true)\n// H1 Regime Filter (EMA50/200 + EMA21 Slope) blocks sideways markets\n// Votes: BOS M15 (4), CHoCH M5 (3), Stoch 8,3,3 (2), EMA 9/21 M5 (2), Engulfing M5 (2), RSI M5 (2), BOS H1 (1), EMA H1 (1)\nk = ta.sma(ta.stoch(close, high, low, 8), 3)\nd = ta.sma(k, 3)\nif (k < 20 or k > d)\n    strategy.entry("STOCH_SMC_LONG", strategy.long)`
-                    });
-                  } else if (preset === 'MARKOV_SMC_VOTING') {
-                    setPineConfig({
-                      ...pineConfig,
-                      enabled: true,
-                      strategyPreset: 'MARKOV_SMC_VOTING',
-                      rsiBuyMax: 65.0,
-                      minConviction: 62.0,
-                      stopLossPct: 0.65,
-                      takeProfitPct: 1.60,
-                      scriptText: `//@version=5\nstrategy("Switching Markov Chains + 2-Level SMC Voting", overlay=true)\n// Level 1 Filters: H1 EMA50/200 Regime + M15 Markov (Volatility & Efficiency Ratio) + M5 SMA20 + M5 3-Candle Filter\n// Level 2 Voting (17 Max Votes): BOS M15 (4, Tie-Breaker), CHoCH M5 (3), RSI M5 (2), EMA 9/21 M5 (2), Engulfing M5 (2), Stoch 8,3,3 M5 (2), BOS H1 (1), EMA H1 (1)\nsma20 = ta.sma(close, 20)\nif (close > sma20)\n    strategy.entry("MARKOV_SMC_LONG", strategy.long)`
-                    });
-                  } else if (preset === 'APEX_5M_HYBRID') {
-                    setPineConfig({
-                      ...pineConfig,
-                      enabled: true,
-                      strategyPreset: 'APEX_5M_HYBRID',
-                      rsiBuyMax: 66.0,
-                      minConviction: 60.0,
-                      stopLossPct: 0.65,
-                      takeProfitPct: 1.50,
-                      scriptText: `//@version=5\nstrategy("ARGUS 5m Apex Whale & ECN Scalper", overlay=true)\nemaFast = ta.ema(close, 9)\nemaSlow = ta.ema(close, 21)\nrsiVal  = ta.rsi(close, 14)\nlongCond = emaFast >= emaSlow and rsiVal >= 40 and rsiVal <= 66\nif (longCond)\n    strategy.entry("ARGUS_5M_APEX", strategy.long)`
-                    });
-                  } else {
-                    setPineConfig({
-                      ...pineConfig,
-                      enabled: true,
-                      strategyPreset: 'QUANT_V4_1H_15M',
-                      rsiBuyMax: 62.0,
-                      minConviction: 60.0,
-                      stopLossPct: 0.85,
-                      takeProfitPct: 1.50,
-                      scriptText: `//@version=5\nstrategy("ARGUS Quant V4 Institutional (1H/15m)", overlay=true)\nemaFast = ta.ema(close, 9)\nemaSlow = ta.ema(close, 21)\nemaMacro = ta.ema(close, 50)\nrsiVal  = ta.rsi(close, 14)\nlongCond = emaFast > emaSlow and close > emaMacro and rsiVal < 62.0\nif (longCond)\n    strategy.entry("ARGUS_V4_LONG", strategy.long)`
-                    });
-                  }
-                }}
-                className="w-full bg-zinc-950 border border-purple-500/50 focus:border-cyan-400 rounded-lg px-3 py-2 text-xs text-white font-bold outline-none"
-              >
-                <option value="QUANT_V4_1H_15M">
-                  Preset 1: Quant V4 Institutional (1H / 15m Structural Trend)
-                </option>
-                <option value="APEX_5M_HYBRID">
-                  Preset 2: 5m Apex Whale &amp; ECN Scalper (5m Swing-Wave + 0%-Fee Stock/ETF Scalper)
-                </option>
-                <option value="STOCHASTIC_SMC">
-                  Preset 3: Stochastic Strategy (Stochastic 8,3,3 + CHoCH/BOS SMC + H1 Regime Filter)
-                </option>
-                <option value="MARKOV_SMC_VOTING">
-                  Preset 4: Switching Markov Chains Strategy (2-Level Markov + 11-Indicator SMC Voting)
-                </option>
-                <option value="CUSTOM_MANUAL">
-                  Preset 5: Manual / Custom Strategy (Unlock Custom Parameters, Lot Size &amp; Pine Script)
-                </option>
-              </select>
-              <p className="text-[8px] text-zinc-400 leading-relaxed">
-                {pineConfig.strategyPreset === 'CUSTOM_MANUAL'
-                  ? 'Manual / Custom Strategy Mode: Unlocks custom EMA Fast/Slow, RSI Ceiling, Min Conviction, Stop-Loss %, Take-Profit %, Manual Lot Size, and Custom Pine Script below without interfering with Fixed Presets 1–4.'
-                  : '🔒 Fixed Preset Active: Manual inputs below are locked so they cannot interfere with this preset. Select "Preset 5: Manual / Custom Strategy" above to unlock custom parameters and manual lot size.'}
-              </p>
-
-              {/* UNIVERSAL RISK % & CHOP FILTER (APPLIES ACROSS ALL PRESETS 1–5) */}
-              <div className="pt-2 mt-1 border-t border-zinc-800 grid grid-cols-2 gap-3 items-center text-[9px]">
-                <label className="flex items-center gap-2 text-emerald-300 font-bold cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={pineConfig.chopFilter !== false}
-                    onChange={(e) => {
-                      const updated = { ...pineConfig, chopFilter: e.target.checked };
-                      setPineConfig(updated);
-                      localStorage.setItem('argus_pine_config', JSON.stringify(updated));
-                    }}
-                    className="accent-emerald-400"
-                  />
-                  <span>Universal Chop &amp; Efficiency Filter (Blocks Sideways Markets)</span>
-                </label>
-
-                <div className="flex items-center justify-end gap-2">
-                  <span className="text-cyan-300 font-bold">Risk % Per Trade (SL Risk):</span>
-                  <input
-                    type="number"
-                    min="0.25"
-                    max="3.00"
-                    step="0.25"
-                    value={pineConfig.riskPctPerTrade ?? 1.0}
-                    onChange={(e) => {
-                      const val = Math.max(0.25, Math.min(3.0, Number(e.target.value) || 1.0));
-                      const updated = { ...pineConfig, riskPctPerTrade: val };
-                      setPineConfig(updated);
-                      localStorage.setItem('argus_pine_config', JSON.stringify(updated));
-                    }}
-                    className="w-16 bg-zinc-950 border border-cyan-500/50 rounded px-2 py-1 text-white font-black text-right"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* WALK-FORWARD HISTORICAL BACKTESTER (v1.1.2 MULTI-MONTH ENGINE) */}
-            <div className="p-3 rounded-xl bg-black border border-cyan-500/40 space-y-2 text-[9px]">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
+        return (
+          <div className="absolute inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-6">
+            <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto custom-scrollbar bg-zinc-950 border border-purple-500/50 rounded-2xl p-6 shadow-2xl font-mono space-y-4">
+              <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <div>
-                  <span className="font-black uppercase tracking-wider text-cyan-300">
-                    📊 Multi-Month Walk-Forward Backtester ({argusSymbol} · {pineConfig.strategyPreset || 'APEX_5M_HYBRID'})
-                  </span>
-                  <div className="text-[8px] text-zinc-400">
-                    Bisect zero-lookahead H1/M15 alignment · Next-bar open fills · Spread Gate · Risk Lot Sizing · Gap Protection
-                  </div>
+                  <h3 className="text-sm font-black uppercase tracking-widest text-purple-300 flex items-center gap-2">
+                    ⚡ ARGUS STRATEGY STUDIO &amp; CUSTOM RULE BUILDER
+                  </h3>
+                  <p className="text-[8px] text-zinc-400 mt-0.5">
+                    Configure native Python/ECN strategy presets, symmetric BUY/SELL rules, unified 1R position sizing, and walk-forward backtests.
+                  </p>
                 </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-lg p-0.5">
-                    {[1, 3, 6, 12].map((mVal) => (
-                      <button
-                        key={mVal}
-                        type="button"
-                        onClick={() => setBacktestMonths(mVal)}
-                        className={`px-2 py-1 rounded text-[8px] font-black uppercase transition-all ${
-                          backtestMonths === mVal
-                            ? 'bg-cyan-500 text-black'
-                            : 'text-zinc-400 hover:text-white'
-                        }`}
-                        title={`Simulate ${mVal} month(s) of historical candles (cached locally in argus_bt_cache)`}
-                      >
-                        {mVal}M
-                      </button>
-                    ))}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={backtestRunning}
-                    onClick={handleRunStrategyBacktest}
-                    className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-black font-black uppercase tracking-wider text-[9px] shrink-0"
-                  >
-                    {backtestRunning ? `Simulating ${backtestMonths}M...` : `Run ${backtestMonths}M Backtest`}
-                  </button>
-
-                  {backtestResult?.success && (backtestResult.allTrades?.length > 0 || backtestResult.recentTrades?.length > 0) && (
-                    <button
-                      type="button"
-                      onClick={handleExportBacktestCsv}
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 border border-emerald-500/50 text-emerald-300 font-black uppercase tracking-wider text-[8px] shrink-0"
-                      title="Export all simulated trades to CSV"
-                    >
-                      📥 Export CSV
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {backtestResult && (
-                backtestResult.success ? (
-                  <div className="space-y-2 pt-1">
-                    {backtestResult.historyWarning && (
-                      <div className="text-[8px] text-amber-300 bg-amber-950/40 border border-amber-500/40 rounded px-2 py-1 flex items-center justify-between">
-                        <span>⚠️ {backtestResult.historyWarning}</span>
-                        <span className="text-zinc-400">{backtestResult.barsEvaluated} bars</span>
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between text-[8px] text-zinc-400 px-0.5">
-                      <span>
-                        Window: <strong className="text-zinc-200">{backtestResult.dataFrom || '—'} → {backtestResult.dataTo || '—'}</strong> ({backtestResult.barsEvaluated} × {backtestResult.timeframe} bars)
-                      </span>
-                      <span>
-                        Gates Blocked — Chop: <strong className="text-amber-300">{backtestResult.skippedByChopGate ?? 0}</strong> · Spread: <strong className="text-cyan-300">{backtestResult.skippedBySpreadGate ?? 0}</strong> · Risk: <strong className="text-purple-300">{backtestResult.skippedByRiskGate ?? 0}</strong>
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-6 gap-1.5 text-center">
-                      <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
-                        <div className="text-[7px] text-zinc-400 uppercase">Trades</div>
-                        <div className="text-[10px] font-black text-white">
-                          {backtestResult.totalTrades} ({backtestResult.wins}W/{backtestResult.losses}L)
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
-                        <div className="text-[7px] text-zinc-400 uppercase">Win Rate</div>
-                        <div className={`text-[10px] font-black ${Number(backtestResult.winRate) >= 50 ? 'text-emerald-400' : 'text-amber-300'}`}>
-                          {backtestResult.winRate}%
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
-                        <div className="text-[7px] text-zinc-400 uppercase">Profit Factor</div>
-                        <div className={`text-[10px] font-black ${Number(backtestResult.profitFactor) >= 1.2 ? 'text-emerald-400' : 'text-amber-300'}`}>
-                          {backtestResult.profitFactor}
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
-                        <div className="text-[7px] text-zinc-400 uppercase">Expectancy (R)</div>
-                        <div className={`text-[10px] font-black ${Number(backtestResult.expectancyR) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                          {Number(backtestResult.expectancyR) >= 0 ? '+' : ''}{backtestResult.expectancyR}R
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
-                        <div className="text-[7px] text-zinc-400 uppercase">Max Drawdown</div>
-                        <div className="text-[10px] font-black text-amber-300">
-                          -{backtestResult.maxDrawdownPct}% ({backtestResult.maxDrawdownR}R)
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
-                        <div className="text-[7px] text-zinc-400 uppercase">Net Return</div>
-                        <div className={`text-[10px] font-black ${Number(backtestResult.netReturnPct) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                          {Number(backtestResult.netReturnPct) >= 0 ? '+' : ''}{backtestResult.netReturnPct}% ({Number(backtestResult.netReturnR) >= 0 ? '+' : ''}{backtestResult.netReturnR}R)
-                        </div>
-                      </div>
-                    </div>
-
-                    {Array.isArray(backtestResult.monthlyBreakdown) && backtestResult.monthlyBreakdown.length > 0 && (
-                      <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pt-0.5">
-                        {backtestResult.monthlyBreakdown.map((mb) => (
-                          <div
-                            key={mb.month}
-                            className="px-2 py-1 rounded bg-zinc-950 border border-zinc-800 shrink-0 text-[8px] flex items-center gap-1.5"
-                          >
-                            <span className="text-zinc-400 font-bold">{mb.month}:</span>
-                            <span className={Number(mb.netR) >= 0 ? 'text-emerald-400 font-black' : 'text-red-400 font-black'}>
-                              {Number(mb.netR) >= 0 ? '+' : ''}{mb.netR}R
-                            </span>
-                            <span className="text-zinc-500">
-                              ({mb.wins}W/{mb.losses}L · {mb.winRate}%)
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-[9px] text-red-300 bg-red-950/40 border border-red-500/40 rounded p-2">
-                    {backtestResult.error || 'Backtest could not complete.'}
-                  </div>
-                )
-              )}
-            </div>
-
-            {(() => {
-              const isManualUnlocked = pineConfig.strategyPreset === 'CUSTOM_MANUAL';
-              return (
-                <div className={`space-y-3 transition-opacity ${isManualUnlocked ? 'opacity-100' : 'opacity-45 pointer-events-none select-none'}`}>
-                  {/* CHART INDICATOR OVERLAY TOGGLES */}
-                  <div>
-                    <div className="text-[9px] font-black uppercase tracking-wider text-cyan-400 mb-1.5 flex items-center justify-between">
-                      <span>Active TradingView Chart Indicators (Click to Toggle)</span>
-                      {!isManualUnlocked && (
-                        <span className="text-amber-300 text-[8px]">🔒 Select Preset 5 (Manual) to Edit</span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {['RSI', 'EMA', 'MACD', 'BB', 'VWAP', 'ICHIMOKU', 'STOCH'].map((ind) => {
-                        const active = tvIndicators.includes(ind);
-                        return (
-                          <button
-                            key={ind}
-                            type="button"
-                            disabled={!isManualUnlocked}
-                            onClick={() => {
-                              setTvIndicators((prev) =>
-                                prev.includes(ind) ? prev.filter((x) => x !== ind) : [...prev, ind]
-                              );
-                            }}
-                            className={`px-2.5 py-1 rounded text-[9px] font-black border transition-all ${
-                              active
-                                ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400'
-                                : 'bg-black text-zinc-500 border-zinc-800 hover:text-white'
-                            }`}
-                          >
-                            {active ? '✓ ' : '+ '}
-                            {ind}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* LIVE ENGINE EXECUTION PARAMETERS + MANUAL LOT SIZE */}
-                  <div className="grid grid-cols-4 gap-2 text-[9px]">
-                    <div>
-                      <label className="block text-zinc-400 mb-1">EMA Fast / Slow</label>
-                      <div className="grid grid-cols-2 gap-1">
-                        <input
-                          type="number"
-                          min="2"
-                          max="100"
-                          disabled={!isManualUnlocked}
-                          value={pineConfig.emaFast ?? 9}
-                          onChange={(e) => setPineConfig({ ...pineConfig, emaFast: Number(e.target.value) })}
-                          className="w-full bg-black border border-zinc-800 rounded px-1.5 py-1 text-white"
-                          title="Fast EMA Period"
-                        />
-                        <input
-                          type="number"
-                          min="5"
-                          max="200"
-                          disabled={!isManualUnlocked}
-                          value={pineConfig.emaSlow ?? 21}
-                          onChange={(e) => setPineConfig({ ...pineConfig, emaSlow: Number(e.target.value) })}
-                          className="w-full bg-black border border-zinc-800 rounded px-1.5 py-1 text-white"
-                          title="Slow EMA Period"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-zinc-400 mb-1">Max BUY RSI Ceiling</label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        disabled={!isManualUnlocked}
-                        value={pineConfig.rsiBuyMax}
-                        onChange={(e) => setPineConfig({ ...pineConfig, rsiBuyMax: Number(e.target.value) })}
-                        className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-zinc-400 mb-1">Min Conviction (0-100)</label>
-                      <input
-                        type="number"
-                        step="1"
-                        disabled={!isManualUnlocked}
-                        value={pineConfig.minConviction}
-                        onChange={(e) => setPineConfig({ ...pineConfig, minConviction: Number(e.target.value) })}
-                        className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-purple-300 font-bold mb-1">Manual Lot Size (Lots)</label>
-                      <input
-                        type="number"
-                        min="0.01"
-                        max="100"
-                        step="0.01"
-                        disabled={!isManualUnlocked}
-                        value={pineConfig.manualLotSize ?? 0.10}
-                        onChange={(e) => setPineConfig({ ...pineConfig, manualLotSize: Number(e.target.value) })}
-                        className="w-full bg-black border border-purple-500/60 rounded px-2 py-1 text-white font-bold"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5 text-[9px]">
-                    <div>
-                      <label className="block text-zinc-400 mb-1">Stop-Loss (%)</label>
-                      <input
-                        type="number"
-                        step="0.05"
-                        disabled={!isManualUnlocked}
-                        value={pineConfig.stopLossPct}
-                        onChange={(e) => setPineConfig({ ...pineConfig, stopLossPct: Number(e.target.value) })}
-                        className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-zinc-400 mb-1">Take-Profit (%)</label>
-                      <input
-                        type="number"
-                        step="0.10"
-                        disabled={!isManualUnlocked}
-                        value={pineConfig.takeProfitPct}
-                        onChange={(e) => setPineConfig({ ...pineConfig, takeProfitPct: Number(e.target.value) })}
-                        className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* PINE SCRIPT EDITOR */}
-                  <div>
-                    <label className="block text-[9px] font-black uppercase tracking-wider text-purple-300 mb-1">
-                      Custom Pine Script v5 Strategy Definition
-                    </label>
-                    <textarea
-                      rows={5}
-                      disabled={!isManualUnlocked}
-                      value={pineConfig.scriptText}
-                      onChange={(e) => setPineConfig({ ...pineConfig, scriptText: e.target.value })}
-                      className="w-full bg-black border border-zinc-800 focus:border-purple-400 rounded-lg p-3 text-[10px] text-emerald-300 font-mono outline-none"
-                    />
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="flex items-center justify-between pt-2">
-              <span className="text-[9px] text-zinc-500">
-                Parameters sync directly into the ARGUS Quant V4 Python Engine.
-              </span>
-              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setShowPineModal(false)}
-                  className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[10px] font-bold uppercase"
+                  className="text-zinc-500 hover:text-white"
                 >
-                  Close
+                  <X size={18} />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    localStorage.setItem('argus_pine_config', JSON.stringify(pineConfig));
-                    if (
-                      pineConfig.strategyPreset === 'CUSTOM_MANUAL' &&
-                      Number(pineConfig.manualLotSize) > 0
-                    ) {
-                      const lotStr = String(pineConfig.manualLotSize);
-                      setFixedLotSize(lotStr);
-                      setReinvestMode('FIXED_LOT');
-                      localStorage.setItem('argus_fixed_lot_size', lotStr);
-                      localStorage.setItem('argus_reinvest_mode', 'FIXED_LOT');
+              </div>
+
+              {/* LIVE ARGUS ENGINE SYNC & CONFIRMATION STATE BANNER */}
+              <div
+                className={`p-3 rounded-xl border space-y-1 ${
+                  hasUnappliedStudioChanges
+                    ? 'bg-amber-950/35 border-amber-500/50'
+                    : 'bg-emerald-950/35 border-emerald-500/50'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span
+                    className={`text-[9.5px] font-black uppercase tracking-wider ${
+                      hasUnappliedStudioChanges ? 'text-amber-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    {hasUnappliedStudioChanges
+                      ? `⚠️ UNAPPLIED STUDIO DRAFT — Live ARGUS is currently running ${liveStrategyId}`
+                      : `✓ ACTIVE ON LIVE ARGUS ENGINE: ${liveStrategyId}`}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {hasUnappliedStudioChanges ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStudioDraftConfig(pineConfig);
+                          setLiveApplySavedFlash(false);
+                        }}
+                        className="text-[8px] px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 text-amber-200 border border-amber-500/40 font-bold uppercase"
+                      >
+                        Reset Draft to Live
+                      </button>
+                    ) : (
+                      <span
+                        className={`text-[8px] px-2 py-0.5 rounded font-black uppercase border ${
+                          isLiveEngineEchoVerified
+                            ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/60'
+                            : 'bg-zinc-900 text-cyan-200 border-cyan-500/40'
+                        }`}
+                      >
+                        {isLiveEngineEchoVerified
+                          ? `ENGINE VERIFIED${liveEngineConfirmation.verifiedAtShort ? ` · ${liveEngineConfirmation.verifiedAtShort}` : ''}`
+                          : `SAVED FOR LIVE RUNNER${liveEngineConfirmation.appliedAtShort ? ` · ${liveEngineConfirmation.appliedAtShort}` : ''}`}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <p className="text-[8px] text-zinc-300 leading-relaxed">
+                  {hasUnappliedStudioChanges
+                    ? 'Draft edits below can be backtested safely without altering live Autopilot mid-edit. Click "Save & Apply to Live ARGUS" below to push and verify these rules on the live runner.'
+                    : liveStrategyId === 'CUSTOM_MANUAL'
+                      ? `Live Custom Rules Loaded — Direction: ${pineConfig.tradeDirection || 'BOTH'} · EMA ${pineConfig.emaFast}/${pineConfig.emaSlow} · RSI ${pineConfig.rsiLength} (BUY ≤ ${pineConfig.rsiBuyMax} / SELL ≥ ${pineConfig.rsiSellMin}) · Min Conv ${pineConfig.minConviction} · Sizing: ${pineConfig.sizingMode}${pineConfig.sizingMode === 'FIXED_CURRENCY_RISK' ? ` (${acctCcySymbol}${pineConfig.fixedRiskCurrency})` : pineConfig.sizingMode === 'FIXED_LOT' ? ` (${pineConfig.manualLotSize} lot)` : ` (${pineConfig.riskPctPerTrade}%)`} · SL ${pineConfig.stopLossPct}% / TP ${pineConfig.takeProfitPct}% · ${pineConfig.trailingEnabled ? `Trail ON (${pineConfig.trailingActivationR}R / ${pineConfig.trailingDistancePct}%)` : 'Fixed SL/TP (Trail OFF)'} · Chop ${pineConfig.chopFilter !== false ? 'ON' : 'OFF'} (Presets 1–4 bypassed)`
+                      : `Live Institutional Preset Locked (${liveStrategyId}) · Equity Risk ${pineConfig.riskPctPerTrade}% · Chop Filter ${pineConfig.chopFilter !== false ? 'ON' : 'OFF'} · Every opened position & journal entry is stamped with strategyId=${liveStrategyId}.`}
+                </p>
+              </div>
+
+              {/* FIXED STRATEGIES & MANUAL CUSTOM STRATEGY SELECTOR DROPDOWN */}
+              <div className="p-3 rounded-xl bg-black border border-purple-500/40 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[9px] font-black uppercase tracking-wider text-purple-300">
+                    Execution Strategy Engine (Fixed Presets 1–4 or Custom Rule Builder)
+                  </label>
+                  <span className="text-[8px] px-2 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-500/40 font-bold">
+                    {draftCfg.strategyPreset === 'CUSTOM_MANUAL'
+                      ? '🛠️ PRESET 5: CUSTOM RULE BUILDER UNLOCKED'
+                      : draftCfg.strategyPreset === 'MARKOV_SMC_VOTING'
+                        ? '🔀 MARKOV + SMC 11-INDICATOR VOTING SELECTED'
+                        : draftCfg.strategyPreset === 'STOCHASTIC_SMC'
+                          ? '📡 STOCHASTIC 8,3,3 + SMC REGIME SELECTED'
+                          : draftCfg.strategyPreset === 'APEX_5M_HYBRID'
+                            ? '⚡ 5M APEX WHALE & SCALPER SELECTED'
+                            : '🛡️ 1H/15M INSTITUTIONAL SELECTED'}
+                  </span>
+                </div>
+                <select
+                  value={draftCfg.strategyPreset || 'APEX_5M_HYBRID'}
+                  onChange={(e) => {
+                    const preset = e.target.value;
+                    setLiveApplySavedFlash(false);
+                    if (preset === 'CUSTOM_MANUAL') {
+                      setStudioDraftConfig({
+                        ...draftCfg,
+                        enabled: true,
+                        strategyPreset: 'CUSTOM_MANUAL',
+                        tradeDirection: draftCfg.tradeDirection || 'BOTH',
+                        sizingMode: draftCfg.sizingMode || 'RISK_PCT_EQUITY',
+                        fixedRiskCurrency: Number(draftCfg.fixedRiskCurrency) > 0 ? Number(draftCfg.fixedRiskCurrency) : 50.0,
+                        emaFast: draftCfg.emaFast || 9,
+                        emaSlow: draftCfg.emaSlow || 21,
+                        rsiLength: draftCfg.rsiLength || 14,
+                        rsiBuyMax: Number.isFinite(Number(draftCfg.rsiBuyMax)) ? Number(draftCfg.rsiBuyMax) : 65.0,
+                        rsiSellMin: Number.isFinite(Number(draftCfg.rsiSellMin)) ? Number(draftCfg.rsiSellMin) : 35.0,
+                        minConviction: draftCfg.minConviction || 60.0,
+                        stopLossPct: draftCfg.stopLossPct || 0.70,
+                        takeProfitPct: draftCfg.takeProfitPct || 1.50,
+                        trailingEnabled: Boolean(draftCfg.trailingEnabled),
+                        trailingActivationR: Number(draftCfg.trailingActivationR) > 0 ? Number(draftCfg.trailingActivationR) : 1.0,
+                        trailingDistancePct: Number(draftCfg.trailingDistancePct) > 0 ? Number(draftCfg.trailingDistancePct) : 0.40,
+                        manualLotSize: draftCfg.manualLotSize || Number(fixedLotSize) || 0.10
+                      });
+                    } else if (preset === 'STOCHASTIC_SMC') {
+                      setStudioDraftConfig({
+                        ...draftCfg,
+                        enabled: true,
+                        strategyPreset: 'STOCHASTIC_SMC',
+                        rsiBuyMax: 65.0,
+                        minConviction: 60.0,
+                        stopLossPct: 0.65,
+                        takeProfitPct: 1.50
+                      });
+                    } else if (preset === 'MARKOV_SMC_VOTING') {
+                      setStudioDraftConfig({
+                        ...draftCfg,
+                        enabled: true,
+                        strategyPreset: 'MARKOV_SMC_VOTING',
+                        rsiBuyMax: 65.0,
+                        minConviction: 62.0,
+                        stopLossPct: 0.65,
+                        takeProfitPct: 1.60
+                      });
+                    } else if (preset === 'APEX_5M_HYBRID') {
+                      setStudioDraftConfig({
+                        ...draftCfg,
+                        enabled: true,
+                        strategyPreset: 'APEX_5M_HYBRID',
+                        rsiBuyMax: 66.0,
+                        minConviction: 60.0,
+                        stopLossPct: 0.65,
+                        takeProfitPct: 1.50
+                      });
+                    } else {
+                      setStudioDraftConfig({
+                        ...draftCfg,
+                        enabled: true,
+                        strategyPreset: 'QUANT_V4_1H_15M',
+                        rsiBuyMax: 62.0,
+                        minConviction: 60.0,
+                        stopLossPct: 0.85,
+                        takeProfitPct: 1.50
+                      });
                     }
-                    setShowPineModal(false);
-                    setStatusMessage(
-                      pineConfig.strategyPreset === 'CUSTOM_MANUAL'
-                        ? `Custom Manual Strategy compiled & applied (Lot Size: ${Number(pineConfig.manualLotSize || 0.1).toFixed(2)}).`
-                        : `Preset Strategy (${pineConfig.strategyPreset}) compiled & applied.`
-                    );
-                    invokeArgusBridge('GET_L2', argusSymbol);
                   }}
-                  className="px-5 py-2 rounded-lg bg-purple-500 hover:bg-purple-400 text-black text-[10px] font-black uppercase tracking-widest"
+                  className="w-full bg-zinc-950 border border-purple-500/50 focus:border-cyan-400 rounded-lg px-3 py-2 text-xs text-white font-bold outline-none"
                 >
-                  Compile &amp; Apply Strategy
-                </button>
+                  <option value="QUANT_V4_1H_15M">
+                    Preset 1: Quant V4 Institutional (1H / 15m Structural Trend)
+                  </option>
+                  <option value="APEX_5M_HYBRID">
+                    Preset 2: 5m Apex Whale &amp; ECN Scalper (5m Swing-Wave + 0%-Fee Stock/ETF Scalper)
+                  </option>
+                  <option value="STOCHASTIC_SMC">
+                    Preset 3: Stochastic Strategy (Stochastic 8,3,3 + CHoCH/BOS SMC + H1 Regime Filter)
+                  </option>
+                  <option value="MARKOV_SMC_VOTING">
+                    Preset 4: Switching Markov Chains Strategy (2-Level Markov + 11-Indicator SMC Voting)
+                  </option>
+                  <option value="CUSTOM_MANUAL">
+                    Preset 5: Manual / Custom Rule Builder (Symmetric BUY/SELL, Unified Sizing &amp; Pine v5 Mirror)
+                  </option>
+                </select>
+                <p className="text-[8px] text-zinc-400 leading-relaxed">
+                  {draftCfg.strategyPreset === 'CUSTOM_MANUAL'
+                    ? 'Custom Rule Builder Unlocked: Configure Trade Direction (BOTH/BUY/SELL), EMA Fast/Slow, Symmetric BUY/SELL RSI bounds, Position Sizing Mode (Fixed €/$ Risk, Equity %, or Fixed Lot), SL/TP, and Optional Trailing Stop, then click "Save & Apply to Live ARGUS".'
+                    : '🔒 Fixed Institutional Preset Selected: Custom rule inputs below are locked so they cannot alter Presets 1–4. Select "Preset 5: Manual / Custom Rule Builder" above to unlock custom rules.'}
+                </p>
+
+                {/* UNIVERSAL RISK % & CHOP FILTER (APPLIES ACROSS PRESETS 1–5) */}
+                <div className="pt-2 mt-1 border-t border-zinc-800 grid grid-cols-2 gap-3 items-center text-[9px]">
+                  <label className="flex items-center gap-2 text-emerald-300 font-bold cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draftCfg.chopFilter !== false}
+                      onChange={(e) => {
+                        setLiveApplySavedFlash(false);
+                        setStudioDraftConfig({ ...draftCfg, chopFilter: e.target.checked });
+                      }}
+                      className="accent-emerald-400"
+                    />
+                    <span>Universal Chop &amp; Efficiency Filter (Blocks Sideways Markets)</span>
+                  </label>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <span className="text-cyan-300 font-bold">Default Equity Risk % (1R SL):</span>
+                    <input
+                      type="number"
+                      min="0.25"
+                      max="3.00"
+                      step="0.25"
+                      value={draftCfg.riskPctPerTrade ?? 1.0}
+                      onChange={(e) => {
+                        const val = Math.max(0.25, Math.min(3.0, Number(e.target.value) || 1.0));
+                        setLiveApplySavedFlash(false);
+                        setStudioDraftConfig({ ...draftCfg, riskPctPerTrade: val });
+                      }}
+                      className="w-16 bg-zinc-950 border border-cyan-500/50 rounded px-2 py-1 text-white font-black text-right"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* STRICTLY DECOUPLED CHART VISUAL OVERLAYS (UNLOCKED ACROSS ALL PRESETS) */}
+              <div className="p-3 rounded-xl bg-black border border-zinc-800 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[9px] font-black uppercase tracking-wider text-cyan-400">
+                    CHART VISUAL OVERLAYS (DISPLAY ONLY — DOES NOT AFFECT ARGUS EXECUTION)
+                  </span>
+                  <span className="text-[8px] px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-700">
+                    Always Unlocked · Zero Signal / Backtest Impact
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {['RSI', 'EMA', 'MACD', 'BB', 'VWAP', 'ICHIMOKU', 'STOCH'].map((ind) => {
+                    const active = chartVisualOverlays.includes(ind);
+                    return (
+                      <button
+                        key={ind}
+                        type="button"
+                        onClick={() => {
+                          setChartVisualOverlays((prev) => {
+                            const next = prev.includes(ind)
+                              ? prev.filter((x) => x !== ind)
+                              : [...prev, ind];
+                            try {
+                              localStorage.setItem('argus_chart_visual_overlays_v1', JSON.stringify(next));
+                            } catch {}
+                            return next;
+                          });
+                        }}
+                        className={`px-2.5 py-1 rounded text-[9px] font-black border transition-all ${
+                          active
+                            ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400'
+                            : 'bg-zinc-950 text-zinc-500 border-zinc-800 hover:text-white'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {ind}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* WALK-FORWARD HISTORICAL BACKTESTER */}
+              <div className="p-3 rounded-xl bg-black border border-cyan-500/40 space-y-2 text-[9px]">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <span className="font-black uppercase tracking-wider text-cyan-300">
+                      📊 Multi-Month Walk-Forward Backtester ({argusSymbol} · {draftCfg.strategyPreset || 'APEX_5M_HYBRID'})
+                    </span>
+                    <div className="text-[8px] text-zinc-400">
+                      Zero-lookahead H1/M15 alignment · Next-bar open fills · Realistic Bid/Ask Spread + Slippage + Commission · 4-Bucket Exit Accounting
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-lg p-0.5">
+                      {[1, 3, 6, 12].map((mVal) => (
+                        <button
+                          key={mVal}
+                          type="button"
+                          onClick={() => setBacktestMonths(mVal)}
+                          className={`px-2 py-1 rounded text-[8px] font-black uppercase transition-all ${
+                            backtestMonths === mVal
+                              ? 'bg-cyan-500 text-black'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                          title={`Simulate ${mVal} month(s) of historical candles`}
+                        >
+                          {mVal}M
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={backtestRunning}
+                      onClick={handleRunStrategyBacktest}
+                      className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-black font-black uppercase tracking-wider text-[9px] shrink-0"
+                    >
+                      {backtestRunning ? `Simulating ${backtestMonths}M...` : `Run ${backtestMonths}M Backtest`}
+                    </button>
+
+                    {backtestResult?.success && (backtestResult.allTrades?.length > 0 || backtestResult.recentTrades?.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={handleExportBacktestCsv}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 border border-emerald-500/50 text-emerald-300 font-black uppercase tracking-wider text-[8px] shrink-0"
+                        title="Export all simulated trades with risk_amount, pnl_currency, r_multiple, and exit_reason to CSV"
+                      >
+                        📥 Export CSV
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {backtestResult && (
+                  backtestResult.success ? (
+                    <div className="space-y-2 pt-1">
+                      {backtestResult.isSyntheticFallback && (
+                        <div className="text-[8px] text-red-200 bg-red-950/60 border border-red-500/60 rounded px-2.5 py-1.5 font-bold">
+                          🚨 SYNTHETIC TEST OVERRIDE DATA ACTIVE — NOT LIVE/HISTORICAL MARKET ARCHIVE DATA
+                        </div>
+                      )}
+
+                      {backtestResult.historyWarning && (
+                        <div className="text-[8px] text-amber-300 bg-amber-950/40 border border-amber-500/40 rounded px-2 py-1 flex items-center justify-between">
+                          <span>⚠️ {backtestResult.historyWarning}</span>
+                          <span className="text-zinc-400">{backtestResult.barsEvaluated} bars</span>
+                        </div>
+                      )}
+
+                      {/* DATA PROVENANCE & EXECUTION COST AUDIT BADGE */}
+                      <div className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 space-y-1 text-[8px]">
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                          <span className="text-zinc-300">
+                            Provenance:{' '}
+                            <strong className="text-cyan-300">
+                              {backtestResult.historySource || 'HISTORICAL_ARCHIVE'}
+                            </strong>
+                            {backtestResult.fromCache ? ' (Local Disk Cache)' : ' (Live Archive Fetch)'} · Window:{' '}
+                            <strong className="text-white">
+                              {backtestResult.dataFrom || '—'} → {backtestResult.dataTo || '—'}
+                            </strong>{' '}
+                            ({backtestResult.barsEvaluated} × {backtestResult.timeframe} bars)
+                          </span>
+                          <span className="text-purple-300 font-bold">
+                            Sizing: {backtestResult.sizingModeUsed || backtestResult.sizingMode || 'RISK_PCT_EQUITY'}
+                            {backtestResult.trailingEnabled ? ' · Trail ON' : ' · Fixed SL/TP'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between flex-wrap gap-2 text-zinc-400">
+                          <span>
+                            Modeled Costs — Avg Spread:{' '}
+                            <strong className="text-emerald-300">
+                              {backtestResult.avgSpreadPoints ?? '—'} pts ({backtestResult.avgSpreadBps ?? '—'} bps)
+                            </strong>{' '}
+                            · Slippage:{' '}
+                            <strong className="text-emerald-300">
+                              {backtestResult.slippagePoints ?? '—'} pts/side
+                            </strong>{' '}
+                            · Commission:{' '}
+                            <strong className="text-emerald-300">
+                              {backtestResult.commissionModel || 'Included'}
+                            </strong>
+                          </span>
+                          <span>
+                            Entry Gates Blocked — Chop:{' '}
+                            <strong className="text-amber-300">{backtestResult.skippedByChopGate ?? 0}</strong> · Spread Spike (&gt;Max):{' '}
+                            <strong className="text-cyan-300">{backtestResult.skippedBySpreadGate ?? 0}</strong> · Min-Lot Risk:{' '}
+                            <strong className="text-purple-300">{backtestResult.skippedByRiskGate ?? 0}</strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* 4-BUCKET EXIT OUTCOME BREAKDOWN (TP / TRAIL / BE SCRATCH / SL) */}
+                      <div className="grid grid-cols-4 gap-1.5 text-center text-[8px]">
+                        <div className="px-2 py-1 rounded bg-emerald-950/30 border border-emerald-500/30">
+                          <span className="text-zinc-400">TP Hits: </span>
+                          <strong className="text-emerald-300">{backtestResult.tpWins ?? backtestResult.wins ?? 0}</strong>
+                        </div>
+                        <div className="px-2 py-1 rounded bg-cyan-950/30 border border-cyan-500/30">
+                          <span className="text-zinc-400">Trail Wins (&ge;0.10R): </span>
+                          <strong className="text-cyan-300">{backtestResult.trailWins ?? 0}</strong>
+                        </div>
+                        <div className="px-2 py-1 rounded bg-zinc-900 border border-zinc-700" title="Breakeven / scratch exits with |R| < 0.10 are excluded from wins so win-rate is never inflated">
+                          <span className="text-zinc-400">Breakeven (|R|&lt;0.10): </span>
+                          <strong className="text-amber-200">{backtestResult.breakevenCount ?? 0}</strong>
+                        </div>
+                        <div className="px-2 py-1 rounded bg-red-950/30 border border-red-500/30">
+                          <span className="text-zinc-400">SL Losses: </span>
+                          <strong className="text-red-300">{backtestResult.slLosses ?? backtestResult.losses ?? 0}</strong>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-6 gap-1.5 text-center">
+                        <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
+                          <div className="text-[7px] text-zinc-400 uppercase">Trades (W/BE/L)</div>
+                          <div className="text-[10px] font-black text-white">
+                            {backtestResult.totalTrades} ({backtestResult.wins}W/{backtestResult.breakevenCount ?? 0}BE/{backtestResult.losses}L)
+                          </div>
+                        </div>
+                        <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
+                          <div className="text-[7px] text-zinc-400 uppercase">Strict Win Rate</div>
+                          <div className={`text-[10px] font-black ${Number(backtestResult.winRate) >= 50 ? 'text-emerald-400' : 'text-amber-300'}`}>
+                            {backtestResult.winRate}%
+                          </div>
+                          {Number(backtestResult.breakevenCount || 0) > 0 && (
+                            <div className="text-[7px] text-zinc-500">
+                              Ex-BE: {backtestResult.decisiveWinRate ?? backtestResult.winRate}%
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
+                          <div className="text-[7px] text-zinc-400 uppercase">Avg Win / Loss</div>
+                          <div className="text-[9px] font-black text-white">
+                            <span className="text-emerald-400">+{backtestResult.avgWinR ?? 0}R</span>
+                            {' / '}
+                            <span className="text-red-400">-{Math.abs(Number(backtestResult.avgLossR ?? 0)).toFixed(2)}R</span>
+                          </div>
+                        </div>
+                        <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
+                          <div className="text-[7px] text-zinc-400 uppercase">Expectancy · PF</div>
+                          <div className={`text-[9px] font-black ${Number(backtestResult.expectancyR) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                            {Number(backtestResult.expectancyR) >= 0 ? '+' : ''}{backtestResult.expectancyR}R · PF {backtestResult.profitFactor}
+                          </div>
+                        </div>
+                        <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
+                          <div className="text-[7px] text-zinc-400 uppercase">Max Drawdown</div>
+                          <div className="text-[10px] font-black text-amber-300">
+                            -{backtestResult.maxDrawdownPct}% ({backtestResult.maxDrawdownR}R)
+                          </div>
+                        </div>
+                        <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800">
+                          <div className="text-[7px] text-zinc-400 uppercase">Net Return</div>
+                          <div className={`text-[9px] font-black ${Number(backtestResult.netReturnPct) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                            {Number(backtestResult.netReturnPct) >= 0 ? '+' : ''}{backtestResult.netReturnPct}% ({Number(backtestResult.netReturnR) >= 0 ? '+' : ''}{backtestResult.netReturnR}R)
+                          </div>
+                          {backtestResult.netReturnCurrency !== undefined && (
+                            <div className="text-[7px] text-zinc-400">
+                              {Number(backtestResult.netReturnCurrency) >= 0 ? '+' : '-'}
+                              {backtestResult.accountCurrency === 'EUR' ? '€' : '$'}
+                              {Math.abs(Number(backtestResult.netReturnCurrency)).toFixed(2)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {Array.isArray(backtestResult.monthlyBreakdown) && backtestResult.monthlyBreakdown.length > 0 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pt-0.5">
+                          {backtestResult.monthlyBreakdown.map((mb) => (
+                            <div
+                              key={mb.month}
+                              className="px-2 py-1 rounded bg-zinc-950 border border-zinc-800 shrink-0 text-[8px] flex items-center gap-1.5"
+                            >
+                              <span className="text-zinc-400 font-bold">{mb.month}:</span>
+                              <span className={Number(mb.netR) >= 0 ? 'text-emerald-400 font-black' : 'text-red-400 font-black'}>
+                                {Number(mb.netR) >= 0 ? '+' : ''}{mb.netR}R
+                              </span>
+                              <span className="text-zinc-500">
+                                ({mb.wins}W/{mb.be ?? 0}BE/{mb.losses}L · {mb.winRate}%)
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="text-[7.5px] text-zinc-500 leading-relaxed pt-0.5">
+                        Simulated historical performance includes modeled spread, slippage, and commission but cannot guarantee future live outcomes. Provided strictly as a technical evaluation tool — not investment advice (MiFID II / ESMA).
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[9px] text-red-300 bg-red-950/40 border border-red-500/40 rounded p-2">
+                      {backtestResult.error || 'Backtest could not complete.'}
+                    </div>
+                  )
+                )}
+              </div>
+
+              {(() => {
+                const isManualUnlocked = draftCfg.strategyPreset === 'CUSTOM_MANUAL';
+                const activeDirection = draftCfg.tradeDirection || 'BOTH';
+                const activeSizingMode = draftCfg.sizingMode || 'RISK_PCT_EQUITY';
+                const rawBuyRsi = Number(draftCfg.rsiBuyMax ?? 65);
+                const rawSellRsi = Number(draftCfg.rsiSellMin ?? 35);
+                const buyRsiInvalid = !Number.isFinite(rawBuyRsi) || rawBuyRsi < 10 || rawBuyRsi > 95;
+                const sellRsiInvalid = !Number.isFinite(rawSellRsi) || rawSellRsi < 5 || rawSellRsi > 90;
+                const rrPreview = computePreset5RiskRewardPreview({
+                  symbol: argusSymbol,
+                  midPrice: Number(argusL2Data?.midPrice) || 0,
+                  equity: Number(argusAccount.equityUsd) || 10000,
+                  currencySymbol: acctCcySymbol,
+                  stopLossPct: draftCfg.stopLossPct,
+                  takeProfitPct: draftCfg.takeProfitPct,
+                  sizingMode: activeSizingMode,
+                  fixedRiskCurrency: draftCfg.fixedRiskCurrency,
+                  riskPctPerTrade: draftCfg.riskPctPerTrade,
+                  manualLotSize: draftCfg.manualLotSize
+                });
+                const generatedPineMirror = generatePineScriptV5Mirror(draftCfg, argusSymbol);
+
+                return (
+                  <div className={`space-y-3 p-3 rounded-xl bg-black border border-purple-500/30 transition-opacity ${isManualUnlocked ? 'opacity-100' : 'opacity-45 pointer-events-none select-none'}`}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] font-black uppercase tracking-wider text-purple-300">
+                        🛠️ Preset 5 Custom Rule Builder (Symmetric BUY/SELL · Sizing · Trailing)
+                      </span>
+                      {!isManualUnlocked && (
+                        <span className="text-amber-300 text-[8px] font-bold">
+                          🔒 Select Preset 5 above to edit custom rules
+                        </span>
+                      )}
+                    </div>
+
+                    {/* SYMMETRIC DIRECTION, EMA & RSI RULES */}
+                    <div className="grid grid-cols-5 gap-2 text-[9px]">
+                      <div>
+                        <label className="block text-purple-300 font-bold mb-1">Trade Direction</label>
+                        <select
+                          disabled={!isManualUnlocked}
+                          value={activeDirection}
+                          onChange={(e) => {
+                            setLiveApplySavedFlash(false);
+                            setStudioDraftConfig({ ...draftCfg, tradeDirection: e.target.value });
+                          }}
+                          className="w-full bg-zinc-950 border border-purple-500/50 rounded px-2 py-1 text-white font-bold outline-none"
+                        >
+                          <option value="BOTH">BOTH (Buy &amp; Sell)</option>
+                          <option value="BUY_ONLY">BUY ONLY (Longs)</option>
+                          <option value="SELL_ONLY">SELL ONLY (Shorts)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-zinc-400 mb-1">EMA Fast / Slow / RSI Len</label>
+                        <div className="grid grid-cols-3 gap-1">
+                          <input
+                            type="number"
+                            min="2"
+                            max="100"
+                            disabled={!isManualUnlocked}
+                            value={draftCfg.emaFast ?? 9}
+                            onChange={(e) => {
+                              setLiveApplySavedFlash(false);
+                              setStudioDraftConfig({ ...draftCfg, emaFast: Number(e.target.value) });
+                            }}
+                            className="w-full bg-zinc-950 border border-zinc-800 rounded px-1 py-1 text-white"
+                            title="Fast EMA Period (2-100)"
+                          />
+                          <input
+                            type="number"
+                            min="5"
+                            max="200"
+                            disabled={!isManualUnlocked}
+                            value={draftCfg.emaSlow ?? 21}
+                            onChange={(e) => {
+                              setLiveApplySavedFlash(false);
+                              setStudioDraftConfig({ ...draftCfg, emaSlow: Number(e.target.value) });
+                            }}
+                            className="w-full bg-zinc-950 border border-zinc-800 rounded px-1 py-1 text-white"
+                            title="Slow EMA Period (5-200)"
+                          />
+                          <input
+                            type="number"
+                            min="2"
+                            max="50"
+                            disabled={!isManualUnlocked}
+                            value={draftCfg.rsiLength ?? 14}
+                            onChange={(e) => {
+                              setLiveApplySavedFlash(false);
+                              setStudioDraftConfig({ ...draftCfg, rsiLength: Number(e.target.value) });
+                            }}
+                            className="w-full bg-zinc-950 border border-zinc-800 rounded px-1 py-1 text-white"
+                            title="RSI Period (2-50)"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-emerald-300 font-bold mb-1">Max BUY RSI (10–95)</label>
+                        <input
+                          type="number"
+                          min="10"
+                          max="95"
+                          step="0.5"
+                          disabled={!isManualUnlocked || activeDirection === 'SELL_ONLY'}
+                          value={draftCfg.rsiBuyMax ?? 65}
+                          onChange={(e) => {
+                            setLiveApplySavedFlash(false);
+                            setStudioDraftConfig({ ...draftCfg, rsiBuyMax: Number(e.target.value) });
+                          }}
+                          className={`w-full bg-zinc-950 border rounded px-2 py-1 text-white disabled:opacity-40 ${
+                            buyRsiInvalid ? 'border-amber-400' : 'border-emerald-500/40'
+                          }`}
+                          title="Long entries require RSI <= Max BUY RSI Ceiling (clamped to 10-95)"
+                        />
+                        {buyRsiInvalid && (
+                          <span className="text-[7px] text-amber-300 block mt-0.5">Clamps to 10–95 on apply</span>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-red-300 font-bold mb-1">Min SELL RSI (5–90)</label>
+                        <input
+                          type="number"
+                          min="5"
+                          max="90"
+                          step="0.5"
+                          disabled={!isManualUnlocked || activeDirection === 'BUY_ONLY'}
+                          value={draftCfg.rsiSellMin ?? 35}
+                          onChange={(e) => {
+                            setLiveApplySavedFlash(false);
+                            setStudioDraftConfig({ ...draftCfg, rsiSellMin: Number(e.target.value) });
+                          }}
+                          className={`w-full bg-zinc-950 border rounded px-2 py-1 text-white disabled:opacity-40 ${
+                            sellRsiInvalid ? 'border-amber-400' : 'border-red-500/40'
+                          }`}
+                          title="Short entries require RSI >= Min SELL RSI Floor (clamped to 5-90)"
+                        />
+                        {sellRsiInvalid && (
+                          <span className="text-[7px] text-amber-300 block mt-0.5">Clamps to 5–90 on apply</span>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-zinc-400 mb-1">Min Conviction (30–98)</label>
+                        <input
+                          type="number"
+                          min="30"
+                          max="98"
+                          step="1"
+                          disabled={!isManualUnlocked}
+                          value={draftCfg.minConviction ?? 60}
+                          onChange={(e) => {
+                            setLiveApplySavedFlash(false);
+                            setStudioDraftConfig({ ...draftCfg, minConviction: Number(e.target.value) });
+                          }}
+                          className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-white"
+                        />
+                      </div>
+                    </div>
+
+                    {/* UNIFIED POSITION SIZING MODE + STOP-LOSS / TAKE-PROFIT + LIVE 1R PREVIEW */}
+                    <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 space-y-2 text-[9px]">
+                      <div className="grid grid-cols-4 gap-2 items-end">
+                        <div>
+                          <label className="block text-cyan-300 font-bold mb-1">Position Sizing Mode</label>
+                          <select
+                            disabled={!isManualUnlocked}
+                            value={activeSizingMode}
+                            onChange={(e) => {
+                              setLiveApplySavedFlash(false);
+                              setStudioDraftConfig({ ...draftCfg, sizingMode: e.target.value });
+                            }}
+                            className="w-full bg-black border border-cyan-500/50 rounded px-2 py-1 text-white font-bold outline-none"
+                          >
+                            <option value="FIXED_CURRENCY_RISK">Fixed Risk ({acctCcySymbol} / 1R)</option>
+                            <option value="RISK_PCT_EQUITY">Risk % of Equity</option>
+                            <option value="FIXED_LOT">Fixed Lot Size</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          {activeSizingMode === 'FIXED_CURRENCY_RISK' ? (
+                            <>
+                              <label className="block text-cyan-300 font-bold mb-1">
+                                1R Stop Risk ({acctCcySymbol})
+                              </label>
+                              <input
+                                type="number"
+                                min="1"
+                                max="100000"
+                                step="5"
+                                disabled={!isManualUnlocked}
+                                value={draftCfg.fixedRiskCurrency ?? 50}
+                                onChange={(e) => {
+                                  setLiveApplySavedFlash(false);
+                                  setStudioDraftConfig({ ...draftCfg, fixedRiskCurrency: Number(e.target.value) });
+                                }}
+                                className="w-full bg-black border border-cyan-500/60 rounded px-2 py-1 text-white font-black"
+                              />
+                            </>
+                          ) : activeSizingMode === 'FIXED_LOT' ? (
+                            <>
+                              <label className="block text-purple-300 font-bold mb-1">Fixed Lot Size</label>
+                              <input
+                                type="number"
+                                min="0.01"
+                                max="100"
+                                step="0.01"
+                                disabled={!isManualUnlocked}
+                                value={draftCfg.manualLotSize ?? 0.10}
+                                onChange={(e) => {
+                                  setLiveApplySavedFlash(false);
+                                  setStudioDraftConfig({ ...draftCfg, manualLotSize: Number(e.target.value) });
+                                }}
+                                className="w-full bg-black border border-purple-500/60 rounded px-2 py-1 text-white font-black"
+                              />
+                            </>
+                          ) : (
+                            <>
+                              <label className="block text-emerald-300 font-bold mb-1">Equity Risk % (1R)</label>
+                              <input
+                                type="number"
+                                min="0.25"
+                                max="3.00"
+                                step="0.25"
+                                disabled={!isManualUnlocked}
+                                value={draftCfg.riskPctPerTrade ?? 1.0}
+                                onChange={(e) => {
+                                  setLiveApplySavedFlash(false);
+                                  setStudioDraftConfig({ ...draftCfg, riskPctPerTrade: Number(e.target.value) });
+                                }}
+                                className="w-full bg-black border border-emerald-500/60 rounded px-2 py-1 text-white font-black"
+                              />
+                            </>
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="block text-zinc-400 mb-1">Stop-Loss (%)</label>
+                          <input
+                            type="number"
+                            min="0.15"
+                            max="10.0"
+                            step="0.05"
+                            disabled={!isManualUnlocked}
+                            value={draftCfg.stopLossPct ?? 0.70}
+                            onChange={(e) => {
+                              setLiveApplySavedFlash(false);
+                              setStudioDraftConfig({ ...draftCfg, stopLossPct: Number(e.target.value) });
+                            }}
+                            className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-zinc-400 mb-1">Take-Profit (%)</label>
+                          <input
+                            type="number"
+                            min="0.25"
+                            max="25.0"
+                            step="0.10"
+                            disabled={!isManualUnlocked}
+                            value={draftCfg.takeProfitPct ?? 1.50}
+                            onChange={(e) => {
+                              setLiveApplySavedFlash(false);
+                              setStudioDraftConfig({ ...draftCfg, takeProfitPct: Number(e.target.value) });
+                            }}
+                            className="w-full bg-black border border-zinc-800 rounded px-2 py-1 text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* LIVE RISK / REWARD PREVIEW STRIP */}
+                      <div className="flex items-center justify-between flex-wrap gap-2 pt-1.5 border-t border-zinc-800/80 text-[8px]">
+                        <span className="text-zinc-300">
+                          Live {argusSymbol} Sizing Preview — Est. Size:{' '}
+                          <strong className="text-white">
+                            {rrPreview.estLots !== null ? `${rrPreview.estLots} lots` : 'Awaiting live quote'}
+                          </strong>{' '}
+                          · 1R SL Risk:{' '}
+                          <strong className="text-red-300">
+                            {rrPreview.slRiskCurrency !== null
+                              ? `-${acctCcySymbol}${rrPreview.slRiskCurrency.toFixed(2)}`
+                              : '--'}
+                          </strong>{' '}
+                          · TP Target ({rrPreview.rrRatio}R):{' '}
+                          <strong className="text-emerald-300">
+                            {rrPreview.tpRewardCurrency !== null
+                              ? `+${acctCcySymbol}${rrPreview.tpRewardCurrency.toFixed(2)}`
+                              : '--'}
+                          </strong>
+                        </span>
+                        {rrPreview.minLotRiskExceeded && (
+                          <span className="text-amber-300 font-bold">
+                            ⚠️ Min 0.01 lot exceeds target 1R on {argusSymbol} (Risk Gate blocks over-sized entries)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* EXPLICIT TRAILING STOP / BREAKEVEN TOGGLE (DEFAULT OFF FOR PURE FIXED SL VS TP) */}
+                    <div className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-between flex-wrap gap-3 text-[9px]">
+                      <label className="flex items-center gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          disabled={!isManualUnlocked}
+                          checked={Boolean(draftCfg.trailingEnabled)}
+                          onChange={(e) => {
+                            setLiveApplySavedFlash(false);
+                            setStudioDraftConfig({ ...draftCfg, trailingEnabled: e.target.checked });
+                          }}
+                          className="accent-purple-400"
+                        />
+                        <span className="font-bold text-purple-200">
+                          Dynamic Trailing Stop &amp; Breakeven Lock
+                        </span>
+                        <span className="text-[8px] text-zinc-400">
+                          {draftCfg.trailingEnabled
+                            ? '(ON — Arms trailing stop once trade reaches Activation R)'
+                            : '(OFF — Pure Fixed Stop-Loss vs Fixed Take-Profit)'}
+                        </span>
+                      </label>
+
+                      {draftCfg.trailingEnabled && (
+                        <div className="flex items-center gap-3 text-[8px]">
+                          <label className="flex items-center gap-1.5 text-zinc-300">
+                            <span>Activate at (R):</span>
+                            <input
+                              type="number"
+                              min="0.25"
+                              max="5.0"
+                              step="0.25"
+                              disabled={!isManualUnlocked}
+                              value={draftCfg.trailingActivationR ?? 1.0}
+                              onChange={(e) => {
+                                setLiveApplySavedFlash(false);
+                                setStudioDraftConfig({
+                                  ...draftCfg,
+                                  trailingActivationR: Number(e.target.value)
+                                });
+                              }}
+                              className="w-14 bg-black border border-purple-500/50 rounded px-1.5 py-0.5 text-white font-bold"
+                            />
+                          </label>
+                          <label className="flex items-center gap-1.5 text-zinc-300">
+                            <span>Trail Dist (%):</span>
+                            <input
+                              type="number"
+                              min="0.05"
+                              max="5.0"
+                              step="0.05"
+                              disabled={!isManualUnlocked}
+                              value={draftCfg.trailingDistancePct ?? 0.40}
+                              onChange={(e) => {
+                                setLiveApplySavedFlash(false);
+                                setStudioDraftConfig({
+                                  ...draftCfg,
+                                  trailingDistancePct: Number(e.target.value)
+                                });
+                              }}
+                              className="w-14 bg-black border border-purple-500/50 rounded px-1.5 py-0.5 text-white font-bold"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* READ-ONLY GENERATED PINE SCRIPT V5 MIRROR EXPORTER */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[9px] font-black uppercase tracking-wider text-purple-300">
+                          GENERATED PINE SCRIPT V5 MIRROR (EXPORT TO TRADINGVIEW — READ-ONLY)
+                        </label>
+                        <button
+                          type="button"
+                          disabled={!isManualUnlocked}
+                          onClick={() => {
+                            if (navigator?.clipboard?.writeText) {
+                              navigator.clipboard.writeText(generatedPineMirror).catch(() => {});
+                            }
+                            setPineCopied(true);
+                            setTimeout(() => setPineCopied(false), 2000);
+                          }}
+                          className="px-2.5 py-0.5 rounded bg-purple-950 hover:bg-purple-900 border border-purple-500/50 text-purple-200 text-[8px] font-black uppercase"
+                        >
+                          {pineCopied ? '✓ Copied Pine v5' : '📋 Copy Pine v5'}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={5}
+                        readOnly
+                        value={generatedPineMirror}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-[9.5px] text-emerald-300 font-mono outline-none cursor-default"
+                      />
+                      <p className="text-[8px] text-zinc-400 mt-1">
+                        ARGUS executes the structured rules configured above in its native Python/ECN engine (arbitrary pasted Pine Script is not compiled). Copy this auto-generated v5 mirror to inspect signals on TradingView.
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="flex items-center justify-between pt-2 gap-3 flex-wrap">
+                <span className="text-[9px] text-zinc-400">
+                  {liveApplySavedFlash
+                    ? `✓ Live ARGUS engine synced & active (${pineConfig.strategyPreset}).`
+                    : hasUnappliedStudioChanges
+                      ? '⚠️ Unapplied changes in Studio — click Save & Apply to Live ARGUS to activate.'
+                      : `Active on Live ARGUS: ${liveStrategyId}${isLiveEngineEchoVerified ? ' (Engine Verified)' : ''}.`}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowPineModal(false)}
+                    className="px-4 py-2 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[10px] font-bold uppercase"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isApplyingLiveStrategy}
+                    onClick={async () => {
+                      setIsApplyingLiveStrategy(true);
+                      try {
+                        const sanitized = sanitizePineConfig({
+                          ...draftCfg,
+                          assetFilterMode: pineConfig.assetFilterMode,
+                          allowedAssets: pineConfig.allowedAssets,
+                          enabled: true
+                        });
+                        const nextPine = {
+                          ...sanitized,
+                          allowedAssets:
+                            sanitized.assetFilterMode === 'ALL'
+                              ? [...ASSET_BASKET]
+                              : Array.isArray(pineConfig.allowedAssets) && pineConfig.allowedAssets.length > 0
+                                ? pineConfig.allowedAssets
+                                : [...ASSET_BASKET]
+                        };
+                        let nextFixedLotStr = fixedLotSize;
+                        if (
+                          nextPine.strategyPreset === 'CUSTOM_MANUAL' &&
+                          nextPine.sizingMode === 'FIXED_LOT'
+                        ) {
+                          nextFixedLotStr = String(nextPine.manualLotSize || 0.10);
+                          setFixedLotSize(nextFixedLotStr);
+                          setReinvestMode('FIXED_LOT');
+                          localStorage.setItem('argus_fixed_lot_size', nextFixedLotStr);
+                          localStorage.setItem('argus_reinvest_mode', 'FIXED_LOT');
+                        } else if (reinvestMode === 'FIXED_LOT') {
+                          setReinvestMode('AUTO');
+                          localStorage.setItem('argus_reinvest_mode', 'AUTO');
+                        }
+                        sizingConfigRef.current = {
+                          fixedLotSize: nextFixedLotStr,
+                          pineConfig: nextPine
+                        };
+                        setPineConfig(nextPine);
+                        setStudioDraftConfig(nextPine);
+                        localStorage.setItem('argus_pine_config', JSON.stringify(nextPine));
+
+                        const nowShort = new Date().toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit'
+                        });
+                        setLiveEngineConfirmation((prev) => {
+                          const nextConfirm = {
+                            strategyId: nextPine.strategyPreset,
+                            appliedAtShort: nowShort,
+                            engineConfirmedStrategyId:
+                              prev.engineConfirmedStrategyId === nextPine.strategyPreset
+                                ? prev.engineConfirmedStrategyId
+                                : '',
+                            verifiedAtShort:
+                              prev.engineConfirmedStrategyId === nextPine.strategyPreset
+                                ? prev.verifiedAtShort
+                                : ''
+                          };
+                          try {
+                            localStorage.setItem(
+                              'argus_live_strategy_applied_v1',
+                              JSON.stringify(nextConfirm)
+                            );
+                          } catch {}
+                          return nextConfirm;
+                        });
+
+                        setStatusMessage(
+                          nextPine.strategyPreset === 'CUSTOM_MANUAL'
+                            ? `✓ Saved & Applied Preset 5 (CUSTOM_MANUAL) to Live ARGUS (${nextPine.tradeDirection} · ${nextPine.sizingMode}${nextPine.trailingEnabled ? ' · Trail ON' : ' · Fixed SL/TP'}).`
+                            : `✓ Saved & Applied ${nextPine.strategyPreset} to Live ARGUS.`
+                        );
+
+                        if (isAlpacaBroker) {
+                          if (argusAutopilot && !effectiveLicenseRevoked) {
+                            await runAlpacaPaperAutopilot(nextPine);
+                          } else {
+                            await syncAlpacaPaperState(nextPine);
+                          }
+                        } else {
+                          await invokeArgusBridge('GET_L2', argusSymbol, '', nextPine);
+                        }
+
+                        setLiveApplySavedFlash(true);
+                        setTimeout(() => setLiveApplySavedFlash(false), 3500);
+                      } finally {
+                        setIsApplyingLiveStrategy(false);
+                      }
+                    }}
+                    className={`px-5 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-50 ${
+                      liveApplySavedFlash && !hasUnappliedStudioChanges
+                        ? 'bg-emerald-400 hover:bg-emerald-300 text-black shadow-[0_0_14px_rgba(52,211,153,0.45)]'
+                        : hasUnappliedStudioChanges
+                          ? 'bg-purple-500 hover:bg-purple-400 text-black shadow-[0_0_14px_rgba(168,85,247,0.4)]'
+                          : 'bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400 text-emerald-200'
+                    }`}
+                  >
+                    {isApplyingLiveStrategy
+                      ? 'Syncing Live ARGUS...'
+                      : liveApplySavedFlash && !hasUnappliedStudioChanges
+                        ? `✓ Applied to Live ARGUS (${liveStrategyId})`
+                        : hasUnappliedStudioChanges
+                          ? 'Save & Apply to Live ARGUS'
+                          : `✓ Active on Live ARGUS (${liveStrategyId})`}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* COMPLIANCE & PROP FIRM EQUITY GUARD MODAL (PER BROKER + MODE SLOT) */}
       {showGuardModal && (
@@ -6082,7 +7093,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
               <div className="p-2.5 rounded-lg bg-black border border-cyan-500/30 space-y-2">
                 <div className="text-[9px] font-black uppercase tracking-wider text-cyan-400">
-                  Isolated Altcoin Risk Pool &amp; Multi-Stage Exit Controls (v1.2.2)
+                  Isolated Altcoin Risk Pool &amp; Multi-Stage Exit Controls (v{ARGUS_APP_VERSION})
                 </div>
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>
@@ -6435,6 +7446,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                     <tr>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-3">Side / Asset</th>
+                      <th className="py-2.5 px-3">Strategy ID</th>
                       <th className="py-2.5 px-3">Qty</th>
                       <th className="py-2.5 px-3">Opened At</th>
                       <th className="py-2.5 px-3 text-right">Open Price</th>
@@ -6483,6 +7495,17 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                               {row.side}
                             </span>
                             {row.symbol}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase border ${
+                                row.strategyId === 'CUSTOM_MANUAL'
+                                  ? 'bg-purple-500/15 text-purple-200 border-purple-500/40'
+                                  : 'bg-zinc-900 text-cyan-300 border-zinc-700'
+                              }`}
+                            >
+                              {row.strategyId || 'QUANT_V4_1H_15M'}
+                            </span>
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap text-zinc-400">
                             {row.qty !== '' && row.qty !== null && row.qty !== undefined
@@ -6537,14 +7560,31 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                             }`}
                           >
                             {hasPl ? (
-                              <>
-                                {row.plUsd >= 0 ? '+' : '-'}
-                                {acctCcySymbol}
-                                {Math.abs(row.plUsd).toFixed(2)}
-                                {hasPct
-                                  ? ` (${row.plPct >= 0 ? '+' : ''}${row.plPct.toFixed(2)}%)`
-                                  : ''}
-                              </>
+                              <div className="flex flex-col items-end">
+                                <span>
+                                  {row.plUsd >= 0 ? '+' : '-'}
+                                  {acctCcySymbol}
+                                  {Math.abs(row.plUsd).toFixed(2)}
+                                  {hasPct
+                                    ? ` (${row.plPct >= 0 ? '+' : ''}${row.plPct.toFixed(2)}%)`
+                                    : ''}
+                                </span>
+                                {typeof row.grossPnl === 'number' &&
+                                  (Math.abs(Number(row.commission || 0)) >= 0.005 ||
+                                    Math.abs(Number(row.swap || 0)) >= 0.005) && (
+                                    <span className="text-[8px] font-mono font-normal text-zinc-400 mt-0.5">
+                                      Gross {row.grossPnl >= 0 ? '+' : '-'}
+                                      {acctCcySymbol}
+                                      {Math.abs(row.grossPnl).toFixed(2)}
+                                      {' · '}Comm {Number(row.commission || 0) >= 0 ? '+' : '-'}
+                                      {acctCcySymbol}
+                                      {Math.abs(Number(row.commission || 0)).toFixed(2)}
+                                      {' · '}Swap {Number(row.swap || 0) >= 0 ? '+' : '-'}
+                                      {acctCcySymbol}
+                                      {Math.abs(Number(row.swap || 0)).toFixed(2)}
+                                    </span>
+                                  )}
+                              </div>
                             ) : (
                               '—'
                             )}

@@ -254,11 +254,11 @@ class ArgusPositionJournalTests(unittest.TestCase):
             now_dt=now_dt,
         )
 
-        self.assertEqual(daily_realized, 122.5)
+        self.assertEqual(daily_realized, 120.0)
         self.assertEqual(daily_wins, 1)
         self.assertEqual(daily_losses, 0)
-        self.assertEqual(weekly_realized, 122.5)
-        self.assertEqual(monthly_realized, 122.5)
+        self.assertEqual(weekly_realized, 120.0)
+        self.assertEqual(monthly_realized, 120.0)
         self.assertEqual(len(ledger), 2)
 
         closed = ledger[0]
@@ -267,7 +267,11 @@ class ArgusPositionJournalTests(unittest.TestCase):
         self.assertEqual(closed["side"], "BUY")
         self.assertEqual(closed["entry_price"], 1.1000)
         self.assertEqual(closed["exit_price"], 1.1110)
-        self.assertEqual(closed["pl_usd"], 122.5)
+        self.assertEqual(closed["gross_pnl"], 125.0)
+        self.assertEqual(closed["commission"], -5.0)
+        self.assertEqual(closed["swap"], 0.0)
+        self.assertEqual(closed["net_pnl"], 120.0)
+        self.assertEqual(closed["pl_usd"], 120.0)
         self.assertEqual(closed["pl_pct"], 1.0)
         self.assertEqual(closed["hold_seconds"], 1800)
         self.assertEqual(

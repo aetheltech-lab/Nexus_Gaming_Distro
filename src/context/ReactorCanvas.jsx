@@ -12,7 +12,7 @@ const ReactorCanvas = () => {
     let animationFrameId;
     let time = 0;
 
-    // T-Force Color Palette based on reference image
+    // Nexus Holographic Color Palette
     const colors = {
       cyan: '#00E5FF',
       cyanBright: '#E0FFFF',

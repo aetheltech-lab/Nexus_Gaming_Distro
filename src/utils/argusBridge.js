@@ -32,6 +32,18 @@ const ALLOWED_STRATEGY_PRESETS = new Set([
   'CUSTOM_MANUAL'
 ]);
 
+const ALLOWED_TRADE_DIRECTIONS = new Set([
+  'BOTH',
+  'BUY_ONLY',
+  'SELL_ONLY'
+]);
+
+const ALLOWED_SIZING_MODES = new Set([
+  'RISK_PCT_EQUITY',
+  'FIXED_CURRENCY_RISK',
+  'FIXED_LOT'
+]);
+
 const ALLOWED_GUARD_PRESETS = new Set([
   'CUSTOM_OFF',
   'CUSTOM',
@@ -118,7 +130,7 @@ function sanitizeGuardConfig(rawGuard) {
   };
 }
 
-function sanitizePineConfig(rawPine) {
+export function sanitizePineConfig(rawPine) {
   if (!rawPine || typeof rawPine !== 'object') return null;
   const num = (v, def, min, max) => {
     const n = Number(v);
@@ -127,6 +139,14 @@ function sanitizePineConfig(rawPine) {
   const preset = ALLOWED_STRATEGY_PRESETS.has(rawPine.strategyPreset)
     ? rawPine.strategyPreset
     : 'APEX_5M_HYBRID';
+  const tradeDirection = ALLOWED_TRADE_DIRECTIONS.has(rawPine.tradeDirection)
+    ? rawPine.tradeDirection
+    : 'BOTH';
+  const sizingMode = ALLOWED_SIZING_MODES.has(rawPine.sizingMode)
+    ? rawPine.sizingMode
+    : 'RISK_PCT_EQUITY';
+  const emaFast = Math.round(num(rawPine.emaFast, 9, 2, 100));
+  const emaSlow = Math.max(emaFast + 1, Math.round(num(rawPine.emaSlow, 21, 5, 200)));
   const rawAllowed = Array.isArray(rawPine.allowedAssets)
     ? rawPine.allowedAssets
     : [];
@@ -141,20 +161,156 @@ function sanitizePineConfig(rawPine) {
   return {
     enabled: Boolean(rawPine.enabled),
     strategyPreset: preset,
-    emaFast: Math.round(num(rawPine.emaFast, 9, 2, 100)),
-    emaSlow: Math.round(num(rawPine.emaSlow, 21, 5, 200)),
+    tradeDirection,
+    sizingMode,
+    fixedRiskCurrency: Number(num(rawPine.fixedRiskCurrency, 50.0, 1.0, 100000.0).toFixed(2)),
+    emaFast,
+    emaSlow,
     rsiLength: Math.round(num(rawPine.rsiLength, 14, 2, 50)),
-    rsiBuyMax: num(rawPine.rsiBuyMax, 64.0, 30.0, 90.0),
-    rsiSellMin: num(rawPine.rsiSellMin, 38.0, 10.0, 70.0),
+    rsiBuyMax: num(rawPine.rsiBuyMax, 65.0, 10.0, 95.0),
+    rsiSellMin: num(rawPine.rsiSellMin, 35.0, 5.0, 90.0),
     stopLossPct: num(rawPine.stopLossPct, 0.70, 0.15, 10.0),
     takeProfitPct: num(rawPine.takeProfitPct, 1.50, 0.25, 25.0),
     minConviction: num(rawPine.minConviction, 60.0, 30.0, 98.0),
+    trailingEnabled: Boolean(rawPine.trailingEnabled),
+    trailingActivationR: Number(num(rawPine.trailingActivationR, 1.0, 0.25, 5.0).toFixed(2)),
+    trailingDistancePct: Number(num(rawPine.trailingDistancePct, 0.40, 0.05, 5.0).toFixed(2)),
     manualLotSize: num(rawPine.manualLotSize, 0.10, 0.01, 100.0),
     riskPctPerTrade: sanitizeRiskPct(rawPine.riskPctPerTrade ?? 1.0),
     chopFilter: rawPine.chopFilter !== false,
     assetFilterMode: rawPine.assetFilterMode === 'CUSTOM' ? 'CUSTOM' : 'ALL',
     allowedAssets
   };
+}
+
+export function computePreset5RiskRewardPreview({
+  symbol = 'BTC/USD',
+  midPrice = 0,
+  equity = 10000,
+  currencySymbol = '$',
+  stopLossPct = 0.70,
+  takeProfitPct = 1.50,
+  sizingMode = 'RISK_PCT_EQUITY',
+  fixedRiskCurrency = 50,
+  riskPctPerTrade = 1.0,
+  manualLotSize = 0.10
+} = {}) {
+  const cleanSl = Math.max(0.05, Number(stopLossPct) || 0.70);
+  const cleanTp = Math.max(0.05, Number(takeProfitPct) || 1.50);
+  const rrRatio = cleanTp / cleanSl;
+  const cleanEquity = Math.max(10, Number(equity) || 10000);
+  const cleanPx = Number(midPrice) || 0;
+  const mode = ALLOWED_SIZING_MODES.has(sizingMode) ? sizingMode : 'RISK_PCT_EQUITY';
+  const symU = sanitizeSymbol(symbol);
+  const forexSet = new Set(['EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF', 'AUD/USD', 'NZD/USD']);
+
+  let perPriceMoveMult = 1.0;
+  if (cleanPx > 0) {
+    if (symU === 'USD/JPY') perPriceMoveMult = 100000.0 / Math.max(1.0, cleanPx);
+    else if (forexSet.has(symU)) perPriceMoveMult = 100000.0;
+    else if (symU === 'XAU/USD') perPriceMoveMult = 100.0;
+    else if (symU === 'XAG/USD' || symU === 'WTI/USD') perPriceMoveMult = 1000.0;
+    else if (symU.includes('/')) {
+      perPriceMoveMult =
+        cleanPx >= 1500 ? 1.0 : cleanPx >= 50 ? 10.0 : cleanPx >= 5 ? 100.0 : cleanPx >= 0.8 ? 1000.0 : 10000.0;
+    } else {
+      perPriceMoveMult = 10.0;
+    }
+  }
+
+  const slDistPrice = cleanPx > 0 ? cleanPx * (cleanSl / 100.0) : 0;
+  const tpDistPrice = cleanPx > 0 ? cleanPx * (cleanTp / 100.0) : 0;
+  const lossPerOneLot = slDistPrice * perPriceMoveMult;
+  const gainPerOneLot = tpDistPrice * perPriceMoveMult;
+
+  let targetRisk =
+    mode === 'FIXED_CURRENCY_RISK'
+      ? Math.max(1, Number(fixedRiskCurrency) || 50)
+      : mode === 'RISK_PCT_EQUITY'
+        ? (cleanEquity * Math.max(0.25, Math.min(3.0, Number(riskPctPerTrade) || 1.0))) / 100.0
+        : 0;
+
+  let estLots = null;
+  let slRiskCurrency = targetRisk;
+  let tpRewardCurrency = targetRisk * rrRatio;
+  let minLotRiskExceeded = false;
+
+  if (mode === 'FIXED_LOT') {
+    const lotVal = Math.max(0.01, Math.min(100, Number(manualLotSize) || 0.10));
+    estLots = Number(lotVal.toFixed(2));
+    if (lossPerOneLot > 0) {
+      slRiskCurrency = estLots * lossPerOneLot;
+      tpRewardCurrency = estLots * gainPerOneLot;
+    } else {
+      slRiskCurrency = null;
+      tpRewardCurrency = null;
+    }
+  } else if (lossPerOneLot > 0) {
+    const minLotRisk = lossPerOneLot * 0.01;
+    minLotRiskExceeded = minLotRisk > targetRisk * 1.25;
+    const rawLots = targetRisk / lossPerOneLot;
+    const floored = rawLots < 0.01 ? 0.01 : Math.floor((Math.min(100, rawLots) + 1e-9) / 0.01) * 0.01;
+    estLots = Number(Math.max(0.01, Math.min(100, floored)).toFixed(2));
+    slRiskCurrency = estLots * lossPerOneLot;
+    tpRewardCurrency = estLots * gainPerOneLot;
+  }
+
+  return {
+    currencySymbol,
+    sizingMode: mode,
+    estLots,
+    slRiskCurrency: slRiskCurrency === null ? null : Number(slRiskCurrency.toFixed(2)),
+    tpRewardCurrency: tpRewardCurrency === null ? null : Number(tpRewardCurrency.toFixed(2)),
+    rrRatio: Number(rrRatio.toFixed(2)),
+    minLotRiskExceeded
+  };
+}
+
+export function generatePineScriptV5Mirror(rawPine = {}, symbol = 'BTC/USD') {
+  const cfg = sanitizePineConfig({ enabled: true, ...(rawPine || {}) }) || {};
+  const symLabel = sanitizeSymbol(symbol);
+  const preset = cfg.strategyPreset || 'CUSTOM_MANUAL';
+  const dir = cfg.tradeDirection || 'BOTH';
+  const allowLong = dir === 'BOTH' || dir === 'BUY_ONLY';
+  const allowShort = dir === 'BOTH' || dir === 'SELL_ONLY';
+  const emaFast = cfg.emaFast ?? 9;
+  const emaSlow = cfg.emaSlow ?? 21;
+  const rsiLen = cfg.rsiLength ?? 14;
+  const rsiBuyMax = cfg.rsiBuyMax ?? 65;
+  const rsiSellMin = cfg.rsiSellMin ?? 35;
+  const slPct = cfg.stopLossPct ?? 0.70;
+  const tpPct = cfg.takeProfitPct ?? 1.50;
+  const trailingEnabled = Boolean(cfg.trailingEnabled);
+  const trailActR = cfg.trailingActivationR ?? 1.0;
+  const trailDistPct = cfg.trailingDistancePct ?? 0.40;
+  const sizingLine =
+    cfg.sizingMode === 'FIXED_CURRENCY_RISK'
+      ? `// Sizing: FIXED_CURRENCY_RISK (${cfg.fixedRiskCurrency} acct currency per 1R SL)`
+      : cfg.sizingMode === 'FIXED_LOT'
+        ? `// Sizing: FIXED_LOT (${Number(cfg.manualLotSize || 0.10).toFixed(2)} lots)`
+        : `// Sizing: RISK_PCT_EQUITY (${Number(cfg.riskPctPerTrade || 1.0).toFixed(2)}% equity per 1R SL)`;
+
+  return [
+    '//@version=5',
+    `strategy("ARGUS ${preset} Mirror (${symLabel})", overlay=true, process_orders_on_close=false)`,
+    sizingLine,
+    `// Direction: ${dir} | Trailing Stop: ${trailingEnabled ? `ON (Act ${trailActR}R, Dist ${trailDistPct}%)` : 'OFF (Pure Fixed SL/TP)'}`,
+    `emaFast = ta.ema(close, ${emaFast})`,
+    `emaSlow = ta.ema(close, ${emaSlow})`,
+    `rsiVal  = ta.rsi(close, ${rsiLen})`,
+    `plot(emaFast, "EMA Fast", color=color.new(color.aqua, 0))`,
+    `plot(emaSlow, "EMA Slow", color=color.new(color.fuchsia, 0))`,
+    `slPct = ${slPct}`,
+    `tpPct = ${tpPct}`,
+    allowLong ? `longCond  = emaFast > emaSlow and rsiVal <= ${rsiBuyMax}` : 'longCond  = false // BUY disabled (SELL_ONLY)',
+    allowShort ? `shortCond = emaFast < emaSlow and rsiVal >= ${rsiSellMin}` : 'shortCond = false // SELL disabled (BUY_ONLY)',
+    'if (longCond)',
+    '    strategy.entry("ARGUS_LONG", strategy.long)',
+    '    strategy.exit("LONG_BRACKET", "ARGUS_LONG", stop=strategy.position_avg_price * (1 - slPct / 100), limit=strategy.position_avg_price * (1 + tpPct / 100))',
+    'if (shortCond)',
+    '    strategy.entry("ARGUS_SHORT", strategy.short)',
+    '    strategy.exit("SHORT_BRACKET", "ARGUS_SHORT", stop=strategy.position_avg_price * (1 + slPct / 100), limit=strategy.position_avg_price * (1 - tpPct / 100))'
+  ].join('\n');
 }
 
 function normalizeTelemetryRequest(input) {
@@ -386,7 +542,9 @@ export function createArgusRendererBridge(ipcRenderer) {
           accountMode: sanitizeAccountMode(accountMode),
           reinvestMode: sanitizeReinvestMode(capitalConfig?.reinvestMode),
           customCapUsd: sanitizeCustomCapUsd(capitalConfig?.customCapUsd),
-          riskPct: sanitizeRiskPct(capitalConfig?.riskPct ?? capitalConfig?.pineConfig?.riskPctPerTrade ?? 1.0)
+          fixedLotSize: sanitizeFixedLotSize(capitalConfig?.fixedLotSize),
+          riskPct: sanitizeRiskPct(capitalConfig?.riskPct ?? capitalConfig?.pineConfig?.riskPctPerTrade ?? 1.0),
+          pineConfig: sanitizePineConfig(capitalConfig?.pineConfig)
         }
       );
     },
@@ -402,14 +560,15 @@ export function createArgusRendererBridge(ipcRenderer) {
       );
     },
 
-    getMt5State(symbol, accountMode, broker) {
+    getMt5State(symbol, accountMode, broker, capitalConfig = {}) {
       return ipcRenderer.invoke(
         'argus-test-broker-connection',
         {
           action: 'GET_MT5_STATE',
           broker: ALLOWED_BROKERS.has(broker) ? broker : undefined,
           accountMode: sanitizeAccountMode(accountMode),
-          symbol: sanitizeSymbol(symbol)
+          symbol: sanitizeSymbol(symbol),
+          pineConfig: sanitizePineConfig(capitalConfig?.pineConfig)
         }
       );
     },
@@ -431,14 +590,15 @@ export function createArgusRendererBridge(ipcRenderer) {
       );
     },
 
-    getKrakenSpotState(symbol, accountMode) {
+    getKrakenSpotState(symbol, accountMode, capitalConfig = {}) {
       return ipcRenderer.invoke(
         'argus-test-broker-connection',
         {
           action: 'GET_KRAKEN_SPOT_STATE',
           broker: 'KRAKEN_SPOT',
           accountMode: sanitizeAccountMode(accountMode),
-          symbol: sanitizeSymbol(symbol)
+          symbol: sanitizeSymbol(symbol),
+          pineConfig: sanitizePineConfig(capitalConfig?.pineConfig)
         }
       );
     },
@@ -466,6 +626,7 @@ export function createArgusRendererBridge(ipcRenderer) {
       const months = Number.isFinite(rawMonths) && rawMonths >= 1
         ? Math.min(12, Math.max(1, Math.round(rawMonths)))
         : 6;
+      const cleanPine = sanitizePineConfig(payload.pineConfig);
       return ipcRenderer.invoke(
         'argus-test-broker-connection',
         {
@@ -474,8 +635,10 @@ export function createArgusRendererBridge(ipcRenderer) {
           accountMode: sanitizeAccountMode(payload.accountMode) || 'PAPER',
           symbol: sanitizeSymbol(payload.symbol),
           months,
-          riskPct: sanitizeRiskPct(payload.riskPct ?? payload?.pineConfig?.riskPctPerTrade ?? 1.0),
-          pineConfig: sanitizePineConfig(payload.pineConfig)
+          reinvestMode: sanitizeReinvestMode(payload.reinvestMode),
+          fixedLotSize: sanitizeFixedLotSize(payload.fixedLotSize ?? cleanPine?.manualLotSize ?? 0.10),
+          riskPct: sanitizeRiskPct(payload.riskPct ?? cleanPine?.riskPctPerTrade ?? 1.0),
+          pineConfig: cleanPine
         }
       );
     },

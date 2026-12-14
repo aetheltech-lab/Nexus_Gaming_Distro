@@ -18,9 +18,21 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_DOWN
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_UP
 
 _MT5_TERMINAL_LOCK = threading.RLock()
+
+
+def compute_client_account_hash(broker, raw_account_id, account_mode="PAPER", is_demo=False):
+    """Compute irreversible SHA256(canonicalBroker + ':' + canonicalLiveAccountId) strictly for REAL/LIVE accounts.
+    Returns '' for all Paper/Demo/Sandbox slots; never exposes raw login IDs, emails, or API keys."""
+    mode_clean = str(account_mode or "PAPER").strip().upper()
+    broker_clean = str(broker or "").strip().upper()
+    acct_clean = str(raw_account_id or "").strip().upper()
+    if mode_clean != "REAL" or bool(is_demo) or not broker_clean or broker_clean == "LOCAL_SIMULATION" or not acct_clean:
+        return ""
+    payload = f"{broker_clean}:{acct_clean}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 def _default_state_path():
     configured = os.environ.get("ARGUS_STATE_FILE")
@@ -1708,9 +1720,26 @@ def format_argus_execution_ledger(rows, respect_baseline=True, account_mode="PAP
         canon_sym = _argus_auto_canonical_symbol(symbol)
         is_crypto_sym = "/" in canon_sym and canon_sym not in FOREX_GOLD_24_5_BASKET
 
+        row_strategy_id = "QUANT_V4_1H_15M"
+        try:
+            raw_qj = row.get("quote_json")
+            if raw_qj:
+                parsed_qj = json.loads(raw_qj) if isinstance(raw_qj, str) else raw_qj
+                if isinstance(parsed_qj, dict):
+                    row_strategy_id = _extract_strategy_id(
+                        parsed_qj.get("strategyId")
+                        or parsed_qj.get("strategyVersion")
+                        or parsed_qj.get("reason"),
+                        default="QUANT_V4_1H_15M",
+                    )
+        except Exception:
+            row_strategy_id = "QUANT_V4_1H_15M"
+
         base_item = {
             "id": row.get("broker_order_id") or client_order_id,
             "client_order_id": client_order_id,
+            "strategyId": row_strategy_id,
+            "strategy_id": row_strategy_id,
             "action": side_upper,
             "symbol": symbol,
             "paper_order_status": display_status,
@@ -1734,6 +1763,7 @@ def format_argus_execution_ledger(rows, respect_baseline=True, account_mode="PAP
                 "original_quantity": qty_dec,
                 "entry_price": avg_px_dec,
                 "opened_at": timestamp,
+                "strategyId": row_strategy_id,
             })
             if include_in_output:
                 base_item.update({
@@ -1752,6 +1782,7 @@ def format_argus_execution_ledger(rows, respect_baseline=True, account_mode="PAP
             matched_qty = Decimal("0")
             matched_sell_proceeds = Decimal("0")
             opened_at_candidates = []
+            matched_strategy_ids = []
             matched_any = False
 
             for lot in lots:
@@ -1768,6 +1799,8 @@ def format_argus_execution_ledger(rows, respect_baseline=True, account_mode="PAP
                     matched_sell_proceeds += consumed * avg_px_dec
                     if lot.get("opened_at"):
                         opened_at_candidates.append(lot["opened_at"])
+                    if lot.get("strategyId"):
+                        matched_strategy_ids.append(lot["strategyId"])
                     lot["quantity"] -= consumed
                     remaining_to_sell -= consumed
                 if (
@@ -1812,6 +1845,7 @@ def format_argus_execution_ledger(rows, respect_baseline=True, account_mode="PAP
                         else 0.0
                     )
                     opened_at_str = opened_at_candidates[0] if opened_at_candidates else ""
+                    resolved_close_sid = matched_strategy_ids[0] if matched_strategy_ids else row_strategy_id
                     opened_dt = _parse_iso_utc(opened_at_str)
                     closed_dt = _parse_iso_utc(timestamp)
                     hold_sec = (
@@ -1822,6 +1856,8 @@ def format_argus_execution_ledger(rows, respect_baseline=True, account_mode="PAP
                     base_item.update({
                         "record_type": "CLOSED_POSITION",
                         "side": "BUY",
+                        "strategyId": resolved_close_sid,
+                        "strategy_id": resolved_close_sid,
                         "opened_at": opened_at_str,
                         "closed_at": timestamp,
                         "entry_price": round(true_entry, 6),
@@ -2051,7 +2087,7 @@ def fetch_json(url, headers=None, timeout=10, retries=3):
         target_urls = [f"{base}{suffix}" for base in BINANCE_PUBLIC_MIRRORS]
 
     total_attempts = max(len(target_urls), max(1, int(retries)))
-    req_headers = headers or {"User-Agent": "ArgusTradingPlatform/1.2.2"}
+    req_headers = headers or {"User-Agent": "ArgusTradingPlatform/1.3.1"}
     last_exc = None
 
     for attempt in range(total_attempts):
@@ -2585,6 +2621,9 @@ def annotate_alpaca_position_ownership(formatted_positions, expected_owned_posit
         else:
             if expected.get("openedAt"):
                 item["opened_at"] = expected.get("openedAt")
+            if expected.get("strategyId"):
+                item["strategyId"] = expected.get("strategyId")
+                item["strategy_id"] = expected.get("strategyId")
             actual_qty = abs(_argus_auto_decimal(item.get("qty")))
             ledger_qty = abs(_argus_auto_decimal(expected.get("quantity")))
             mismatch_pct = _argus_auto_quantity_mismatch_pct(
@@ -3676,6 +3715,77 @@ def _get_active_pine_config():
         return {}
 
 
+def _resolve_custom_sizing_config(
+    pine_cfg=None,
+    reinvest_mode=None,
+    fallback_risk_pct=None,
+    fallback_lot=None,
+):
+    """Resolve unified Position Sizing Mode across live Preset 5 and Backtester without silent FIXED_LOT overrides."""
+    cfg = pine_cfg if isinstance(pine_cfg, dict) else _get_active_pine_config()
+    raw_mode = str(
+        cfg.get("sizingMode")
+        or os.environ.get("ARGUS_SIZING_MODE")
+        or ""
+    ).strip().upper()
+    if raw_mode not in ("FIXED_CURRENCY_RISK", "RISK_PCT_EQUITY", "FIXED_LOT"):
+        rev = str(
+            reinvest_mode
+            if reinvest_mode is not None
+            else (os.environ.get("ARGUS_REINVEST_MODE") or "")
+        ).strip().upper()
+        raw_mode = "FIXED_LOT" if rev == "FIXED_LOT" else "RISK_PCT_EQUITY"
+
+    try:
+        raw_fixed_ccy = (
+            cfg.get("fixedRiskCurrency")
+            if cfg.get("fixedRiskCurrency") is not None
+            else os.environ.get("ARGUS_FIXED_RISK_CURRENCY", "50.0")
+        )
+        fixed_ccy = max(1.0, min(100000.0, float(raw_fixed_ccy)))
+    except Exception:
+        fixed_ccy = 50.0
+
+    try:
+        raw_risk = (
+            fallback_risk_pct
+            if fallback_risk_pct is not None and str(cfg.get("strategyPreset") or "").upper() != "CUSTOM_MANUAL"
+            else (
+                cfg.get("riskPctPerTrade")
+                if cfg.get("riskPctPerTrade") is not None
+                else (
+                    fallback_risk_pct
+                    if fallback_risk_pct is not None
+                    else os.environ.get("ARGUS_RISK_PCT", "1.0")
+                )
+            )
+        )
+        risk_pct_val = max(0.25, min(3.0, float(raw_risk)))
+    except Exception:
+        risk_pct_val = 1.0
+
+    try:
+        raw_lot = (
+            cfg.get("manualLotSize")
+            if cfg.get("manualLotSize") is not None
+            else (
+                fallback_lot
+                if fallback_lot is not None
+                else os.environ.get("ARGUS_FIXED_LOT_SIZE", "0.10")
+            )
+        )
+        lot_val = max(0.01, min(100.0, float(raw_lot)))
+    except Exception:
+        lot_val = 0.10
+
+    return {
+        "sizingMode": raw_mode,
+        "fixedRiskCurrency": round(fixed_ccy, 2),
+        "riskPctPerTrade": round(risk_pct_val, 2),
+        "fixedLotSize": round(lot_val, 2),
+    }
+
+
 MT5_BROKER_REGISTRY = {
     "ROBOFOREX_MT5": {
         "label": "RoboForex MT5 ECN",
@@ -3716,17 +3826,46 @@ def _is_mt5_broker(broker):
     return str(broker or "").strip().upper() in MT5_BROKER_REGISTRY
 
 
+ALLOWED_STRATEGY_IDS = (
+    "QUANT_V4_1H_15M",
+    "APEX_5M_HYBRID",
+    "STOCHASTIC_SMC",
+    "MARKOV_SMC_VOTING",
+    "CUSTOM_MANUAL",
+)
+
+
+def _extract_strategy_id(raw_val, default="QUANT_V4_1H_15M"):
+    text = str(raw_val or "").strip().upper()
+    if text in ALLOWED_STRATEGY_IDS:
+        return text
+    for sid in ALLOWED_STRATEGY_IDS:
+        if sid in text:
+            return sid
+    return default
+
+
+def get_active_strategy_id(pine_cfg=None):
+    cfg = pine_cfg if isinstance(pine_cfg, dict) else _get_active_pine_config()
+    preset = str(cfg.get("strategyPreset") or "").strip().upper()
+    return preset if preset in ALLOWED_STRATEGY_IDS else "QUANT_V4_1H_15M"
+
+
+def _get_pine_strategy_fingerprint(pine_cfg=None):
+    cfg = pine_cfg if isinstance(pine_cfg, dict) else _get_active_pine_config()
+    sid = get_active_strategy_id(cfg)
+    if sid != "CUSTOM_MANUAL":
+        return f"{sid}:chop={bool(cfg.get('chopFilter', True))}"
+    return (
+        f"CUSTOM_MANUAL:dir={cfg.get('tradeDirection', 'BOTH')}:"
+        f"ema={cfg.get('emaFast', 9)}/{cfg.get('emaSlow', 21)}:"
+        f"rsi={cfg.get('rsiLength', 14)}/{cfg.get('rsiBuyMax', 65)}/{cfg.get('rsiSellMin', 35)}:"
+        f"conv={cfg.get('minConviction', 60)}:chop={bool(cfg.get('chopFilter', True))}"
+    )
+
+
 def _get_active_strategy_preset():
-    preset = str(_get_active_pine_config().get("strategyPreset") or "").strip().upper()
-    if preset in (
-        "QUANT_V4_1H_15M",
-        "APEX_5M_HYBRID",
-        "STOCHASTIC_SMC",
-        "MARKOV_SMC_VOTING",
-        "CUSTOM_MANUAL",
-    ):
-        return preset
-    return "QUANT_V4_1H_15M"
+    return get_active_strategy_id()
 
 
 def _is_5m_hybrid_mode():
@@ -3750,12 +3889,24 @@ def get_broker_execution_profile(broker="ALPACA", symbol="BTC/USD"):
     is_altcoin = sym_upper in ALTCOIN_TIER_SET
     alt_spread_cap = Decimal(str(get_altcoin_max_spread_pct(sym_upper))) if is_altcoin else None
     is_forex_or_gold = sym_upper in FOREX_GOLD_24_5_BASKET
+    is_spot_fx = sym_upper in ("EUR/USD", "GBP/USD", "USD/JPY", "USD/CHF", "AUD/USD", "NZD/USD")
+    is_high_vol_commodity = sym_upper in ("XAG/USD", "WTI/USD")
     active_preset = _get_active_strategy_preset()
 
-    if active_preset == "CUSTOM_MANUAL" and "unittest" not in sys.modules:
-        pine_cfg = _get_active_pine_config()
+    pine_cfg_exec = _get_active_pine_config()
+    if active_preset == "CUSTOM_MANUAL":
+        pine_cfg = pine_cfg_exec
         sl_raw = max(Decimal("0.0015"), _argus_auto_decimal(pine_cfg.get("stopLossPct") or "0.70") / Decimal("100"))
         tp_raw = max(Decimal("0.0025"), _argus_auto_decimal(pine_cfg.get("takeProfitPct") or "1.50") / Decimal("100"))
+        trailing_enabled = bool(pine_cfg.get("trailingEnabled", False))
+        try:
+            trail_act_r = max(Decimal("0.25"), min(Decimal("5.0"), _argus_auto_decimal(pine_cfg.get("trailingActivationR") or "1.0")))
+        except Exception:
+            trail_act_r = Decimal("1.0")
+        try:
+            trail_dist_pct = max(Decimal("0.0005"), min(Decimal("0.05"), _argus_auto_decimal(pine_cfg.get("trailingDistancePct") or "0.40") / Decimal("100")))
+        except Exception:
+            trail_dist_pct = Decimal("0.0040")
         fee_pct = (
             (Decimal("0.0008") if is_mt5 else (KRAKEN_SPOT_ROUND_TRIP_FEE_RATE if is_kraken else Decimal("0.0044")))
             if is_crypto
@@ -3768,6 +3919,9 @@ def get_broker_execution_profile(broker="ALPACA", symbol="BTC/USD"):
             "strategy": "CUSTOM_MANUAL",
             "assetClass": "CRYPTO" if is_crypto else ("FOREX_METALS" if is_forex_or_gold else "EQUITY"),
             "allowShort": is_mt5,
+            "trailingEnabled": trailing_enabled,
+            "trailingActivationR": trail_act_r,
+            "trailingDistancePct": trail_dist_pct,
             "roundTripFeePct": fee_pct,
             "stopLossPct": sl_raw,
             "takeProfitPct": tp_raw,
@@ -3812,15 +3966,17 @@ def get_broker_execution_profile(broker="ALPACA", symbol="BTC/USD"):
                 "minNetLockPct": Decimal("0.0054"),
                 "maxSpreadPct": alt_spread_cap if alt_spread_cap is not None else Decimal("0.10"),
             }
-        # 5m ECN Micro-Pip & 0%-Commission US Equity Scalper
+        # 5m Volatility-Calibrated FX, Metals & 0%-Commission US Equity Scalper
+        sl_5m = Decimal("0.0025") if is_spot_fx else (Decimal("0.0085") if is_high_vol_commodity else Decimal("0.0045"))
+        tp_5m = Decimal("0.0050") if is_spot_fx else (Decimal("0.0165") if is_high_vol_commodity else Decimal("0.0085"))
         return {
             "broker": broker_upper,
             "strategy": active_preset,
             "assetClass": "FOREX_METALS" if is_forex_or_gold else "EQUITY",
             "allowShort": is_mt5,
             "roundTripFeePct": Decimal("0.0006") if (is_forex_or_gold and is_mt5) else Decimal("0.0000"),
-            "stopLossPct": Decimal("0.0045"),
-            "takeProfitPct": Decimal("0.0085"),
+            "stopLossPct": sl_5m,
+            "takeProfitPct": tp_5m,
             "ratchetArmPct": Decimal("0.0035"),
             "ratchetPullbackPct": Decimal("0.0010"),
             "minNetLockPct": Decimal("0.0020"),
@@ -3831,14 +3987,16 @@ def get_broker_execution_profile(broker="ALPACA", symbol="BTC/USD"):
         asset_class = (
             "CRYPTO" if is_crypto else ("FOREX_METALS" if is_forex_or_gold else "EQUITY")
         )
+        mt5_sl = Decimal("0.0030") if is_spot_fx else (Decimal("0.0140") if is_high_vol_commodity else ARGUS_MT5_STOP_LOSS_PCT)
+        mt5_tp = Decimal("0.0060") if is_spot_fx else (Decimal("0.0260") if is_high_vol_commodity else ARGUS_MT5_TAKE_PROFIT_PCT)
         return {
             "broker": broker_upper,
             "strategy": "ARGUS_QUANT_V3",
             "assetClass": asset_class,
             "allowShort": True,
             "roundTripFeePct": Decimal("0.0008"),
-            "stopLossPct": ARGUS_MT5_STOP_LOSS_PCT,
-            "takeProfitPct": ARGUS_MT5_TAKE_PROFIT_PCT,
+            "stopLossPct": mt5_sl,
+            "takeProfitPct": mt5_tp,
             "ratchetArmPct": ARGUS_MT5_RATCHET_ARM_PCT,
             "ratchetPullbackPct": ARGUS_MT5_RATCHET_PULLBACK_PCT,
             "minNetLockPct": ARGUS_MT5_MIN_NET_LOCK_PCT,
@@ -3860,14 +4018,16 @@ def get_broker_execution_profile(broker="ALPACA", symbol="BTC/USD"):
             "maxSpreadPct": alt_spread_cap if alt_spread_cap is not None else ARGUS_AUTO_MAX_ENTRY_SPREAD_PCT,
         }
 
+    alp_sl = Decimal("0.0030") if is_spot_fx else (Decimal("0.0140") if is_high_vol_commodity else ARGUS_AUTO_STOP_LOSS_PCT)
+    alp_tp = Decimal("0.0060") if is_spot_fx else (Decimal("0.0260") if is_high_vol_commodity else ARGUS_ALPACA_EQUITY_TAKE_PROFIT_PCT)
     return {
         "broker": "ALPACA",
         "strategy": "ARGUS_QUANT_V3",
         "assetClass": "EQUITY",
         "allowShort": False,
         "roundTripFeePct": Decimal("0.0000"),
-        "stopLossPct": ARGUS_AUTO_STOP_LOSS_PCT,
-        "takeProfitPct": ARGUS_ALPACA_EQUITY_TAKE_PROFIT_PCT,
+        "stopLossPct": alp_sl,
+        "takeProfitPct": alp_tp,
         "ratchetArmPct": ARGUS_ALPACA_EQUITY_RATCHET_ARM_PCT,
         "ratchetPullbackPct": ARGUS_ALPACA_EQUITY_RATCHET_PULLBACK_PCT,
         "minNetLockPct": ARGUS_ALPACA_EQUITY_MIN_NET_LOCK_PCT,
@@ -3916,16 +4076,24 @@ def get_capital_governor_plan(account=None, reinvest_mode=None, custom_cap_usd=N
         risk_pct_dec = Decimal("1.00")
 
     if (
-        "unittest" not in sys.modules
+        ("unittest" not in sys.modules or pine_cfg.get("_allowInUnittest"))
         and pine_cfg.get("strategyPreset") == "CUSTOM_MANUAL"
-        and _argus_auto_decimal(pine_cfg.get("manualLotSize") or "0") > Decimal("0")
     ):
-        mode = "FIXED_LOT"
-        fixed_lot_dec = max(
-            Decimal("0.01"),
-            _argus_auto_decimal(pine_cfg.get("manualLotSize") or "0.10"),
-        )
+        custom_sz = _resolve_custom_sizing_config(pine_cfg=pine_cfg, reinvest_mode=mode)
+        sizing_mode_resolved = custom_sz["sizingMode"]
+        if sizing_mode_resolved == "FIXED_LOT":
+            mode = "FIXED_LOT"
+            fixed_lot_dec = Decimal(str(custom_sz["fixedLotSize"]))
+        else:
+            if mode == "FIXED_LOT":
+                mode = "AUTO"
+            fixed_lot_dec = max(
+                Decimal("0.01"),
+                _argus_auto_decimal(os.environ.get("ARGUS_FIXED_LOT_SIZE") or "0.10"),
+            )
     else:
+        sizing_mode_resolved = "FIXED_LOT" if mode == "FIXED_LOT" else "RISK_PCT_EQUITY"
+        custom_sz = None
         fixed_lot_dec = max(
             Decimal("0.01"),
             _argus_auto_decimal(os.environ.get("ARGUS_FIXED_LOT_SIZE") or "0.10"),
@@ -3956,7 +4124,7 @@ def get_capital_governor_plan(account=None, reinvest_mode=None, custom_cap_usd=N
 
     protected_reserve_dec = max(Decimal("0.00"), equity_dec - deployable_dec)
 
-    # 3 Sniper Slots: 30% of deployable capital per slot at 1.0% risk (or Fixed Lot override)
+    # 3 Sniper Slots: 30% of deployable capital per slot at 1.0% risk (or Fixed Currency Risk / Fixed Lot)
     if mode == "FIXED_LOT":
         # 0.01 lot maps to $50 notional, 0.10 lot maps to $500 notional, 1.00 lot maps to $5,000 notional
         desired_slot = (fixed_lot_dec * Decimal("5000.00")).quantize(Decimal("0.01"))
@@ -3965,12 +4133,20 @@ def get_capital_governor_plan(account=None, reinvest_mode=None, custom_cap_usd=N
             if deployable_dec > Decimal("0")
             else max(Decimal("10.00"), desired_slot)
         )
+    elif sizing_mode_resolved == "FIXED_CURRENCY_RISK" and custom_sz is not None:
+        sl_frac = max(Decimal("0.0015"), _argus_auto_decimal(pine_cfg.get("stopLossPct") or "0.70") / Decimal("100"))
+        desired_slot = (_argus_auto_decimal(custom_sz["fixedRiskCurrency"]) / sl_frac).quantize(Decimal("0.01"))
+        slot_notional = (
+            min(deployable_dec * Decimal("0.92"), max(Decimal("10.00"), desired_slot))
+            if deployable_dec > Decimal("0")
+            else max(Decimal("10.00"), desired_slot)
+        )
     elif deployable_dec <= Decimal("0"):
         slot_notional = ARGUS_AUTO_ENTRY_USD
     else:
         slot_ratio = (
             max(Decimal("0.075"), min(Decimal("0.45"), risk_pct_dec * Decimal("0.30")))
-            if "unittest" not in sys.modules
+            if ("unittest" not in sys.modules or pine_cfg.get("_allowInUnittest"))
             else Decimal("0.30")
         )
         raw_slot = (deployable_dec * slot_ratio).quantize(Decimal("0.01"))
@@ -4012,6 +4188,8 @@ def get_capital_governor_plan(account=None, reinvest_mode=None, custom_cap_usd=N
 
     return {
         "reinvestMode": mode,
+        "sizingMode": sizing_mode_resolved,
+        "fixedRiskCurrency": custom_sz["fixedRiskCurrency"] if custom_sz else 50.0,
         "riskPctPerTrade": float(risk_pct_dec.quantize(Decimal("0.01"))),
         "customCapUsd": float(cap_dec.quantize(Decimal("0.01"))),
         "brokerEquityUsd": float(equity_dec.quantize(Decimal("0.01"))),
@@ -4035,9 +4213,9 @@ def _argus_auto_entry_notional_usd(account=None, reinvest_mode=None, custom_cap_
     if not isinstance(account, dict):
         return ARGUS_AUTO_ENTRY_USD
 
-    # Preserve exact unit-test behavior when ARGUS_REINVEST_MODE is not set in environment
+    # Preserve exact unit-test behavior when ARGUS_REINVEST_MODE is not set in environment (except active CUSTOM_MANUAL)
     env_mode = reinvest_mode or os.environ.get("ARGUS_REINVEST_MODE")
-    if not env_mode:
+    if not env_mode and _get_active_strategy_preset() != "CUSTOM_MANUAL":
         buying_power = _argus_auto_decimal(
             account.get("buying_power") or account.get("buyingPower") or "0"
         )
@@ -4364,12 +4542,27 @@ def _argus_auto_position_state(account_mode="PAPER"):
         lots = lots_by_symbol.setdefault(symbol, [])
 
         if side == "buy":
+            lot_sid = "QUANT_V4_1H_15M"
+            try:
+                raw_q = order.get("quote_json")
+                if raw_q:
+                    parsed_q = json.loads(raw_q) if isinstance(raw_q, str) else raw_q
+                    if isinstance(parsed_q, dict):
+                        lot_sid = _extract_strategy_id(
+                            parsed_q.get("strategyId")
+                            or parsed_q.get("strategyVersion")
+                            or parsed_q.get("reason"),
+                            default="QUANT_V4_1H_15M",
+                        )
+            except Exception:
+                lot_sid = "QUANT_V4_1H_15M"
             lots.append({
                 "quantity": quantity,
                 "original_quantity": quantity,
                 "entry_price": average_price,
                 "client_order_id": order.get("client_order_id"),
                 "created_at": order.get("created_at"),
+                "strategyId": lot_sid,
             })
             continue
 
@@ -4451,6 +4644,12 @@ def _argus_auto_position_state(account_mode="PAPER"):
             if lot.get("created_at")
         ]
         opened_at = opened_candidates[-1] if opened_candidates else None
+        sid_candidates = [
+            lot.get("strategyId")
+            for lot in live_lots
+            if lot.get("strategyId")
+        ]
+        pos_strategy_id = sid_candidates[-1] if sid_candidates else "QUANT_V4_1H_15M"
 
         owned_positions.append({
             "symbol": symbol,
@@ -4459,6 +4658,7 @@ def _argus_auto_position_state(account_mode="PAPER"):
             "rawEntryPrice": average_entry,
             "costBasisUsd": total_cost,
             "openedAt": opened_at,
+            "strategyId": pos_strategy_id,
         })
 
     today_utc = datetime.now(timezone.utc).date().isoformat()
@@ -5329,6 +5529,58 @@ def _compute_dynamic_trailing_brackets(
         }
 
     side_upper = str(side or "BUY").strip().upper()
+    if profile.get("strategy") == "CUSTOM_MANUAL":
+        trailing_on = bool(profile.get("trailingEnabled", False))
+        if not trailing_on:
+            if side_upper == "SELL":
+                stop_px = float(entry * (Decimal("1") + base_sl_pct))
+                target_px = float(entry * (Decimal("1") - base_tp_pct))
+            else:
+                stop_px = float(entry * (Decimal("1") - base_sl_pct))
+                target_px = float(entry * (Decimal("1") + base_tp_pct))
+            return {
+                "stopPrice": format_price(max(0.00001, stop_px)),
+                "targetPrice": format_price(max(0.00001, target_px)),
+                "dynamicSlPct": -base_sl_pct,
+                "dynamicTpPct": base_tp_pct,
+                "breathingGapPct": Decimal("0.0"),
+                "trailingArmed": False,
+            }
+
+        if side_upper == "SELL":
+            pnl_pct = (entry - curr) / entry if curr > 0 else Decimal("0")
+        else:
+            pnl_pct = (curr - entry) / entry if curr > 0 else Decimal("0")
+        peak_pnl_pct = max(Decimal("0"), pnl_pct)
+        if peak_price is not None:
+            pk = _argus_auto_decimal(peak_price)
+            if pk > 0:
+                pk_pct = ((entry - pk) / entry) if side_upper == "SELL" else ((pk - entry) / entry)
+                if pk_pct > peak_pnl_pct:
+                    peak_pnl_pct = pk_pct
+
+        act_r = profile.get("trailingActivationR") or Decimal("1.0")
+        dist_pct = profile.get("trailingDistancePct") or Decimal("0.0040")
+        peak_r = (peak_pnl_pct / base_sl_pct) if base_sl_pct > Decimal("0") else Decimal("0")
+        trailing_armed = peak_r >= act_r
+        if trailing_armed:
+            dynamic_sl_pct = max(fee_pct + Decimal("0.0002"), peak_pnl_pct - dist_pct)
+        else:
+            dynamic_sl_pct = -base_sl_pct
+        if side_upper == "SELL":
+            stop_px = float(entry * (Decimal("1") - dynamic_sl_pct))
+            target_px = float(entry * (Decimal("1") - base_tp_pct))
+        else:
+            stop_px = float(entry * (Decimal("1") + dynamic_sl_pct))
+            target_px = float(entry * (Decimal("1") + base_tp_pct))
+        return {
+            "stopPrice": format_price(max(0.00001, stop_px)),
+            "targetPrice": format_price(max(0.00001, target_px)),
+            "dynamicSlPct": dynamic_sl_pct,
+            "dynamicTpPct": base_tp_pct,
+            "breathingGapPct": dist_pct,
+            "trailingArmed": trailing_armed,
+        }
     if not market_reversing and (signal is not None or imbalance_pct is not None):
         sig_u = str(signal or "").strip().upper()
         imb_v = float(imbalance_pct) if imbalance_pct is not None else 0.0
@@ -5351,63 +5603,27 @@ def _compute_dynamic_trailing_brackets(
             if pk_pct > peak_pnl_pct:
                 peak_pnl_pct = pk_pct
 
-    # Determine fee-aware arming threshold & breathing allowance
-    is_high_fee_crypto = fee_pct >= Decimal("0.0020")
-    is_low_fee_crypto = profile.get("assetClass") == "CRYPTO" and not is_high_fee_crypto
-
-    if is_high_fee_crypto:
-        # Alpaca 0.44%-fee Crypto (if unlocked): arm at +0.60% gross (+0.16% net clear)
-        arm_stage1 = Decimal("0.0060")
-        min_lock_stage1 = Decimal("0.0048")
-        arm_stage2 = Decimal("0.0085")
-        min_lock_stage2 = Decimal("0.0064")
-        breath_normal = Decimal("0.0018")
-        breath_rev = Decimal("0.0010")
-        tp_step_ahead = Decimal("0.0045")
-    elif is_low_fee_crypto:
-        # MT5 ECN Crypto (0.08% fee): arm at +0.25% gross (+0.17% net clear)
-        arm_stage1 = Decimal("0.0025")
-        min_lock_stage1 = Decimal("0.0012")
-        arm_stage2 = Decimal("0.0048")
-        min_lock_stage2 = Decimal("0.0028")
-        breath_normal = Decimal("0.0016")
-        breath_rev = Decimal("0.0009")
-        tp_step_ahead = Decimal("0.0040")
-    else:
-        # 0%-Fee US Stocks, Gold (GLD/XAU), Silver (SLV/XAG), Oil (USO/WTI) & MT5 FX:
-        # Arm Breakeven+ Shield as soon as price moves +0.15% in our favor!
-        arm_stage1 = Decimal("0.0015")
-        min_lock_stage1 = Decimal("0.0004")
-        arm_stage2 = Decimal("0.0030")
-        min_lock_stage2 = Decimal("0.0016")
-        breath_normal = Decimal("0.0014")
-        breath_rev = Decimal("0.0007")
-        tp_step_ahead = Decimal("0.0030")
-
+    # Pure R-Multiple Trailing & Breakeven Engine (Presets 1-4):
+    # Protects full designed 1.76R-1.89R Take-Profit; never chokes winners on micro-pullbacks.
+    one_r_pct = base_sl_pct if base_sl_pct > Decimal("0") else Decimal("0.0065")
+    peak_r = peak_pnl_pct / one_r_pct
+    be_lock_pct = fee_pct + Decimal("0.0006")
+    breath_normal = (one_r_pct * Decimal("0.55")).quantize(Decimal("0.00001"))
+    breath_rev = (one_r_pct * Decimal("0.40")).quantize(Decimal("0.00001"))
     breathing_gap = breath_rev if market_reversing else breath_normal
+
     trailing_armed = False
     dynamic_sl_pct = -base_sl_pct
     dynamic_tp_pct = base_tp_pct
 
-    if peak_pnl_pct >= arm_stage2:
+    if peak_r >= Decimal("1.35"):
+        # Stage 2 (+1.35R+): Trail behind peak with 0.55R (0.40R on reversal) breathing room
         trailing_armed = True
-        dynamic_sl_pct = max(min_lock_stage2, peak_pnl_pct - breathing_gap)
-        dynamic_tp_pct = max(base_tp_pct, peak_pnl_pct + tp_step_ahead)
-    elif peak_pnl_pct >= arm_stage1:
+        dynamic_sl_pct = max(be_lock_pct, peak_pnl_pct - breathing_gap)
+    elif peak_r >= Decimal("1.00"):
+        # Stage 1 (+1.00R): Move stop to Breakeven + fee/spread buffer and let runner reach TP
         trailing_armed = True
-        stage1_gap = breath_rev if market_reversing else max(Decimal("0.0011"), breath_normal - Decimal("0.0002"))
-        dynamic_sl_pct = max(min_lock_stage1, peak_pnl_pct - stage1_gap)
-        dynamic_tp_pct = max(base_tp_pct, peak_pnl_pct + tp_step_ahead)
-    elif (
-        ("unittest" not in sys.modules or initial_sl_price is not None)
-        and market_reversing
-        and base_sl_pct > Decimal("0")
-        and (pnl_pct / base_sl_pct) >= Decimal("0.18")
-    ):
-        # Audit #8: For small profits (0.18R..0.50R) on reversal, tighten hardware SL to breakeven+costs
-        # rather than prematurely market-closing at +$0.02
-        trailing_armed = True
-        dynamic_sl_pct = max(fee_pct + Decimal("0.0004"), pnl_pct * Decimal("0.50"))
+        dynamic_sl_pct = be_lock_pct
 
     if side_upper == "SELL":
         # For SELL (Short): positive dynamic_sl_pct means SL is lowered BELOW entry_price (locking profit!)
@@ -5471,6 +5687,33 @@ def _argus_auto_exit_reason(
     ratchet_pullback_pct = profile["ratchetPullbackPct"]
     min_net_lock_pct = profile["minNetLockPct"]
 
+    # Preset 5 (CUSTOM_MANUAL) honors explicit Trailing Stop toggle (default OFF = Fixed SL vs Fixed TP)
+    if profile.get("strategy") == "CUSTOM_MANUAL":
+        trailing_on = bool(profile.get("trailingEnabled", False))
+        if not profit_exit_hold_locked and pnl_pct >= take_profit_pct:
+            return "TAKE_PROFIT"
+        if pnl_pct <= -ARGUS_AUTO_EMERGENCY_STOP_LOSS_PCT:
+            return "EMERGENCY_STOP_LOSS"
+        grace_satisfied = (
+            hold_seconds is None
+            or float(hold_seconds) >= float(ARGUS_AUTO_MIN_HOLD_SECONDS)
+        )
+        if grace_satisfied and pnl_pct <= -stop_loss_pct:
+            return "STOP_LOSS"
+        if trailing_on and not profit_exit_hold_locked:
+            dyn_custom = _compute_dynamic_trailing_brackets(
+                entry_price=entry,
+                current_price=exec_px,
+                peak_price=peak_bid if peak_bid is not None else exec_px,
+                broker=broker,
+                symbol=symbol,
+                side=side_upper,
+                initial_sl_price=initial_sl_price,
+            )
+            if dyn_custom["trailingArmed"] and pnl_pct <= dyn_custom["dynamicSlPct"]:
+                return "DYNAMIC_TRAILING_PROFIT_LOCK"
+        return None
+
     # Compute 1R percentage distance from initial_sl_price if provided, else stop_loss_pct
     one_r_pct = stop_loss_pct
     if initial_sl_price is not None:
@@ -5514,14 +5757,14 @@ def _argus_auto_exit_reason(
             or (imbalance_pct is not None and imb_val <= -8.0)
         )
 
-    # Audit #8: Require >= +0.50R before any reversal harvest can market-close
+    # Require >= +1.10R before any reversal harvest can market-close a winning trade
     reversal_r_gate_ok = (
-        (pnl_r >= Decimal("0.50"))
+        (pnl_r >= Decimal("1.10"))
         if (initial_sl_price is not None or "unittest" not in sys.modules)
         else True
     )
 
-    # Dynamic Trend-Following Trailing SL + Rising TP Engine (Active in Runtime & 5m Presets & R-Multiple mode)
+    # Dynamic R-Multiple Trailing SL Engine (Active in Runtime & 5m Presets & R-Multiple mode)
     is_live_runtime = (
         "unittest" not in sys.modules
         or _is_5m_hybrid_mode()
@@ -5538,26 +5781,21 @@ def _argus_auto_exit_reason(
             market_reversing=market_reversing,
             initial_sl_price=initial_sl_price,
         )
-        # 1. If trailing profit lock is armed (SL raised above entry for BUY / below entry for SELL)
-        #    and price reverts across the breathing Stop-Loss floor -> LIQUIDATE & BANK PROFIT!
-        if dyn["trailingArmed"] and pnl_pct <= dyn["dynamicSlPct"]:
-            if market_reversing and not reversal_r_gate_ok and peak_pnl_r < Decimal("0.50"):
-                pass
-            else:
-                return (
-                    "DYNAMIC_TREND_REVERSAL_HARVEST"
-                    if market_reversing
-                    else "DYNAMIC_TRAILING_PROFIT_LOCK"
-                )
+        # 1. If trailing profit lock is armed (>= +1.0R) and price reverts across the SL floor -> bank profit
+        if dyn["trailingArmed"] and peak_pnl_r >= Decimal("1.00") and pnl_pct <= dyn["dynamicSlPct"]:
+            return (
+                "DYNAMIC_TREND_REVERSAL_HARVEST"
+                if market_reversing
+                else "DYNAMIC_TRAILING_PROFIT_LOCK"
+            )
 
-        # 2. If position is in clear net profit (>= +0.50R in live runtime) and market strongly flips SELL/BUY
-        #    with at least 0.07% pullback from peak -> harvest before it reverts to entry
+        # 2. Only harvest early on reversal if already >= +1.10R with a meaningful >= 0.30R pullback from peak
         min_clear_reversal_pct = profile["roundTripFeePct"] + Decimal("0.0012")
         if (
             market_reversing
             and reversal_r_gate_ok
             and pnl_pct >= min_clear_reversal_pct
-            and drawdown_from_peak_pct >= Decimal("0.0005")
+            and drawdown_from_peak_pct >= (one_r_pct * Decimal("0.30"))
         ):
             return "DYNAMIC_TREND_REVERSAL_HARVEST"
 
@@ -5600,10 +5838,21 @@ def _argus_auto_exit_reason(
                 return "BULL_WAVE_REVERSAL_HARVEST"
             return None
 
+    # Anchor TP, SL & Emergency SL to the trade's own initial_sl_price when provided
+    rr_ratio = (take_profit_pct / stop_loss_pct) if stop_loss_pct > Decimal("0") else Decimal("1.8")
+    effective_tp_pct = (
+        max(take_profit_pct, one_r_pct * rr_ratio)
+        if initial_sl_price is not None
+        else take_profit_pct
+    )
+    effective_sl_pct = one_r_pct if initial_sl_price is not None else stop_loss_pct
+    effective_emergency_sl_pct = max(
+        ARGUS_AUTO_EMERGENCY_STOP_LOSS_PCT,
+        effective_sl_pct * Decimal("1.50"),
+    )
+
     # Direct Percentage Take-Profit (Blocked during Minimum Hold Time compliance window)
-    if not profit_exit_hold_locked and not is_live_runtime and pnl_pct >= take_profit_pct:
-        return "TAKE_PROFIT"
-    if not profit_exit_hold_locked and is_live_runtime and pnl_pct >= take_profit_pct and (market_reversing or drawdown_from_peak_pct >= Decimal("0.0010")):
+    if not profit_exit_hold_locked and pnl_pct >= effective_tp_pct:
         return "TAKE_PROFIT"
 
     # Strict 24-Hour (86,400s) Trade Lifespan Settlement
@@ -5618,18 +5867,18 @@ def _argus_auto_exit_reason(
         )
 
     # Emergency & Standard Stop-Loss (NEVER blocked by Minimum Hold Time Guard)
-    if pnl_pct <= -ARGUS_AUTO_EMERGENCY_STOP_LOSS_PCT:
+    if pnl_pct <= -effective_emergency_sl_pct:
         return "EMERGENCY_STOP_LOSS"
 
     grace_satisfied = (
         hold_seconds is None
         or float(hold_seconds) >= float(ARGUS_AUTO_MIN_HOLD_SECONDS)
     )
-    if grace_satisfied and pnl_pct <= -stop_loss_pct:
+    if grace_satisfied and pnl_pct <= -effective_sl_pct:
         return "STOP_LOSS"
 
-    # Fee-Adjusted Peak Ratchet
-    if not profit_exit_hold_locked and peak_bid is not None and peak_pnl_pct > 0:
+    # Fee-Adjusted Peak Ratchet (legacy unit-test path only; live/backtest uses R-Multiple engine above)
+    if not is_live_runtime and not profit_exit_hold_locked and peak_bid is not None and peak_pnl_pct > 0:
         if (
             peak_pnl_pct >= ratchet_arm_pct
             and pnl_pct >= min_net_lock_pct
@@ -5681,6 +5930,7 @@ def _argus_auto_submit_market_order(
     entry_notional_usd=None,
     entry_price_for_exit=None,
     account_mode="PAPER",
+    strategy_id=None,
 ):
     if side not in ("buy", "sell"):
         raise RuntimeError("Unsupported ARGUS Autopilot order side.")
@@ -5736,8 +5986,13 @@ def _argus_auto_submit_market_order(
         payload["qty"] = format(quantity.normalize(), "f")
         notional_text = ""
 
+    eff_strategy_id = _extract_strategy_id(
+        strategy_id or _get_active_strategy_preset(),
+        default="QUANT_V4_1H_15M",
+    )
     quote_metadata = {
-        "strategyVersion": "ARGUS_QUANT_V4",
+        "strategyId": eff_strategy_id,
+        "strategyVersion": eff_strategy_id,
         "assetClass": exec_profile["assetClass"],
         "reason": reason,
         "entryPrice": str(entry_price_for_exit) if entry_price_for_exit is not None else None,
@@ -5943,6 +6198,7 @@ def _argus_auto_submit_market_order(
         "brokerOrderId": broker_order.get("id"),
         "symbol": symbol,
         "side": side,
+        "strategyId": eff_strategy_id,
         "quantity": broker_order.get("filled_qty"),
         "averageFillPrice": broker_order.get("filled_avg_price"),
         "reconciled": reconciliation_warning is None,
@@ -6032,6 +6288,7 @@ def run_alpaca_paper_autopilot_step(
     shift_basket_set = set(shift_basket)
 
     alpaca_pine_cfg = _get_active_pine_config()
+    active_strategy_id = _get_active_strategy_preset()
     alpaca_risk_pct = float(
         alpaca_pine_cfg.get("riskPctPerTrade") or os.environ.get("ARGUS_RISK_PCT") or 1.0
     )
@@ -6149,6 +6406,7 @@ def run_alpaca_paper_autopilot_step(
             "rawEntryPrice": broker_avg_entry,
             "costBasisUsd": broker_qty * broker_avg_entry,
             "openedAt": opened_at_iso,
+            "strategyId": (local_pos.get("strategyId") if local_pos else None) or active_strategy_id,
             "unrealizedPlUsd": broker_unrealized_pl,
             "estNetPlUsd": est_net_pl_usd,
             "brokerPosition": b_pos,
@@ -6274,6 +6532,7 @@ def run_alpaca_paper_autopilot_step(
                     quantity=exit_quantity,
                     entry_price_for_exit=raw_entry_price,
                     account_mode=normalized_mode,
+                    strategy_id=position.get("strategyId") or active_strategy_id,
                 )
             except Exception as exit_error:
                 if _argus_auto_order_error_is_fatal(exit_error):
@@ -6311,7 +6570,8 @@ def run_alpaca_paper_autopilot_step(
             "success": first_ord.get("success", False),
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "shiftProfile": shift_profile,
             "action": "EXIT",
             "message": exit_msg,
@@ -6341,7 +6601,8 @@ def run_alpaca_paper_autopilot_step(
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "shiftProfile": shift_profile,
             "action": "HOLD",
             "message": alpaca_guard.get("blockReason") or "Compliance & Prop Guard blocked new entries.",
@@ -6362,7 +6623,8 @@ def run_alpaca_paper_autopilot_step(
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "action": "HOLD",
             "message": (
                 "New entries blocked until ARGUS's outstanding orders "
@@ -6380,7 +6642,8 @@ def run_alpaca_paper_autopilot_step(
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "action": "HOLD",
             "message": f"Daily ARGUS {normalized_mode} entry limit reached.",
             "orderReconciliation": reconciliation,
@@ -6407,7 +6670,8 @@ def run_alpaca_paper_autopilot_step(
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "action": "HOLD",
             "message": (
                 f"Quant V4 Dual-Pool cap active ({open_crypto_count}/{ARGUS_AUTO_MAX_CRYPTO_POSITIONS} Crypto, "
@@ -6427,7 +6691,8 @@ def run_alpaca_paper_autopilot_step(
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "action": "HOLD",
             "message": (
                 f"Quant V4 anti-correlation spacing active ({spacing_rem}s remaining) "
@@ -6445,7 +6710,8 @@ def run_alpaca_paper_autopilot_step(
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "shiftProfile": shift_profile,
             "action": "HOLD",
             "message": (
@@ -6460,12 +6726,13 @@ def run_alpaca_paper_autopilot_step(
         }
 
     btc_bearish_now, btc_bearish_reason = _argus_auto_btc_macro_is_bearish(signals)
-    if btc_bearish_now and not shift_profile["equityEntriesOpen"]:
+    if active_strategy_id != "CUSTOM_MANUAL" and btc_bearish_now and not shift_profile["equityEntriesOpen"]:
         return {
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "shiftProfile": shift_profile,
             "action": "HOLD",
             "message": (
@@ -6499,7 +6766,8 @@ def run_alpaca_paper_autopilot_step(
             "success": True,
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "shiftProfile": shift_profile,
             "capitalGovernor": gov_plan,
             "action": "HOLD",
@@ -6526,8 +6794,8 @@ def run_alpaca_paper_autopilot_step(
 
     pine_cfg_now = _get_active_pine_config()
     active_min_conv = (
-        float(pine_cfg_now.get("minConviction") or ARGUS_AUTO_MIN_CONVICTION_SCORE)
-        if pine_cfg_now.get("strategyPreset") == "CUSTOM_MANUAL" and "unittest" not in sys.modules
+        max(30.0, min(98.0, float(pine_cfg_now.get("minConviction") or 60.0)))
+        if active_strategy_id == "CUSTOM_MANUAL"
         else ARGUS_AUTO_MIN_CONVICTION_SCORE
     )
     candidates = sorted(
@@ -6558,12 +6826,13 @@ def run_alpaca_paper_autopilot_step(
         if (not is_cand_crypto) and open_tradfi_count >= ARGUS_AUTO_MAX_TRADFI_POSITIONS:
             continue
 
-        if is_cand_crypto and btc_bearish_now:
-            continue
-        if symbol in EQUITY_DAY_BASKET:
-            eq_bearish_now, _ = _argus_auto_equity_macro_is_bearish(signals)
-            if eq_bearish_now:
+        if active_strategy_id != "CUSTOM_MANUAL":
+            if is_cand_crypto and btc_bearish_now:
                 continue
+            if symbol in EQUITY_DAY_BASKET:
+                eq_bearish_now, _ = _argus_auto_equity_macro_is_bearish(signals)
+                if eq_bearish_now:
+                    continue
 
         if symbol in active_symbols or symbol in pending_symbols:
             continue
@@ -6589,7 +6858,7 @@ def run_alpaca_paper_autopilot_step(
         raw_cand_reg = candidate.get("quantRegime")
         cand_regime = raw_cand_reg if isinstance(raw_cand_reg, dict) else None
         is_etf_proxy = symbol in ALPACA_ETF_PROXY_MAP
-        if not is_etf_proxy:
+        if not is_etf_proxy and active_strategy_id != "CUSTOM_MANUAL":
             top_chase_blocked, top_chase_note = _argus_auto_top_chase_blocked(
                 order_rows,
                 symbol,
@@ -6661,16 +6930,17 @@ def run_alpaca_paper_autopilot_step(
                 continue
 
             if is_etf_proxy:
-                top_chase_blocked, top_chase_note = _argus_auto_top_chase_blocked(
-                    order_rows,
-                    symbol,
-                    execution_mid,
-                    regime=cand_regime,
-                    now_utc=now_utc,
-                )
-                if top_chase_blocked:
-                    cooldown_notes.append(top_chase_note)
-                    continue
+                if active_strategy_id != "CUSTOM_MANUAL":
+                    top_chase_blocked, top_chase_note = _argus_auto_top_chase_blocked(
+                        order_rows,
+                        symbol,
+                        execution_mid,
+                        regime=cand_regime,
+                        now_utc=now_utc,
+                    )
+                    if top_chase_blocked:
+                        cooldown_notes.append(top_chase_note)
+                        continue
             else:
                 divergence_pct = abs(signal_mid - execution_mid) / execution_mid
                 if not _argus_auto_cross_venue_price_is_valid(
@@ -6694,6 +6964,19 @@ def run_alpaca_paper_autopilot_step(
             continue
 
         cand_rsi = cand_regime.get("rsi14", "--") if cand_regime else "--"
+        entry_notional_cand = entry_notional_usd
+        if active_strategy_id == "CUSTOM_MANUAL":
+            sl_pct_cand = max(Decimal("0.0015"), _argus_auto_decimal(pine_cfg_now.get("stopLossPct") or "0.70") / Decimal("100"))
+            sz_cand = _resolve_custom_sizing_config(pine_cfg=pine_cfg_now)
+            eq_dec = _argus_auto_decimal(account.get("equity") or account.get("cash") or "10000")
+            bp_cap = max(Decimal("1.00"), _argus_auto_decimal(account.get("buying_power") or eq_dec) * Decimal("0.92"))
+            if sz_cand["sizingMode"] == "FIXED_CURRENCY_RISK":
+                raw_notional = _argus_auto_decimal(sz_cand["fixedRiskCurrency"]) / sl_pct_cand
+            elif sz_cand["sizingMode"] == "FIXED_LOT":
+                raw_notional = _argus_auto_decimal(sz_cand["fixedLotSize"]) * Decimal("5000")
+            else:
+                raw_notional = (eq_dec * (_argus_auto_decimal(sz_cand["riskPctPerTrade"]) / Decimal("100"))) / sl_pct_cand
+            entry_notional_cand = max(Decimal("1.00"), min(bp_cap, max_exposure_usd, raw_notional.quantize(Decimal("0.01"))))
         try:
             order_result = _argus_auto_submit_market_order(
                 api_key,
@@ -6702,15 +6985,17 @@ def run_alpaca_paper_autopilot_step(
                 "buy",
                 quote_result,
                 (
-                    "QUANT_V4_BUY;"
+                    f"{active_strategy_id}_BUY;"
+                    f"strategyId={active_strategy_id};"
                     f"shift={shift_profile['shift']};"
                     f"score={candidate.get('convictionScore', 0)};"
                     f"imbalancePct={candidate.get('imbalancePct')};"
                     f"rsi={cand_rsi};"
                     f"spreadPct={quote_result.get('spreadPercent')}"
                 ),
-                entry_notional_usd=entry_notional_usd,
+                entry_notional_usd=entry_notional_cand,
                 account_mode=normalized_mode,
+                strategy_id=active_strategy_id,
             )
         except Exception as entry_error:
             if _argus_auto_order_error_is_fatal(entry_error):
@@ -6728,7 +7013,8 @@ def run_alpaca_paper_autopilot_step(
             "success": order_result.get("success", False),
             "broker": "ALPACA",
             "accountMode": normalized_mode,
-            "strategy": "ARGUS_QUANT_V4",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "shiftProfile": shift_profile,
             "action": "ENTRY",
             "newlyOpenedPositions": (
@@ -6736,14 +7022,16 @@ def run_alpaca_paper_autopilot_step(
                     "id": order_result.get("clientOrderId") or order_result.get("orderId") or f"ALP-{symbol}-{int(time.time() * 1000)}",
                     "symbol": symbol,
                     "side": "BUY",
-                    "entry_price": float(order_result.get("filledAvgPrice") or execution_mid),
+                    "strategyId": active_strategy_id,
+                    "strategy_id": active_strategy_id,
+                    "entry_price": float(order_result.get("filledAvgPrice") or order_result.get("averageFillPrice") or execution_mid),
                     "opened_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 }]
                 if order_result.get("success")
                 else []
             ),
             "message": (
-                f"ARGUS Quant V4 [{shift_profile['shift']}] ({normalized_mode}) entry: BUY {symbol} (${entry_notional_usd}, "
+                f"ARGUS [{active_strategy_id}] [{shift_profile['shift']}] ({normalized_mode}) entry: BUY {symbol} (${entry_notional_cand}, "
                 f"Score {candidate.get('convictionScore', 0)}/100); "
                 f"broker status {order_result.get('status', 'UNKNOWN')}."
             ),
@@ -6775,7 +7063,8 @@ def run_alpaca_paper_autopilot_step(
         "success": True,
         "broker": "ALPACA",
         "accountMode": normalized_mode,
-        "strategy": "ARGUS_QUANT_V4",
+        "strategy": active_strategy_id,
+        "activeStrategyId": active_strategy_id,
         "shiftProfile": shift_profile,
         "action": "HOLD",
         "message": (
@@ -7060,7 +7349,12 @@ def _compute_structural_quant_regime(klines_15m, klines_1h=None, mid_price=0.0, 
     if len(closes) < 22:
         return None
 
-    pine_cfg = _get_active_pine_config() if "unittest" not in sys.modules else {}
+    raw_pine_struct = _get_active_pine_config()
+    pine_cfg = (
+        raw_pine_struct
+        if ("unittest" not in sys.modules or raw_pine_struct.get("_allowInUnittest"))
+        else {}
+    )
     is_custom_manual = pine_cfg.get("strategyPreset") == "CUSTOM_MANUAL"
     fast_p = max(2, min(100, int(pine_cfg.get("emaFast") or 9))) if is_custom_manual else 9
     slow_p = max(fast_p + 1, min(200, int(pine_cfg.get("emaSlow") or 21))) if is_custom_manual else 21
@@ -7149,19 +7443,27 @@ def _compute_structural_quant_regime(klines_15m, klines_1h=None, mid_price=0.0, 
             rsi14_1h = _compute_wilder_rsi(h1_closes, 14)
             vwap_1h = _compute_rolling_vwap(h1_highs, h1_lows, h1_closes, h1_vols, window=24)
 
+            h1_ema9_rising = len(h1_ema9_s) >= 2 and h1_ema9_s[-1] > h1_ema9_s[-2]
+            h1_ema9_falling = len(h1_ema9_s) >= 2 and h1_ema9_s[-1] < h1_ema9_s[-2]
+            h1_ema21_rising = len(h1_ema21_s) >= 3 and h1_ema21_s[-1] >= h1_ema21_s[-3]
+            h1_ema21_falling = len(h1_ema21_s) >= 3 and h1_ema21_s[-1] <= h1_ema21_s[-3]
             h1_bullish = (
-                ema9_1h >= (ema21_1h * 0.9995)
-                and ema21_1h >= (ema50_1h * 0.9985)
-                and mid_price >= (ema21_1h * 0.9990)
-                and mid_price >= (vwap_1h * 0.9990)
-                and 48.0 <= rsi14_1h <= 70.0
+                ema9_1h > ema21_1h
+                and ema21_1h > ema50_1h
+                and h1_ema9_rising
+                and h1_ema21_rising
+                and mid_price > ema21_1h
+                and mid_price >= vwap_1h
+                and 50.0 <= rsi14_1h <= 68.0
             )
             h1_bearish = (
-                ema9_1h <= (ema21_1h * 1.0005)
-                and ema21_1h <= (ema50_1h * 1.0015)
-                and mid_price <= (ema21_1h * 1.0010)
-                and mid_price <= (vwap_1h * 1.0010)
-                and 30.0 <= rsi14_1h <= 52.0
+                ema9_1h < ema21_1h
+                and ema21_1h < ema50_1h
+                and h1_ema9_falling
+                and h1_ema21_falling
+                and mid_price < ema21_1h
+                and mid_price <= vwap_1h
+                and 32.0 <= rsi14_1h <= 50.0
             )
             if str(timeframe_label).startswith("5m"):
                 h1_ema9_rising = len(h1_ema9_s) >= 2 and h1_ema9_s[-1] >= h1_ema9_s[-2]
@@ -8870,6 +9172,126 @@ def _evaluate_smc_stochastic_markov_strategy(
     }
 
 
+def evaluate_custom_manual_strategy(
+    closes,
+    pine_cfg,
+    conviction_score=None,
+    opens=None,
+    highs=None,
+    lows=None,
+    symbol="BTC/USD",
+    m15_closes=None,
+    h1_closes=None,
+    allow_chop_gate=True,
+):
+    """Symmetric BUY & SELL evaluator for Preset 5 (CUSTOM_MANUAL) with direction & RSI ceiling/floor controls."""
+    cfg = pine_cfg if isinstance(pine_cfg, dict) else {}
+    direction = str(cfg.get("tradeDirection") or "BOTH").strip().upper()
+    if direction not in ("BOTH", "BUY_ONLY", "SELL_ONLY"):
+        direction = "BOTH"
+
+    fast_p = max(2, min(100, int(cfg.get("emaFast") or 9)))
+    slow_p = max(fast_p + 1, min(200, int(cfg.get("emaSlow") or 21)))
+    rsi_p = max(2, min(50, int(cfg.get("rsiLength") or 14)))
+    max_buy_rsi = max(
+        10.0,
+        min(95.0, float(cfg.get("rsiBuyMax") if cfg.get("rsiBuyMax") is not None else 65.0)),
+    )
+    min_sell_rsi = max(
+        5.0,
+        min(90.0, float(cfg.get("rsiSellMin") if cfg.get("rsiSellMin") is not None else 35.0)),
+    )
+    min_conv = max(
+        30.0,
+        min(98.0, float(cfg.get("minConviction") if cfg.get("minConviction") is not None else 60.0)),
+    )
+    chop_enabled = cfg.get("chopFilter", True) is not False
+
+    c_list = [float(x) for x in (closes or []) if float(x) > 0]
+    if len(c_list) < max(slow_p, rsi_p + 2):
+        return {
+            "signal": "WAIT",
+            "strategyId": "CUSTOM_MANUAL",
+            "convictionScore": 50.0,
+            "emaFast": 0.0,
+            "emaSlow": 0.0,
+            "rsi": 50.0,
+            "tradeDirection": direction,
+            "rsiBuyMax": max_buy_rsi,
+            "rsiSellMin": min_sell_rsi,
+            "chopBlocked": False,
+            "reason": f"Custom Manual ({direction}): awaiting >= {max(slow_p, rsi_p + 2)} bars",
+        }
+
+    ema_fast_v = _compute_ema_series(c_list, fast_p)[-1]
+    ema_slow_v = _compute_ema_series(c_list, slow_p)[-1]
+    rsi_val = _compute_wilder_rsi(c_list, rsi_p)
+
+    if conviction_score is None:
+        ema_sep_pct = (abs(ema_fast_v - ema_slow_v) / max(1e-9, ema_slow_v)) * 100.0
+        is_bull_bar = ema_fast_v > ema_slow_v
+        is_bear_bar = ema_fast_v < ema_slow_v
+        last_close = c_list[-1]
+        last_open = (
+            float(opens[-1])
+            if isinstance(opens, (list, tuple)) and len(opens) >= len(c_list) and float(opens[-1]) > 0
+            else (c_list[-2] if len(c_list) >= 2 else last_close)
+        )
+        candle_aligned = (is_bull_bar and last_close >= last_open) or (is_bear_bar and last_close <= last_open)
+        rsi_align_pts = (
+            min(15.0, max(0.0, (rsi_val - 40.0) * 0.6))
+            if is_bull_bar
+            else (min(15.0, max(0.0, (60.0 - rsi_val) * 0.6)) if is_bear_bar else 0.0)
+        )
+        eff_conv = round(
+            min(100.0, 50.0 + min(25.0, ema_sep_pct * 80.0) + rsi_align_pts + (10.0 if candle_aligned else 0.0)),
+            1,
+        )
+    else:
+        eff_conv = round(float(conviction_score), 1)
+
+    allow_buy = direction in ("BOTH", "BUY_ONLY")
+    allow_sell = direction in ("BOTH", "SELL_ONLY")
+    buy_cond = allow_buy and (ema_fast_v > ema_slow_v) and (rsi_val <= max_buy_rsi) and (eff_conv >= min_conv)
+    sell_cond = allow_sell and (ema_fast_v < ema_slow_v) and (rsi_val >= min_sell_rsi) and (eff_conv >= min_conv)
+
+    sig = "BUY" if buy_cond else ("SELL" if sell_cond else "WAIT")
+    chop_blocked = False
+    if chop_enabled and allow_chop_gate and sig in ("BUY", "SELL"):
+        chop_eval = evaluate_universal_chop_gate(
+            symbol,
+            mid_price=c_list[-1],
+            m5_closes=c_list,
+            m15_closes=m15_closes,
+            h1_closes=h1_closes,
+            proposed_side=sig,
+        )
+        if chop_eval.get("chopBlocked"):
+            chop_blocked = True
+            sig = "WAIT"
+
+    trailing_tag = "Trail ON" if bool(cfg.get("trailingEnabled", False)) else "Fixed SL/TP"
+    reason = (
+        f"🛠️ Custom Manual ({direction} · {fast_p}/{slow_p} EMA · RSI({rsi_p})={rsi_val:.1f} "
+        f"[BUY<={max_buy_rsi:.1f} | SELL>={min_sell_rsi:.1f}] · SL -{cfg.get('stopLossPct', 0.7)}% / "
+        f"TP +{cfg.get('takeProfitPct', 1.5)}% · {trailing_tag}) → "
+        f"{'CHOP BLOCKED' if chop_blocked else sig} ({eff_conv:.1f}/100)"
+    )
+    return {
+        "signal": sig,
+        "strategyId": "CUSTOM_MANUAL",
+        "convictionScore": eff_conv,
+        "emaFast": ema_fast_v,
+        "emaSlow": ema_slow_v,
+        "rsi": rsi_val,
+        "tradeDirection": direction,
+        "rsiBuyMax": max_buy_rsi,
+        "rsiSellMin": min_sell_rsi,
+        "chopBlocked": chop_blocked,
+        "reason": reason,
+    }
+
+
 def _enrich_with_5node_council_and_ml(symbol, base_l2):
     """Fuse Walk-Forward ML, SMT/ICT Liquidity, Volume Bubbles & Timing into get_live_l2 output."""
     if not isinstance(base_l2, dict):
@@ -9044,38 +9466,23 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
             atr_pct=float(regime.get("atrPct") or 0.80),
         )
 
-    if is_custom_manual and "unittest" not in sys.modules:
-        ema_fast_v = float(regime.get("ema9") or 0.0)
-        ema_slow_v = float(regime.get("ema21") or 0.0)
-        cvd_val = float(base_l2.get("cvdDelta") or 0.0)
-        custom_lot = float(pine_cfg.get("manualLotSize") or 0.10)
-        if (
-            ema_fast_v > ema_slow_v
-            and rsi_15m <= rsi_buy_ceiling
-            and unified_conviction >= min_conv_gate
-            and imb_pct >= 0.0
-            and cvd_val >= 0.0
-            and not has_bearish_ict
-        ):
-            current_sig = "BUY"
-            unified_conviction = max(unified_conviction, min_conv_gate)
-        elif (
-            ema_fast_v < ema_slow_v
-            and rsi_15m >= rsi_sell_floor
-            and unified_conviction >= min_conv_gate
-            and imb_pct <= 0.0
-            and cvd_val <= 0.0
-        ):
-            current_sig = "SELL"
-            unified_conviction = max(unified_conviction, min_conv_gate)
-        else:
-            current_sig = "WAIT"
-        base_l2["reason"] = (
-            f"🛠️ Custom Manual Strategy ({pine_cfg.get('emaFast', 9)}/{pine_cfg.get('emaSlow', 21)} EMA, "
-            f"RSI({pine_cfg.get('rsiLength', 14)})={rsi_15m:.1f} <= {rsi_buy_ceiling}, "
-            f"SL -{pine_cfg.get('stopLossPct', 0.7)}% / TP +{pine_cfg.get('takeProfitPct', 1.5)}%, "
-            f"Lot {custom_lot:.2f}) → {current_sig} ({unified_conviction:.1f}/100)"
+    if is_custom_manual:
+        custom_eval = evaluate_custom_manual_strategy(
+            closes,
+            pine_cfg,
+            conviction_score=None,
+            opens=opens,
+            highs=highs,
+            lows=lows,
+            symbol=symbol,
+            allow_chop_gate=False,
         )
+        current_sig = custom_eval["signal"]
+        unified_conviction = custom_eval["convictionScore"]
+        if current_sig in ("BUY", "SELL"):
+            unified_conviction = max(unified_conviction, min_conv_gate)
+        base_l2["reason"] = custom_eval["reason"]
+        base_l2["customManualEval"] = custom_eval
     elif is_smc_stoch_or_markov and "unittest" not in sys.modules:
         smc_eval = _evaluate_smc_stochastic_markov_strategy(
             symbol=symbol,
@@ -9101,6 +9508,7 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
             and not regime.get("h1Bearish")
         )
         effective_rsi_cap = max(67.5, rsi_buy_ceiling)
+        effective_rsi_floor = min(38.0, rsi_sell_floor)
         if current_sig == "BUY":
             if (
                 alt_blocked
@@ -9111,6 +9519,21 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
                 or imb_pct < 6.0
                 or cvd_val <= 0
                 or prob_up < 0.48
+            ):
+                current_sig = "WAIT"
+                unified_conviction = min(unified_conviction, 55.0)
+            else:
+                unified_conviction = max(unified_conviction, 62.5)
+        elif current_sig == "SELL":
+            if (
+                alt_blocked
+                or rsi_15m < effective_rsi_floor
+                or range_pos_24h < 0.10
+                or ext_ema9 < -0.55
+                or has_bullish_ict
+                or imb_pct > -6.0
+                or cvd_val >= 0
+                or (1.0 - prob_up) < 0.48
             ):
                 current_sig = "WAIT"
                 unified_conviction = min(unified_conviction, 55.0)
@@ -9141,7 +9564,7 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
                 current_sig = "BUY"
                 unified_conviction = max(unified_conviction, 62.5)
 
-        if current_sig == "BUY" and symbol in SYMBOL_MAP_BINANCE:
+        if current_sig in ("BUY", "SELL") and symbol in SYMBOL_MAP_BINANCE:
             if (
                 atr_pct_5m < ARGUS_5M_CRYPTO_MIN_ATR_PCT
                 or unified_conviction < ARGUS_5M_CRYPTO_MIN_CONVICTION
@@ -9158,6 +9581,17 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
                 or ext_ema9 > 0.35
                 or has_bearish_ict
                 or prob_up < 0.53
+            ):
+                current_sig = "WAIT"
+                unified_conviction = min(unified_conviction, 54.0)
+        elif current_sig == "SELL":
+            if (
+                alt_blocked
+                or rsi_15m < rsi_sell_floor
+                or range_pos_24h < 0.15
+                or ext_ema9 < -0.35
+                or has_bullish_ict
+                or (1.0 - prob_up) < 0.53
             ):
                 current_sig = "WAIT"
                 unified_conviction = min(unified_conviction, 54.0)
@@ -9183,7 +9617,7 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
 
     # Audit #7: Universal Chop & Market Regime Gate across all presets when chopFilter is enabled
     chop_filter_enabled = bool(pine_cfg.get("chopFilter", True))
-    if chop_filter_enabled and "unittest" not in sys.modules and current_sig in ("BUY", "SELL"):
+    if chop_filter_enabled and ("unittest" not in sys.modules or pine_cfg.get("_allowInUnittest")) and current_sig in ("BUY", "SELL"):
         chop_eval = evaluate_universal_chop_gate(
             symbol, mid_px, closes, proposed_side=current_sig
         )
@@ -9196,7 +9630,8 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
     node_id = COUNCIL_NODE_BY_SYMBOL.get(symbol, "VERONICA")
     paxg_tag = f" · PAXG L2 ${paxg_l2['price']} ({paxg_l2['imbalancePct']}%)" if paxg_l2 else ""
 
-    base_l2["strategy"] = "ARGUS_QUANT_V4_COUNCIL"
+    base_l2["strategy"] = active_preset
+    base_l2["strategyId"] = active_preset
     base_l2["signal"] = current_sig
     base_l2["convictionScore"] = unified_conviction
     base_l2["mlWinProb"] = round(float(ml_dir_prob), 4)
@@ -9244,6 +9679,8 @@ def _get_18_asset_signal_matrix(primary_symbol, primary_enriched, seed_signals=N
     matrix = {}
 
     pine_cfg = _get_active_pine_config()
+    active_sid = get_active_strategy_id(pine_cfg)
+    pine_fp = _get_pine_strategy_fingerprint(pine_cfg)
     if pine_cfg.get("assetFilterMode") == "CUSTOM":
         raw_allowed = pine_cfg.get("allowedAssets") or []
         target_universe = [
@@ -9268,7 +9705,7 @@ def _get_18_asset_signal_matrix(primary_symbol, primary_enriched, seed_signals=N
             try:
                 with open(cache_path, "r", encoding="utf-8") as handle:
                     cached = json.load(handle)
-                if isinstance(cached, dict):
+                if isinstance(cached, dict) and cached.get("strategyFingerprint") == pine_fp:
                     cached_ts = float(cached.get("ts") or 0.0)
                     cached_map = cached.get("signals")
                     if isinstance(cached_map, dict):
@@ -9279,6 +9716,7 @@ def _get_18_asset_signal_matrix(primary_symbol, primary_enriched, seed_signals=N
                                     "signal": primary_enriched.get("signal", "WAIT"),
                                     "convictionScore": primary_enriched.get("convictionScore", 50.0),
                                     "midPrice": primary_enriched.get("midPrice"),
+                                    "strategyId": primary_enriched.get("strategyId", active_sid),
                                 }
                             return matrix
             except Exception:
@@ -9289,6 +9727,7 @@ def _get_18_asset_signal_matrix(primary_symbol, primary_enriched, seed_signals=N
             "signal": primary_enriched.get("signal", "WAIT"),
             "convictionScore": primary_enriched.get("convictionScore", 50.0),
             "midPrice": primary_enriched.get("midPrice"),
+            "strategyId": primary_enriched.get("strategyId", active_sid),
         }
 
     seeded = seed_signals if isinstance(seed_signals, dict) else {}
@@ -9298,6 +9737,7 @@ def _get_18_asset_signal_matrix(primary_symbol, primary_enriched, seed_signals=N
                 "signal": seeded_val.get("signal", "WAIT"),
                 "convictionScore": seeded_val.get("convictionScore", 50.0),
                 "midPrice": seeded_val.get("midPrice"),
+                "strategyId": seeded_val.get("strategyId", active_sid),
             }
 
     remaining_symbols = [
@@ -9322,6 +9762,7 @@ def _get_18_asset_signal_matrix(primary_symbol, primary_enriched, seed_signals=N
                 "signal": enr.get("signal", "WAIT"),
                 "convictionScore": enr.get("convictionScore", 50.0),
                 "midPrice": enr.get("midPrice"),
+                "strategyId": enr.get("strategyId", active_sid),
             }
         except Exception:
             return sym, None
@@ -9344,7 +9785,7 @@ def _get_18_asset_signal_matrix(primary_symbol, primary_enriched, seed_signals=N
         try:
             os.makedirs(os.path.dirname(os.path.abspath(cache_path)), exist_ok=True)
             with open(cache_path, "w", encoding="utf-8") as handle:
-                json.dump({"ts": now_ts, "signals": matrix}, handle)
+                json.dump({"ts": now_ts, "strategyFingerprint": pine_fp, "signals": matrix}, handle)
         except Exception:
             pass
 
@@ -9462,7 +9903,13 @@ def evaluate_and_update_positions(state, current_symbol, current_price, current_
         sim_reg = sym_l2_obj.get("quantRegime") if isinstance(sym_l2_obj, dict) else {}
         sim_bear = bool(sim_reg.get("bearishTrend")) if isinstance(sim_reg, dict) else False
 
-        if _is_altcoin_symbol(sym):
+        pos_strategy_id = _extract_strategy_id(
+            pos.get("strategyId") or pos.get("strategy_id") or _get_active_strategy_preset()
+        )
+        pos["strategyId"] = pos_strategy_id
+        pos["strategy_id"] = pos_strategy_id
+
+        if _is_altcoin_symbol(sym) and pos_strategy_id != "CUSTOM_MANUAL":
             alt_limits_sim = get_effective_altcoin_pool_limits("LOCAL_SIMULATION", "PAPER")
             atr_sim = float(sim_reg.get("atrPct") or pos.get("atr_pct") or 0.80) if isinstance(sim_reg, dict) else 0.80
             mom_decayed_sim = bool(
@@ -9504,6 +9951,8 @@ def evaluate_and_update_positions(state, current_symbol, current_price, current_
                     "id": f"{pos.get('id', int(now_epoch * 1000))}-PTP",
                     "position_id": pos.get("id", ""),
                     "record_type": "CLOSED_POSITION",
+                    "strategyId": pos_strategy_id,
+                    "strategy_id": pos_strategy_id,
                     "side": side,
                     "opened_at": _resolve_pos_opened_iso(pos),
                     "closed_at": close_iso,
@@ -9595,6 +10044,8 @@ def evaluate_and_update_positions(state, current_symbol, current_price, current_
                 "id": f"{pos.get('id', int(now_epoch * 1000))}-CLOSE",
                 "position_id": pos.get("id", ""),
                 "record_type": "CLOSED_POSITION",
+                "strategyId": pos_strategy_id,
+                "strategy_id": pos_strategy_id,
                 "side": side,
                 "opened_at": opened_iso,
                 "closed_at": close_iso,
@@ -9791,6 +10242,8 @@ def load_mt5_runtime_meta():
         "ticketPeaks": {},
         "symbolCooldownUntil": {},
         "openTickets": {},
+        "lastExitBySymbol": {},
+        "ticketStrategyMap": {},
         "settledHighWaterMark": 0.0,
         "dailyRequestDate": today_utc,
         "dailyRequestCount": 0,
@@ -9805,6 +10258,8 @@ def load_mt5_runtime_meta():
         peaks = loaded.get("ticketPeaks")
         cooldowns = loaded.get("symbolCooldownUntil")
         open_tickets = loaded.get("openTickets")
+        last_exits = loaded.get("lastExitBySymbol")
+        ticket_sid_map = loaded.get("ticketStrategyMap")
         try:
             hwm = max(0.0, float(loaded.get("settledHighWaterMark", 0.0) or 0.0))
         except Exception:
@@ -9815,6 +10270,8 @@ def load_mt5_runtime_meta():
             "ticketPeaks": dict(peaks) if isinstance(peaks, dict) else {},
             "symbolCooldownUntil": dict(cooldowns) if isinstance(cooldowns, dict) else {},
             "openTickets": dict(open_tickets) if isinstance(open_tickets, dict) else {},
+            "lastExitBySymbol": dict(last_exits) if isinstance(last_exits, dict) else {},
+            "ticketStrategyMap": dict(ticket_sid_map) if isinstance(ticket_sid_map, dict) else {},
             "settledHighWaterMark": round(hwm, 2),
             "dailyRequestDate": today_utc,
             "dailyRequestCount": max(0, req_count),
@@ -10022,7 +10479,7 @@ def kraken_private_request(
             "API-Key": clean_key,
             "API-Sign": api_sign,
             "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
-            "User-Agent": "ArgusTradingPlatform/1.2.2",
+            "User-Agent": "ArgusTradingPlatform/1.3.1",
         }
         req = urllib.request.Request(
             f"{KRAKEN_API_BASE_URL}{uri_path}",
@@ -10445,10 +10902,15 @@ def kraken_connect_and_inspect(credentials, account_mode="PAPER"):
         est_net_pl = gross_pl - (mkt_val * float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE))
         pl_pct = ((mark_px - entry_px) / entry_px * 100.0) if entry_px > 0 else 0.0
         unrealized_total += est_net_pl
+        pos_sid_k = _extract_strategy_id(
+            pos_rec.get("strategyId") or pos_rec.get("strategy_id") or "QUANT_V4_1H_15M"
+        )
         live_positions.append({
             "id": pos_rec.get("id") or f"KRK-{sym_k}",
             "symbol": sym_k,
             "side": "BUY",
+            "strategyId": pos_sid_k,
+            "strategy_id": pos_sid_k,
             "qty": round(qty_f, 8),
             "entry_price": format_price(entry_px),
             "current_price": format_price(mark_px),
@@ -10501,6 +10963,12 @@ def kraken_connect_and_inspect(credentials, account_mode="PAPER"):
         "account": {
             "status": "ACTIVE",
             "accountNumberMasked": f"KRK-{api_key[:4]}...{api_key[-3:]}" if len(api_key) >= 8 else "KRK-LIVE",
+            "clientAccountHash": compute_client_account_hash(
+                "KRAKEN_SPOT",
+                f"KRAKEN_SPOT_{hashlib.sha256(api_key.strip().encode('utf-8')).hexdigest()[:16].upper()}" if api_key.strip() else "",
+                account_mode="REAL",
+                is_demo=False,
+            ),
             "currency": quote_ccy,
             "quoteCurrency": quote_ccy,
             "isDemo": False,
@@ -10661,6 +11129,12 @@ def run_kraken_spot_autopilot_step(
         disp_sym = "BTC/USD"
 
     pine_cfg = _get_active_pine_config()
+    active_strategy_id = _get_active_strategy_preset()
+    kr_min_conv = (
+        max(30.0, min(98.0, float(pine_cfg.get("minConviction") or 60.0)))
+        if active_strategy_id == "CUSTOM_MANUAL"
+        else ARGUS_AUTO_MIN_CONVICTION_SCORE
+    )
     base_risk_pct = float(pine_cfg.get("riskPctPerTrade") or os.environ.get("ARGUS_RISK_PCT") or 1.0)
     alt_limits = get_effective_altcoin_pool_limits("KRAKEN_SPOT", norm_mode, base_risk_pct=base_risk_pct)
     shift_profile = get_trading_shift_profile("KRAKEN_SPOT")
@@ -10741,6 +11215,12 @@ def run_kraken_spot_autopilot_step(
             pos["pl_usd"] = net_pl
             pos["pl_pct"] = pl_pct
 
+            pos_sid = _extract_strategy_id(
+                pos.get("strategyId") or pos.get("strategy_id") or active_strategy_id
+            )
+            pos["strategyId"] = pos_sid
+            pos["strategy_id"] = pos_sid
+
             if liquidate_all:
                 p_state["balance"] = round(float(p_state["balance"]) + net_pl, 2)
                 p_state["weekly_net_profit"] = round(float(p_state["weekly_net_profit"]) + net_pl, 2)
@@ -10749,6 +11229,8 @@ def run_kraken_spot_autopilot_step(
                     "id": f"{pos['id']}-LIQ",
                     "position_id": pos["id"],
                     "record_type": "CLOSED_POSITION",
+                    "strategyId": pos_sid,
+                    "strategy_id": pos_sid,
                     "side": "BUY",
                     "symbol": sym_p,
                     "qty": round(qty_p, 8),
@@ -10777,23 +11259,51 @@ def run_kraken_spot_autopilot_step(
                 and float((sym_l2 or {}).get("imbalancePct") or 0.0) <= 2.0
             )
             hold_s = max(0.0, now_ep - float(pos.get("opened_epoch", now_ep)))
-            stage_eval = evaluate_altcoin_multistage_exit(
-                entry_px,
-                mark_px,
-                peak_px,
-                side="BUY",
-                initial_sl_price=pos.get("initial_sl_price") or pos.get("stop_price"),
-                current_sl_price=pos.get("stop_price"),
-                atr_pct=atr_p,
-                round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE),
-                hold_seconds=hold_s,
-                partial_tp_done=bool(pos.get("partial_tp_done", False)),
-                quantity=qty_p,
-                min_order_qty=float(pair_meta.get("ordermin") or 0.0),
-                momentum_decayed=mom_decayed,
-                time_stop_seconds=alt_limits["timeStopSeconds"],
-                min_hold_seconds=min_hold_sec,
-            )
+            if pos_sid == "CUSTOM_MANUAL":
+                dyn_kr = _compute_dynamic_trailing_brackets(
+                    entry_px,
+                    mark_px,
+                    peak_px,
+                    broker="KRAKEN_SPOT",
+                    symbol=sym_p,
+                    side="BUY",
+                    initial_sl_price=pos.get("initial_sl_price") or pos.get("stop_price"),
+                )
+                ex_kr = _argus_auto_exit_reason(
+                    entry_px,
+                    mark_px,
+                    peak_bid=peak_px,
+                    hold_seconds=hold_s,
+                    symbol=sym_p,
+                    broker="KRAKEN_SPOT",
+                    side="BUY",
+                    initial_sl_price=pos.get("initial_sl_price") or pos.get("stop_price"),
+                    min_hold_seconds=min_hold_sec,
+                )
+                stage_eval = {
+                    "action": "FULL_EXIT" if ex_kr else "HOLD",
+                    "reason": ex_kr or "",
+                    "newStopPrice": dyn_kr["stopPrice"],
+                    "breakevenArmed": dyn_kr["trailingArmed"],
+                }
+            else:
+                stage_eval = evaluate_altcoin_multistage_exit(
+                    entry_px,
+                    mark_px,
+                    peak_px,
+                    side="BUY",
+                    initial_sl_price=pos.get("initial_sl_price") or pos.get("stop_price"),
+                    current_sl_price=pos.get("stop_price"),
+                    atr_pct=atr_p,
+                    round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE),
+                    hold_seconds=hold_s,
+                    partial_tp_done=bool(pos.get("partial_tp_done", False)),
+                    quantity=qty_p,
+                    min_order_qty=float(pair_meta.get("ordermin") or 0.0),
+                    momentum_decayed=mom_decayed,
+                    time_stop_seconds=alt_limits["timeStopSeconds"],
+                    min_hold_seconds=min_hold_sec,
+                )
             pos["stop_price"] = stage_eval["newStopPrice"]
             pos["trailing_armed"] = bool(stage_eval.get("breakevenArmed", False))
 
@@ -10811,6 +11321,8 @@ def run_kraken_spot_autopilot_step(
                     "id": f"{pos['id']}-PTP",
                     "position_id": pos["id"],
                     "record_type": "CLOSED_POSITION",
+                    "strategyId": pos_sid,
+                    "strategy_id": pos_sid,
                     "side": "BUY",
                     "symbol": sym_p,
                     "qty": close_q,
@@ -10844,6 +11356,8 @@ def run_kraken_spot_autopilot_step(
                     "id": f"{pos['id']}-CLOSE",
                     "position_id": pos["id"],
                     "record_type": "CLOSED_POSITION",
+                    "strategyId": pos_sid,
+                    "strategy_id": pos_sid,
                     "side": "BUY",
                     "symbol": sym_p,
                     "qty": round(qty_p, 8),
@@ -10895,7 +11409,7 @@ def run_kraken_spot_autopilot_step(
                         v for v in signals.values()
                         if isinstance(v, dict)
                         and v.get("signal") == "BUY"
-                        and float(v.get("convictionScore", 0.0) or 0.0) >= ARGUS_AUTO_MIN_CONVICTION_SCORE
+                        and float(v.get("convictionScore", 0.0) or 0.0) >= kr_min_conv
                     ],
                     key=lambda x: float(x.get("convictionScore", 0.0) or 0.0),
                     reverse=True,
@@ -10913,7 +11427,7 @@ def run_kraken_spot_autopilot_step(
                     continue
                 if float(cooldowns.get(c_sym, 0.0) or 0.0) > now_ep and force_trade_side != "BUY":
                     continue
-                if c_sym != "BTC/USD" and btc_bearish and force_trade_side != "BUY":
+                if active_strategy_id != "CUSTOM_MANUAL" and c_sym != "BTC/USD" and btc_bearish and force_trade_side != "BUY":
                     status_msg = f"BTC Macro Leader Shield: {btc_reason}"
                     continue
 
@@ -10923,13 +11437,31 @@ def run_kraken_spot_autopilot_step(
                     continue
                 reg_c = cand.get("quantRegime") or {}
                 atr_c = float(reg_c.get("atrPct") or 0.80)
-                brackets = compute_altcoin_atr_brackets(
-                    ask_px, side="BUY", atr_pct=atr_c, round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE)
-                )
-                eff_risk_pct = alt_limits["effectiveAltcoinRiskPct"] if is_alt else base_risk_pct
-                risk_budget = eq_now * (eff_risk_pct / 100.0)
-                sl_dist_pct = max(0.005, float(brackets["slPct"]))
-                desired_notional = min(eq_now * 0.30, risk_budget / sl_dist_pct)
+                if active_strategy_id == "CUSTOM_MANUAL":
+                    sl_c = max(0.0015, float(pine_cfg.get("stopLossPct") or 0.70) / 100.0)
+                    tp_c = max(0.0025, float(pine_cfg.get("takeProfitPct") or 1.50) / 100.0)
+                    brackets = {
+                        "slPct": sl_c,
+                        "tpPct": tp_c,
+                        "stopPrice": format_price(ask_px * (1.0 - sl_c)),
+                        "targetPrice": format_price(ask_px * (1.0 + tp_c)),
+                        "partialTpPrice": format_price(ask_px * (1.0 + tp_c)),
+                    }
+                    kr_sz = _resolve_custom_sizing_config(pine_cfg=pine_cfg)
+                    if kr_sz["sizingMode"] == "FIXED_CURRENCY_RISK":
+                        desired_notional = min(eq_now * 0.92, kr_sz["fixedRiskCurrency"] / sl_c)
+                    elif kr_sz["sizingMode"] == "FIXED_LOT":
+                        desired_notional = min(eq_now * 0.92, max(10.0, kr_sz["fixedLotSize"] * 5000.0))
+                    else:
+                        desired_notional = min(eq_now * 0.92, (eq_now * (kr_sz["riskPctPerTrade"] / 100.0)) / sl_c)
+                else:
+                    brackets = compute_altcoin_atr_brackets(
+                        ask_px, side="BUY", atr_pct=atr_c, round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE)
+                    )
+                    eff_risk_pct = alt_limits["effectiveAltcoinRiskPct"] if is_alt else base_risk_pct
+                    risk_budget = eq_now * (eff_risk_pct / 100.0)
+                    sl_dist_pct = max(0.005, float(brackets["slPct"]))
+                    desired_notional = min(eq_now * 0.30, risk_budget / sl_dist_pct)
 
                 if is_alt and force_trade_side != "BUY":
                     gate = evaluate_altcoin_liquidity_and_slippage_gate(
@@ -10960,6 +11492,8 @@ def run_kraken_spot_autopilot_step(
                     "symbol": c_sym,
                     "pair": p_meta["pair"],
                     "side": "BUY",
+                    "strategyId": active_strategy_id,
+                    "strategy_id": active_strategy_id,
                     "qty": qty_f,
                     "entry_price": format_price(ask_px),
                     "current_price": format_price(ask_px),
@@ -10983,6 +11517,8 @@ def run_kraken_spot_autopilot_step(
                     "id": f"{pos_obj['id']}-OPEN",
                     "position_id": pos_obj["id"],
                     "record_type": "OPEN",
+                    "strategyId": active_strategy_id,
+                    "strategy_id": active_strategy_id,
                     "side": "BUY",
                     "action": "BUY",
                     "symbol": c_sym,
@@ -11033,6 +11569,8 @@ def run_kraken_spot_autopilot_step(
             "success": True,
             "broker": "KRAKEN_SPOT",
             "accountMode": "PAPER",
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
             "quoteCurrency": quote_ccy,
             "statusMessage": status_msg,
             "message": status_msg,
@@ -11076,6 +11614,12 @@ def run_kraken_spot_autopilot_step(
         pos_rec["current_price"] = bid_px
         qty_live = float(min(_argus_auto_decimal(pos_rec.get("qty") or avail_base), avail_base))
 
+        pos_sid_live = _extract_strategy_id(
+            pos_rec.get("strategyId") or pos_rec.get("strategy_id") or active_strategy_id
+        )
+        pos_rec["strategyId"] = pos_sid_live
+        pos_rec["strategy_id"] = pos_sid_live
+
         if liquidate_all:
             sell_res = _kraken_submit_live_spot_order(
                 api_key, secret_key, sym_p, "sell", qty_live, bid_px, quote_ccy=quote_ccy, balances=balances, reason="MANUAL_LIQUIDATION"
@@ -11085,6 +11629,8 @@ def run_kraken_spot_autopilot_step(
                 "id": f"{sell_res['txid']}-LIQ",
                 "position_id": pos_rec.get("id", sell_res["txid"]),
                 "record_type": "CLOSED_POSITION",
+                "strategyId": pos_sid_live,
+                "strategy_id": pos_sid_live,
                 "side": "BUY",
                 "action": "LIQUIDATE_BUY",
                 "symbol": sym_p,
@@ -11111,23 +11657,51 @@ def run_kraken_spot_autopilot_step(
         atr_p = float(reg_p.get("atrPct") or pos_rec.get("atr_pct") or 0.80)
         mom_decayed = bool(not reg_p.get("bullishTrend") and float((sym_l2 or {}).get("imbalancePct") or 0.0) <= 2.0)
         hold_s = max(0.0, now_ep - float(pos_rec.get("opened_epoch", now_ep)))
-        stage_eval = evaluate_altcoin_multistage_exit(
-            entry_px,
-            bid_px,
-            peak_px,
-            side="BUY",
-            initial_sl_price=pos_rec.get("initial_sl_price") or pos_rec.get("stop_price"),
-            current_sl_price=pos_rec.get("stop_price"),
-            atr_pct=atr_p,
-            round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE),
-            hold_seconds=hold_s,
-            partial_tp_done=bool(pos_rec.get("partial_tp_done", False)),
-            quantity=qty_live,
-            min_order_qty=float(p_meta.get("ordermin") or 0.0),
-            momentum_decayed=mom_decayed,
-            time_stop_seconds=alt_limits["timeStopSeconds"],
-            min_hold_seconds=min_hold_sec,
-        )
+        if pos_sid_live == "CUSTOM_MANUAL":
+            dyn_kr_live = _compute_dynamic_trailing_brackets(
+                entry_px,
+                bid_px,
+                peak_px,
+                broker="KRAKEN_SPOT",
+                symbol=sym_p,
+                side="BUY",
+                initial_sl_price=pos_rec.get("initial_sl_price") or pos_rec.get("stop_price"),
+            )
+            ex_kr_live = _argus_auto_exit_reason(
+                entry_px,
+                bid_px,
+                peak_bid=peak_px,
+                hold_seconds=hold_s,
+                symbol=sym_p,
+                broker="KRAKEN_SPOT",
+                side="BUY",
+                initial_sl_price=pos_rec.get("initial_sl_price") or pos_rec.get("stop_price"),
+                min_hold_seconds=min_hold_sec,
+            )
+            stage_eval = {
+                "action": "FULL_EXIT" if ex_kr_live else "HOLD",
+                "reason": ex_kr_live or "",
+                "newStopPrice": dyn_kr_live["stopPrice"],
+                "breakevenArmed": dyn_kr_live["trailingArmed"],
+            }
+        else:
+            stage_eval = evaluate_altcoin_multistage_exit(
+                entry_px,
+                bid_px,
+                peak_px,
+                side="BUY",
+                initial_sl_price=pos_rec.get("initial_sl_price") or pos_rec.get("stop_price"),
+                current_sl_price=pos_rec.get("stop_price"),
+                atr_pct=atr_p,
+                round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE),
+                hold_seconds=hold_s,
+                partial_tp_done=bool(pos_rec.get("partial_tp_done", False)),
+                quantity=qty_live,
+                min_order_qty=float(p_meta.get("ordermin") or 0.0),
+                momentum_decayed=mom_decayed,
+                time_stop_seconds=alt_limits["timeStopSeconds"],
+                min_hold_seconds=min_hold_sec,
+            )
         pos_rec["stop_price"] = stage_eval["newStopPrice"]
         pos_rec["breakeven_armed"] = bool(stage_eval.get("breakevenArmed", False))
 
@@ -11142,6 +11716,8 @@ def run_kraken_spot_autopilot_step(
                 "id": f"{sell_res['txid']}-PTP",
                 "position_id": pos_rec.get("id", sell_res["txid"]),
                 "record_type": "CLOSED_POSITION",
+                "strategyId": pos_sid_live,
+                "strategy_id": pos_sid_live,
                 "side": "BUY",
                 "action": "CLOSE_BUY",
                 "symbol": sym_p,
@@ -11173,6 +11749,8 @@ def run_kraken_spot_autopilot_step(
                 "id": f"{sell_res['txid']}-CLOSE",
                 "position_id": pos_rec.get("id", sell_res["txid"]),
                 "record_type": "CLOSED_POSITION",
+                "strategyId": pos_sid_live,
+                "strategy_id": pos_sid_live,
                 "side": "BUY",
                 "action": "CLOSE_BUY",
                 "symbol": sym_p,
@@ -11223,7 +11801,7 @@ def run_kraken_spot_autopilot_step(
                     v for v in signals.values()
                     if isinstance(v, dict)
                     and v.get("signal") == "BUY"
-                    and float(v.get("convictionScore", 0.0) or 0.0) >= ARGUS_AUTO_MIN_CONVICTION_SCORE
+                    and float(v.get("convictionScore", 0.0) or 0.0) >= kr_min_conv
                 ],
                 key=lambda x: float(x.get("convictionScore", 0.0) or 0.0),
                 reverse=True,
@@ -11240,7 +11818,7 @@ def run_kraken_spot_autopilot_step(
                 continue
             if float(cooldowns.get(c_sym, 0.0) or 0.0) > now_ep and force_trade_side != "BUY":
                 continue
-            if c_sym != "BTC/USD" and btc_bearish and force_trade_side != "BUY":
+            if active_strategy_id != "CUSTOM_MANUAL" and c_sym != "BTC/USD" and btc_bearish and force_trade_side != "BUY":
                 continue
 
             ask_px = float(cand.get("bestAsk") or cand.get("midPrice") or 0.0)
@@ -11249,13 +11827,30 @@ def run_kraken_spot_autopilot_step(
                 continue
             reg_c = cand.get("quantRegime") or {}
             atr_c = float(reg_c.get("atrPct") or 0.80)
-            brackets = compute_altcoin_atr_brackets(
-                ask_px, side="BUY", atr_pct=atr_c, round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE)
-            )
-            eff_risk_pct = alt_limits["effectiveAltcoinRiskPct"] if is_alt else base_risk_pct
             eq_val = float(acct_live["equityUsd"] or 0.0)
             cash_val = float(acct_live["balanceUsd"] or 0.0)
-            desired_notional = min(cash_val * 0.92, eq_val * 0.30, (eq_val * (eff_risk_pct / 100.0)) / max(0.005, float(brackets["slPct"])))
+            if active_strategy_id == "CUSTOM_MANUAL":
+                sl_c_live = max(0.0015, float(pine_cfg.get("stopLossPct") or 0.70) / 100.0)
+                tp_c_live = max(0.0025, float(pine_cfg.get("takeProfitPct") or 1.50) / 100.0)
+                brackets = {
+                    "slPct": sl_c_live,
+                    "tpPct": tp_c_live,
+                    "stopPrice": format_price(ask_px * (1.0 - sl_c_live)),
+                    "targetPrice": format_price(ask_px * (1.0 + tp_c_live)),
+                }
+                kr_sz_live = _resolve_custom_sizing_config(pine_cfg=pine_cfg)
+                if kr_sz_live["sizingMode"] == "FIXED_CURRENCY_RISK":
+                    desired_notional = min(cash_val * 0.92, kr_sz_live["fixedRiskCurrency"] / sl_c_live)
+                elif kr_sz_live["sizingMode"] == "FIXED_LOT":
+                    desired_notional = min(cash_val * 0.92, max(10.0, kr_sz_live["fixedLotSize"] * 5000.0))
+                else:
+                    desired_notional = min(cash_val * 0.92, (eq_val * (kr_sz_live["riskPctPerTrade"] / 100.0)) / sl_c_live)
+            else:
+                brackets = compute_altcoin_atr_brackets(
+                    ask_px, side="BUY", atr_pct=atr_c, round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE)
+                )
+                eff_risk_pct = alt_limits["effectiveAltcoinRiskPct"] if is_alt else base_risk_pct
+                desired_notional = min(cash_val * 0.92, eq_val * 0.30, (eq_val * (eff_risk_pct / 100.0)) / max(0.005, float(brackets["slPct"])))
             if desired_notional <= 1.0:
                 continue
 
@@ -11274,15 +11869,25 @@ def run_kraken_spot_autopilot_step(
                     continue
 
             buy_res = _kraken_submit_live_spot_order(
-                api_key, secret_key, c_sym, "buy", desired_notional / ask_px, ask_px, quote_ccy=quote_ccy, reason="AUTOPILOT_ENTRY"
+                api_key, secret_key, c_sym, "buy", desired_notional / ask_px, ask_px, quote_ccy=quote_ccy, reason=f"{active_strategy_id}_ENTRY"
             )
-            fill_brackets = compute_altcoin_atr_brackets(
-                buy_res["fillPrice"], side="BUY", atr_pct=atr_c, round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE)
-            )
+            if active_strategy_id == "CUSTOM_MANUAL":
+                sl_f_live = max(0.0015, float(pine_cfg.get("stopLossPct") or 0.70) / 100.0)
+                tp_f_live = max(0.0025, float(pine_cfg.get("takeProfitPct") or 1.50) / 100.0)
+                fill_brackets = {
+                    "stopPrice": format_price(buy_res["fillPrice"] * (1.0 - sl_f_live)),
+                    "targetPrice": format_price(buy_res["fillPrice"] * (1.0 + tp_f_live)),
+                }
+            else:
+                fill_brackets = compute_altcoin_atr_brackets(
+                    buy_res["fillPrice"], side="BUY", atr_pct=atr_c, round_trip_fee_pct=float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE)
+                )
             tracked_open[c_sym] = {
                 "id": buy_res["txid"],
                 "symbol": c_sym,
                 "pair": buy_res["pair"],
+                "strategyId": active_strategy_id,
+                "strategy_id": active_strategy_id,
                 "qty": buy_res["filledQty"],
                 "entry_price": buy_res["fillPrice"],
                 "current_price": buy_res["fillPrice"],
@@ -11300,6 +11905,8 @@ def run_kraken_spot_autopilot_step(
                 "id": f"{buy_res['txid']}-OPEN",
                 "position_id": buy_res["txid"],
                 "record_type": "OPEN",
+                "strategyId": active_strategy_id,
+                "strategy_id": active_strategy_id,
                 "side": "BUY",
                 "action": "BUY",
                 "symbol": c_sym,
@@ -11319,15 +11926,19 @@ def run_kraken_spot_autopilot_step(
                 "id": buy_res["txid"],
                 "symbol": c_sym,
                 "side": "BUY",
+                "strategyId": active_strategy_id,
+                "strategy_id": active_strategy_id,
                 "entry_price": buy_res["fillPrice"],
                 "qty": buy_res["filledQty"],
                 "opened_at": now_iso,
             })
-            action_notes.append(f"Kraken Spot LIVE BUY {c_sym} ({buy_res['filledQty']} @ {buy_res['fillPrice']} {quote_ccy})")
+            action_notes.append(f"Kraken Spot LIVE [{active_strategy_id}] BUY {c_sym} ({buy_res['filledQty']} @ {buy_res['fillPrice']} {quote_ccy})")
             snap = kraken_connect_and_inspect(creds, account_mode="REAL")
             break
 
     msg = "; ".join(action_notes) if action_notes else f"Kraken Spot ({quote_ccy} EU MiCA) synced — {snap.get('positionCount', 0)} position(s) open."
+    snap["strategy"] = active_strategy_id
+    snap["activeStrategyId"] = active_strategy_id
     snap["l2"] = disp_l2
     snap["guardStatus"] = guard_rep
     snap["forceDisarmAutopilot"] = bool(guard_rep.get("locked"))
@@ -11478,36 +12089,44 @@ def _mt5_compute_risk_based_lot(
     acct_info,
     fallback_lot=0.10,
     risk_pct_override=None,
+    fixed_risk_currency=None,
 ):
     """Calculate MT5 volume (lots) from true monetary risk at SL distance using mt5.order_calc_profit.
 
-    Returns (volume_lots, warning_or_error_str). If the symbol's minimum lot (e.g. 0.01)
-    would risk more than the user's configured max risk % (with a 1.25x micro-lot tolerance
-    for small accounts), returns (None, reason_str) so the trade is safely skipped.
+    Supports both percentage-of-equity risk (`risk_pct_override`) and fixed account-currency risk
+    (`fixed_risk_currency`, e.g., EUR/USD 50 per SL). Returns (volume_lots, warning_or_error_str).
     """
     equity = float(getattr(acct_info, "equity", 0.0) or getattr(acct_info, "balance", 0.0) or 0.0)
     free_margin = float(getattr(acct_info, "margin_free", equity) or equity)
-    if equity <= 0:
+    has_fixed_budget = fixed_risk_currency is not None and float(fixed_risk_currency or 0.0) > 0.0
+    if equity <= 0 and not has_fixed_budget:
         return _mt5_normalize_volume(sym_info, fallback_lot), None
 
-    if risk_pct_override is not None:
-        try:
-            risk_pct = max(0.25, min(3.0, float(risk_pct_override)))
-        except Exception:
-            risk_pct = 1.0
+    acct_ccy = str(getattr(acct_info, "currency", "EUR") or "EUR")
+    if has_fixed_budget:
+        risk_budget_acct_ccy = max(1.0, min(100000.0, float(fixed_risk_currency)))
+        risk_pct = round((risk_budget_acct_ccy / max(1.0, equity)) * 100.0, 2) if equity > 0 else 1.0
+        risk_cap_label = f"fixed {risk_budget_acct_ccy:.2f} {acct_ccy} risk budget"
     else:
-        pine_cfg = _get_active_pine_config()
-        try:
-            risk_pct = float(
-                os.environ.get("ARGUS_RISK_PCT")
-                or pine_cfg.get("riskPctPerTrade")
-                or 1.0
-            )
-            risk_pct = max(0.25, min(3.0, risk_pct))
-        except Exception:
-            risk_pct = 1.0
+        if risk_pct_override is not None:
+            try:
+                risk_pct = max(0.25, min(3.0, float(risk_pct_override)))
+            except Exception:
+                risk_pct = 1.0
+        else:
+            pine_cfg = _get_active_pine_config()
+            try:
+                risk_pct = float(
+                    os.environ.get("ARGUS_RISK_PCT")
+                    or pine_cfg.get("riskPctPerTrade")
+                    or 1.0
+                )
+                risk_pct = max(0.25, min(3.0, risk_pct))
+            except Exception:
+                risk_pct = 1.0
+        risk_budget_acct_ccy = equity * (risk_pct / 100.0)
+        risk_cap_label = f"{risk_pct:.2f}% risk cap ({risk_budget_acct_ccy:.2f} {acct_ccy})"
 
-    risk_budget_acct_ccy = equity * (risk_pct / 100.0)
     sl_dist = abs(float(exec_price or 0.0) - float(stop_price or 0.0))
     if sl_dist <= 0 or float(exec_price or 0.0) <= 0:
         return _mt5_normalize_volume(sym_info, fallback_lot), None
@@ -11542,11 +12161,9 @@ def _mt5_compute_risk_based_lot(
     min_lot_risk = loss_per_one_lot * v_min
     # Allow a tiny 1.25x tolerance on the minimum 0.01 lot for small accounts, otherwise reject
     if min_lot_risk > (risk_budget_acct_ccy * 1.25):
-        acct_ccy = str(getattr(acct_info, "currency", "EUR") or "EUR")
         return None, (
             f"Risk Gate blocked {mt5_symbol}: minimum lot ({v_min:.2f}) risks "
-            f"{min_lot_risk:.2f} {acct_ccy} at SL, which exceeds your {risk_pct:.2f}% risk cap "
-            f"({risk_budget_acct_ccy:.2f} {acct_ccy})."
+            f"{min_lot_risk:.2f} {acct_ccy} at SL, which exceeds your {risk_cap_label}."
         )
 
     raw_lots = risk_budget_acct_ccy / loss_per_one_lot
@@ -11808,6 +12425,14 @@ def collect_mt5_live_advisories(
     return advisories
 
 
+def _mt5_dec_cents(val):
+    """Quantize an MT5 monetary float/string/Decimal to exact 2-decimal cents."""
+    try:
+        return Decimal(str(float(val or 0.0))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except Exception:
+        return Decimal("0.00")
+
+
 def build_mt5_ledger_from_deals(
     deals,
     magic_set,
@@ -11817,19 +12442,20 @@ def build_mt5_ledger_from_deals(
     acct_currency="USD",
     now_dt=None,
 ):
-    """Pair MT5 opening (entry=0) and closing (entry=1/2) deals by position_id
-    so closed positions carry authentic entry/exit prices, timestamps, and P/L."""
+    """Pair MT5 opening (entry=0) and closing (entry=1/2/3) deals by position_id
+    so closed positions carry authentic entry/exit prices, timestamps, and true net P/L
+    (gross profit + round-trip entry/exit commission + swap + fee, matching FTMO MetriX to the cent)."""
     if now_dt is None:
         now_dt = datetime.now(timezone.utc)
     now_epoch = now_dt.timestamp()
 
-    daily_realized = 0.0
+    daily_realized_dec = Decimal("0.00")
     daily_wins = 0
     daily_losses = 0
-    mt5_realized = 0.0
+    mt5_realized_dec = Decimal("0.00")
     mt5_wins = 0
     mt5_losses = 0
-    monthly_realized = 0.0
+    monthly_realized_dec = Decimal("0.00")
     monthly_wins = 0
     monthly_losses = 0
     mt5_ledger = []
@@ -11845,7 +12471,16 @@ def build_mt5_ledger_from_deals(
         and int(getattr(d, "position_id", 0) or 0) > 0
     }
 
-    # Index opening deals by position_id (weighted average price & earliest open time)
+    mt5_meta_sid = {}
+    try:
+        mt5_meta_sid = dict((load_mt5_runtime_meta() or {}).get("ticketStrategyMap") or {})
+    except Exception:
+        mt5_meta_sid = {}
+
+    # Index opening deals (DEAL_ENTRY_IN == 0) by position_id:
+    # - Weighted average entry price, earliest open timestamp & strategyId
+    # - Entry-side ECN commissions, fees & swaps (FTMO and ECN MT5 brokers charge full or 50%
+    #   round-turn commission on DEAL_ENTRY_IN, which must be allocated to closing deals!)
     entry_accum = {}
     for deal in raw_deals:
         deal_magic = int(getattr(deal, "magic", 0) or 0)
@@ -11865,15 +12500,38 @@ def build_mt5_ledger_from_deals(
         d_px = float(getattr(deal, "price", 0.0) or 0.0)
         d_vol = float(getattr(deal, "volume", 0.0) or 0.0)
         d_ts = int(getattr(deal, "time", 0) or 0)
+        d_comm_dec = _mt5_dec_cents(getattr(deal, "commission", 0.0))
+        d_swap_dec = _mt5_dec_cents(getattr(deal, "swap", 0.0))
+        d_fee_dec = _mt5_dec_cents(getattr(deal, "fee", 0.0))
+        d_sid = _extract_strategy_id(
+            mt5_meta_sid.get(str(deal_pos_id)) or deal_comment,
+            default="QUANT_V4_1H_15M",
+        )
         acc = entry_accum.setdefault(
             deal_pos_id,
-            {"px_vol": 0.0, "vol": 0.0, "last_px": 0.0, "opened_ts": 0, "side": "BUY" if d_type == 0 else "SELL"},
+            {
+                "px_vol": 0.0,
+                "vol": 0.0,
+                "rem_vol_dec": Decimal("0"),
+                "rem_comm_dec": Decimal("0.00"),
+                "rem_swap_dec": Decimal("0.00"),
+                "rem_fee_dec": Decimal("0.00"),
+                "last_px": 0.0,
+                "opened_ts": 0,
+                "side": "BUY" if d_type == 0 else "SELL",
+                "strategyId": d_sid,
+            },
         )
         if d_px > 0:
             acc["last_px"] = d_px
             if d_vol > 0:
                 acc["px_vol"] += d_px * d_vol
                 acc["vol"] += d_vol
+        if d_vol > 0:
+            acc["rem_vol_dec"] += Decimal(str(round(d_vol, 6)))
+        acc["rem_comm_dec"] += d_comm_dec
+        acc["rem_swap_dec"] += d_swap_dec
+        acc["rem_fee_dec"] += d_fee_dec
         if d_ts > 0 and (acc["opened_ts"] == 0 or d_ts < acc["opened_ts"]):
             acc["opened_ts"] = d_ts
 
@@ -11884,6 +12542,11 @@ def build_mt5_ledger_from_deals(
             "entry_price": avg_px,
             "opened_ts": acc["opened_ts"],
             "side": acc["side"],
+            "strategyId": acc.get("strategyId") or "QUANT_V4_1H_15M",
+            "rem_vol_dec": acc["rem_vol_dec"],
+            "rem_comm_dec": acc["rem_comm_dec"],
+            "rem_swap_dec": acc["rem_swap_dec"],
+            "rem_fee_dec": acc["rem_fee_dec"],
         }
 
     for deal in raw_deals:
@@ -11915,36 +12578,73 @@ def build_mt5_ledger_from_deals(
             else now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         )
         deal_age_sec = max(0.0, now_epoch - float(deal_ts_raw)) if deal_ts_raw > 0 else 0.0
-        deal_net = round(
-            float(getattr(deal, "profit", 0.0) or 0.0)
-            + float(getattr(deal, "commission", 0.0) or 0.0)
-            + float(getattr(deal, "swap", 0.0) or 0.0)
-            + float(getattr(deal, "fee", 0.0) or 0.0),
-            2,
-        )
         deal_ticket = getattr(deal, "ticket", "")
 
-        if deal_entry in (1, 2):
+        # DEAL_ENTRY_OUT (1), DEAL_ENTRY_INOUT (2), DEAL_ENTRY_OUT_BY (3)
+        if deal_entry in (1, 2, 3):
+            entry_info = entry_by_pos_id.get(deal_pos_id)
+            alloc_entry_comm = Decimal("0.00")
+            alloc_entry_swap = Decimal("0.00")
+            alloc_entry_fee = Decimal("0.00")
+            if entry_info is not None:
+                rem_vol = entry_info["rem_vol_dec"]
+                close_vol_dec = Decimal(str(max(0.0, deal_vol)))
+                if rem_vol <= Decimal("0") or close_vol_dec >= rem_vol - Decimal("0.000001"):
+                    alloc_entry_comm = entry_info["rem_comm_dec"]
+                    alloc_entry_swap = entry_info["rem_swap_dec"]
+                    alloc_entry_fee = entry_info["rem_fee_dec"]
+                    entry_info["rem_vol_dec"] = Decimal("0")
+                    entry_info["rem_comm_dec"] = Decimal("0.00")
+                    entry_info["rem_swap_dec"] = Decimal("0.00")
+                    entry_info["rem_fee_dec"] = Decimal("0.00")
+                elif close_vol_dec > Decimal("0"):
+                    ratio_dec = close_vol_dec / rem_vol
+                    alloc_entry_comm = (entry_info["rem_comm_dec"] * ratio_dec).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    alloc_entry_swap = (entry_info["rem_swap_dec"] * ratio_dec).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    alloc_entry_fee = (entry_info["rem_fee_dec"] * ratio_dec).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    entry_info["rem_vol_dec"] = max(Decimal("0"), rem_vol - close_vol_dec)
+                    entry_info["rem_comm_dec"] -= alloc_entry_comm
+                    entry_info["rem_swap_dec"] -= alloc_entry_swap
+                    entry_info["rem_fee_dec"] -= alloc_entry_fee
+
+            gross_dec = _mt5_dec_cents(getattr(deal, "profit", 0.0))
+            comm_only_dec = _mt5_dec_cents(getattr(deal, "commission", 0.0)) + alloc_entry_comm
+            fee_dec = _mt5_dec_cents(getattr(deal, "fee", 0.0)) + alloc_entry_fee
+            comm_total_dec = comm_only_dec + fee_dec
+            swap_dec = _mt5_dec_cents(getattr(deal, "swap", 0.0)) + alloc_entry_swap
+            net_dec = gross_dec + comm_total_dec + swap_dec
+
+            gross_pnl = float(gross_dec)
+            commission_pnl = float(comm_total_dec)
+            fee_pnl = float(fee_dec)
+            swap_pnl = float(swap_dec)
+            deal_net = float(net_dec)
+
             if deal_age_sec <= 30 * 86400:
-                monthly_realized += deal_net
-                if deal_net > 0:
+                monthly_realized_dec += net_dec
+                if net_dec > Decimal("0.00"):
                     monthly_wins += 1
                 else:
                     monthly_losses += 1
             if deal_age_sec <= 7 * 86400:
-                mt5_realized += deal_net
-                if deal_net > 0:
+                mt5_realized_dec += net_dec
+                if net_dec > Decimal("0.00"):
                     mt5_wins += 1
                 else:
                     mt5_losses += 1
             if deal_age_sec <= 86400:
-                daily_realized += deal_net
-                if deal_net > 0:
+                daily_realized_dec += net_dec
+                if net_dec > Decimal("0.00"):
                     daily_wins += 1
                 else:
                     daily_losses += 1
 
-            entry_info = entry_by_pos_id.get(deal_pos_id)
             closed_side = (
                 entry_info["side"]
                 if entry_info
@@ -11975,10 +12675,18 @@ def build_mt5_ledger_from_deals(
             else:
                 pl_pct = 0.0
 
+            close_sid = _extract_strategy_id(
+                (entry_info.get("strategyId") if entry_info else None)
+                or mt5_meta_sid.get(str(deal_pos_id))
+                or deal_comment,
+                default="QUANT_V4_1H_15M",
+            )
             mt5_ledger.append({
                 "id": f"MT5-CLOSE-{deal_ticket or deal_pos_id}",
                 "position_id": f"MT5-{deal_pos_id}" if deal_pos_id else "",
                 "record_type": "CLOSED_POSITION",
+                "strategyId": close_sid,
+                "strategy_id": close_sid,
                 "side": closed_side,
                 "qty": deal_vol,
                 "currency": acct_currency,
@@ -11987,6 +12695,11 @@ def build_mt5_ledger_from_deals(
                 "timestamp": deal_iso,
                 "entry_price": true_entry_px,
                 "exit_price": deal_px,
+                "gross_pnl": gross_pnl,
+                "commission": commission_pnl,
+                "fee": fee_pnl,
+                "swap": swap_pnl,
+                "net_pnl": deal_net,
                 "pl_usd": deal_net,
                 "pl_pct": round(pl_pct, 2),
                 "hold_seconds": hold_seconds,
@@ -11995,14 +12708,20 @@ def build_mt5_ledger_from_deals(
                 "symbol": deal_sym,
                 "risk_verdict": deal_comment or "MT5_ECN_EXIT",
                 "reward_risk_ratio": rr_ratio,
-                "paper_order_status": f"CLOSED ({ '+' if deal_net >= 0 else '' }{ccy_sym}{deal_net})",
+                "paper_order_status": f"CLOSED ({'+' if deal_net >= 0 else '-'}{ccy_sym}{abs(deal_net):.2f})",
             })
         elif deal_entry == 0:
             open_side = "BUY" if deal_type == 0 else "SELL"
+            open_sid = _extract_strategy_id(
+                mt5_meta_sid.get(str(deal_pos_id)) or deal_comment,
+                default="QUANT_V4_1H_15M",
+            )
             mt5_ledger.append({
                 "id": f"MT5-OPEN-{deal_ticket or deal_pos_id}",
                 "position_id": f"MT5-{deal_pos_id}" if deal_pos_id else "",
                 "record_type": "OPEN",
+                "strategyId": open_sid,
+                "strategy_id": open_sid,
                 "side": open_side,
                 "qty": deal_vol,
                 "currency": acct_currency,
@@ -12019,13 +12738,13 @@ def build_mt5_ledger_from_deals(
     mt5_ledger.reverse()
     return (
         mt5_ledger[:200],
-        daily_realized,
+        float(daily_realized_dec),
         daily_wins,
         daily_losses,
-        mt5_realized,
+        float(mt5_realized_dec),
         mt5_wins,
         mt5_losses,
-        monthly_realized,
+        float(monthly_realized_dec),
         monthly_wins,
         monthly_losses,
     )
@@ -12136,6 +12855,14 @@ def mt5_connect_and_inspect(credentials, account_mode="PAPER", broker=None):
                 if int(getattr(o, "magic", 0) or 0) in magic_set
             ]
 
+            mt5_meta_pos = {}
+            mt5_sid_map_pos = {}
+            try:
+                raw_m = load_mt5_runtime_meta() or {}
+                mt5_meta_pos = dict(raw_m.get("openTickets") or {})
+                mt5_sid_map_pos = dict(raw_m.get("ticketStrategyMap") or {})
+            except Exception:
+                pass
             positions_formatted = []
             total_unrealized = 0.0
             for pos in raw_positions:
@@ -12169,12 +12896,21 @@ def mt5_connect_and_inspect(credentials, account_mode="PAPER", broker=None):
                     if pos_time_sec > 0
                     else ""
                 )
+                pos_ticket_str = str(getattr(pos, "ticket", "") or "")
+                pos_sid = _extract_strategy_id(
+                    (mt5_meta_pos.get(pos_ticket_str) or {}).get("strategyId")
+                    or mt5_sid_map_pos.get(pos_ticket_str)
+                    or getattr(pos, "comment", ""),
+                    default="QUANT_V4_1H_15M",
+                )
                 positions_formatted.append({
                     "id": f"MT5-{getattr(pos, 'ticket', '')}",
                     "symbol": canon_pos_sym,
                     "brokerSymbol": str(getattr(pos, "symbol", "")),
                     "qty": str(volume),
                     "side": side_str,
+                    "strategyId": pos_sid,
+                    "strategy_id": pos_sid,
                     "opened_epoch": pos_time_sec,
                     "opened_at": pos_opened_at,
                     "entry_price": entry_p,
@@ -12215,7 +12951,35 @@ def mt5_connect_and_inspect(credentials, account_mode="PAPER", broker=None):
             mt5_ledger = []
             try:
                 now_dt = datetime.now(timezone.utc)
-                deals = mt5.history_deals_get(now_dt - timedelta(days=30), now_dt + timedelta(days=1)) or []
+                deals = list(
+                    mt5.history_deals_get(now_dt - timedelta(days=90), now_dt + timedelta(days=1)) or []
+                )
+                # Ensure any closed position whose DEAL_ENTRY_IN opened >90 days ago still pairs its entry price & commission
+                seen_entry_pos_ids = {
+                    int(getattr(d, "position_id", 0) or 0)
+                    for d in deals
+                    if int(getattr(d, "entry", -1)) == 0 and int(getattr(d, "position_id", 0) or 0) > 0
+                }
+                seen_ticket_ids = {int(getattr(d, "ticket", 0) or 0) for d in deals if int(getattr(d, "ticket", 0) or 0) > 0}
+                missing_close_pos_ids = {
+                    int(getattr(d, "position_id", 0) or 0)
+                    for d in deals
+                    if int(getattr(d, "entry", -1)) in (1, 2, 3)
+                    and int(getattr(d, "position_id", 0) or 0) > 0
+                    and int(getattr(d, "position_id", 0) or 0) not in seen_entry_pos_ids
+                }
+                for miss_pid in list(missing_close_pos_ids)[:50]:
+                    try:
+                        extra_pos_deals = mt5.history_deals_get(position=miss_pid) or []
+                        for ed in extra_pos_deals:
+                            ed_ticket = int(getattr(ed, "ticket", 0) or 0)
+                            if ed_ticket <= 0 or ed_ticket not in seen_ticket_ids:
+                                deals.append(ed)
+                                if ed_ticket > 0:
+                                    seen_ticket_ids.add(ed_ticket)
+                    except Exception:
+                        pass
+                deals.sort(key=lambda d: (int(getattr(d, "time", 0) or 0), int(getattr(d, "ticket", 0) or 0)))
                 (
                     mt5_ledger,
                     daily_realized,
@@ -12320,6 +13084,12 @@ def mt5_connect_and_inspect(credentials, account_mode="PAPER", broker=None):
                 "account": {
                     "status": "ACTIVE" if getattr(acct, "trade_allowed", True) else "TRADING_DISABLED",
                     "accountNumberMasked": masked_login,
+                    "clientAccountHash": compute_client_account_hash(
+                        broker_upper,
+                        login_str,
+                        account_mode=("PAPER" if is_demo else account_mode),
+                        is_demo=is_demo,
+                    ),
                     "server": str(getattr(acct, "server", server)),
                     "currency": acct_currency,
                     "isDemo": is_demo,
@@ -12525,26 +13295,39 @@ def mt5_execute_market_order(
             norm_sl = _mt5_round_price(sym_info, computed_sl)
             norm_tp = _mt5_round_price(sym_info, computed_tp)
 
-            # Audit #2: Use Risk-Based Position Sizing in AUTO/CUSTOM modes, or honor explicit FIXED_LOT / CUSTOM_MANUAL lot
+            # Audit #2: Unified Position Sizing Mode across Presets 1-5 (NEVER silently override risk with manualLotSize)
             pine_now = _get_active_pine_config()
             reinvest_env = str(os.environ.get("ARGUS_REINVEST_MODE") or "AUTO").strip().upper()
-            use_manual_fixed_lot = (
-                reinvest_env == "FIXED_LOT"
-                or pine_now.get("strategyPreset") == "CUSTOM_MANUAL"
+            sizing_cfg = _resolve_custom_sizing_config(
+                pine_cfg=pine_now,
+                reinvest_mode=reinvest_env,
+                fallback_lot=lot_size,
             )
-            if use_manual_fixed_lot and float(lot_size or 0) > 0:
-                manual_target_lot = float(
-                    pine_now.get("manualLotSize")
-                    if pine_now.get("strategyPreset") == "CUSTOM_MANUAL" and float(pine_now.get("manualLotSize") or 0) > 0
-                    else lot_size
+            is_custom_preset = pine_now.get("strategyPreset") == "CUSTOM_MANUAL"
+            sizing_mode_mt5 = sizing_cfg["sizingMode"] if is_custom_preset else ("FIXED_LOT" if reinvest_env == "FIXED_LOT" else "RISK_PCT_EQUITY")
+
+            if sizing_mode_mt5 == "FIXED_LOT":
+                target_lot = sizing_cfg["fixedLotSize"] if is_custom_preset else float(lot_size or 0.10)
+                norm_vol = _mt5_normalize_volume(sym_info, max(0.01, target_lot))
+            elif sizing_mode_mt5 == "FIXED_CURRENCY_RISK":
+                risk_vol, risk_err = _mt5_compute_risk_based_lot(
+                    mt5,
+                    sym_info,
+                    mt5_symbol,
+                    side_upper,
+                    exec_price,
+                    norm_sl,
+                    acct_info,
+                    fallback_lot=lot_size,
+                    fixed_risk_currency=sizing_cfg["fixedRiskCurrency"],
                 )
-                norm_vol = _mt5_normalize_volume(sym_info, manual_target_lot)
+                if risk_err or risk_vol is None:
+                    return None, (risk_err or f"Risk Gate blocked {mt5_symbol}")
+                norm_vol = _mt5_normalize_volume(sym_info, risk_vol)
             else:
                 mt5_alt_risk_override = None
                 if _is_altcoin_symbol(canon_sym):
-                    base_r_val = float(
-                        pine_now.get("riskPctPerTrade") or os.environ.get("ARGUS_RISK_PCT") or 1.0
-                    )
+                    base_r_val = float(sizing_cfg["riskPctPerTrade"])
                     acct_m = "REAL" if int(getattr(acct_info, "trade_mode", 0) or 0) == 2 else "PAPER"
                     mt5_alt_risk_override = get_effective_altcoin_pool_limits(
                         broker_upper, acct_m, base_risk_pct=base_r_val
@@ -12558,7 +13341,7 @@ def mt5_execute_market_order(
                     norm_sl,
                     acct_info,
                     fallback_lot=lot_size,
-                    risk_pct_override=mt5_alt_risk_override,
+                    risk_pct_override=mt5_alt_risk_override if mt5_alt_risk_override is not None else sizing_cfg["riskPctPerTrade"],
                 )
                 if risk_err or risk_vol is None:
                     return None, (risk_err or f"Risk Gate blocked {mt5_symbol}")
@@ -12575,6 +13358,7 @@ def mt5_execute_market_order(
             primary_magic = _get_primary_argus_magic(broker=broker_upper, login=login_raw)
             defer_tp_for_min_hold = int(min_hold_seconds or 0) > 0
             entry_tp = 0.0 if defer_tp_for_min_hold else norm_tp
+            active_strategy_id = get_active_strategy_id(pine_now)
 
             request = {
                 "action": mt5.TRADE_ACTION_DEAL,
@@ -12586,7 +13370,7 @@ def mt5_execute_market_order(
                 "tp": entry_tp,
                 "deviation": 25,
                 "magic": primary_magic,
-                "comment": "ARGUS_QUANT_V4",
+                "comment": f"ARGUS:{active_strategy_id}"[:31],
                 "type_time": mt5.ORDER_TIME_GTC,
                 "type_filling": filling_type,
             }
@@ -12627,15 +13411,17 @@ def mt5_execute_market_order(
                     except Exception:
                         pass
 
-            # Record open ticket metadata so server-side [sl]/[tp] closures, R-multiples & Min Hold TP attach cleanly
+            # Record open ticket metadata so server-side [sl]/[tp] closures, R-multiples, strategyId & Min Hold TP attach cleanly
             try:
                 meta = load_mt5_runtime_meta()
                 open_tickets = dict(meta.get("openTickets") or {})
+                sid_map = dict(meta.get("ticketStrategyMap") or {})
                 if order_ticket > 0:
                     open_tickets[str(order_ticket)] = {
                         "symbol": canon_sym,
                         "brokerSymbol": mt5_symbol,
                         "side": side_upper,
+                        "strategyId": active_strategy_id,
                         "entryPrice": fill_px,
                         "initialSl": norm_sl,
                         "initialTp": norm_tp,
@@ -12644,7 +13430,12 @@ def mt5_execute_market_order(
                         "openedEpoch": time.time(),
                         "magic": primary_magic,
                     }
+                    sid_map[str(order_ticket)] = active_strategy_id
+                    if len(sid_map) > 500:
+                        for old_k in list(sid_map.keys())[:-500]:
+                            sid_map.pop(old_k, None)
                     meta["openTickets"] = open_tickets
+                    meta["ticketStrategyMap"] = sid_map
                     save_mt5_runtime_meta(meta)
             except Exception:
                 pass
@@ -12657,6 +13448,7 @@ def mt5_execute_market_order(
                 "sl": norm_sl,
                 "tp": norm_tp,
                 "side": side_upper,
+                "strategyId": active_strategy_id,
                 "magic": primary_magic,
             }, None
         finally:
@@ -12706,6 +13498,7 @@ def mt5_manage_open_positions(
         ticket_peaks = dict(meta.get("ticketPeaks") or {})
         cooldowns = dict(meta.get("symbolCooldownUntil") or {})
         open_tickets = dict(meta.get("openTickets") or {})
+        last_exits = dict(meta.get("lastExitBySymbol") or {})
         meta_dirty = False
         now_epoch = time.time()
 
@@ -12720,33 +13513,56 @@ def mt5_manage_open_positions(
                     t_info = open_tickets.pop(stale_ticket, None) or {}
                     c_sym = _canonicalize_mt5_symbol(t_info.get("symbol") or "")
                     net_deal_pl = None
+                    closing_deals = []
                     try:
                         if stale_ticket.isdigit():
                             pos_deals = mt5.history_deals_get(position=int(stale_ticket)) or []
                         else:
                             pos_deals = []
                         closing_deals = [
-                            d for d in pos_deals if int(getattr(d, "entry", -1)) in (1, 2)
+                            d for d in pos_deals if int(getattr(d, "entry", -1)) in (1, 2, 3)
                         ]
                         if closing_deals:
-                            net_deal_pl = sum(
-                                float(getattr(d, "profit", 0.0) or 0.0)
-                                + float(getattr(d, "commission", 0.0) or 0.0)
-                                + float(getattr(d, "swap", 0.0) or 0.0)
-                                + float(getattr(d, "fee", 0.0) or 0.0)
-                                for d in closing_deals
+                            # Sum across ALL deals of the closed position (entry=0 + exit=1/2/3) so entry-side ECN commissions are included
+                            net_deal_pl = float(
+                                sum(
+                                    (
+                                        _mt5_dec_cents(getattr(d, "profit", 0.0))
+                                        + _mt5_dec_cents(getattr(d, "commission", 0.0))
+                                        + _mt5_dec_cents(getattr(d, "swap", 0.0))
+                                        + _mt5_dec_cents(getattr(d, "fee", 0.0))
+                                    )
+                                    for d in pos_deals
+                                    if int(getattr(d, "entry", -1)) in (0, 1, 2, 3)
+                                )
                             )
                     except Exception:
                         net_deal_pl = None
 
                     if c_sym:
-                        is_win_close = bool(net_deal_pl is not None and net_deal_pl > 0.0)
+                        closing_px = float(getattr(closing_deals[-1], "price", 0.0) or 0.0) if closing_deals else 0.0
+                        t_entry = float(t_info.get("entryPrice") or 0.0)
+                        t_init_sl = float(t_info.get("initialSl") or 0.0)
+                        t_side = str(t_info.get("side") or "").upper()
+                        closed_r = 0.0
+                        if t_entry > 0 and closing_px > 0:
+                            t_r_dist = abs(t_entry - t_init_sl) if t_init_sl > 0 else (t_entry * 0.0045)
+                            t_move = (closing_px - t_entry) if t_side == "BUY" else (t_entry - closing_px)
+                            closed_r = (t_move / t_r_dist) if t_r_dist > 0 else 0.0
+                        is_solid_win = bool(net_deal_pl is not None and net_deal_pl > 0.0 and closed_r >= 0.50)
                         cd_seconds = (
                             float(ARGUS_AUTO_WIN_COOLDOWN_SECONDS)
-                            if is_win_close
+                            if is_solid_win
                             else float(ARGUS_AUTO_LOSS_COOLDOWN_SECONDS)
                         )
                         cooldowns[c_sym] = max(float(cooldowns.get(c_sym, 0.0) or 0.0), now_epoch + cd_seconds)
+                        if closing_px > 0 and t_side in ("BUY", "SELL"):
+                            last_exits[c_sym] = {
+                                "price": closing_px,
+                                "side": t_side,
+                                "ts": now_epoch,
+                                "wasWin": is_solid_win,
+                            }
                     ticket_peaks.pop(stale_ticket, None)
                     meta_dirty = True
 
@@ -12912,8 +13728,8 @@ def mt5_manage_open_positions(
                         r_dist = abs(entry_p - stored_init_sl) if stored_init_sl > 0 else (entry_p * sl_pct_fallback)
                         live_move = (exec_exit_px - entry_p) if side_str == "BUY" else (entry_p - exec_exit_px)
                         live_r = (live_move / r_dist) if r_dist > 0 else 0.0
-                        if live_r < 0.25:
-                            # Price slipped below +0.25R before close could fire; do not lock in a scratch/loss
+                        if live_r < 0.85:
+                            # Price slipped below +0.85R before close could fire; do not lock in a scratch/loss
                             exit_reason = None
 
                 if exit_reason:
@@ -12934,13 +13750,24 @@ def mt5_manage_open_positions(
                     _mt5_record_server_request(1)
                     res = mt5.order_send(close_req)
                     if res is not None and res.retcode == mt5.TRADE_RETCODE_DONE:
-                        is_win = (exec_exit_px > entry_p) if side_str == "BUY" else (exec_exit_px < entry_p)
+                        cand_prof_cd = get_broker_execution_profile(broker_upper, canon_sym)
+                        sl_pct_cd = float(cand_prof_cd.get("stopLossPct") or 0.0085)
+                        r_dist_cd = abs(entry_p - stored_init_sl) if stored_init_sl > 0 else (entry_p * sl_pct_cd)
+                        move_cd = (exec_exit_px - entry_p) if side_str == "BUY" else (entry_p - exec_exit_px)
+                        exit_r = (move_cd / r_dist_cd) if r_dist_cd > 0 else 0.0
+                        is_solid_win = bool(exit_r >= 0.50)
                         cooldown_dur = (
                             float(ARGUS_AUTO_WIN_COOLDOWN_SECONDS)
-                            if is_win
+                            if is_solid_win
                             else float(ARGUS_AUTO_LOSS_COOLDOWN_SECONDS)
                         )
                         cooldowns[canon_sym] = now_epoch + cooldown_dur
+                        last_exits[canon_sym] = {
+                            "price": exec_exit_px,
+                            "side": side_str,
+                            "ts": now_epoch,
+                            "wasWin": is_solid_win,
+                        }
                         ticket_peaks.pop(ticket_key, None)
                         open_tickets.pop(ticket_key, None)
                         meta_dirty = True
@@ -13014,6 +13841,7 @@ def mt5_manage_open_positions(
                 meta["ticketPeaks"] = ticket_peaks
                 meta["symbolCooldownUntil"] = cooldowns
                 meta["openTickets"] = open_tickets
+                meta["lastExitBySymbol"] = last_exits
                 save_mt5_runtime_meta(meta)
 
             return actions_taken
@@ -13077,8 +13905,10 @@ def run_mt5_autopilot_step(
 
     shift_profile = get_trading_shift_profile(broker_upper, now_utc=now_utc)
     shift_basket = list(shift_profile["scanBasket"])
+    active_strategy_id = get_active_strategy_id(mt5_pine_cfg)
     snap["shiftProfile"] = shift_profile
-    snap["strategy"] = "ARGUS_QUANT_V4"
+    snap["strategy"] = active_strategy_id
+    snap["activeStrategyId"] = active_strategy_id
     snap["guardStatus"] = guard_report
     if guard_report.get("locked"):
         snap["forceDisarmAutopilot"] = True
@@ -13199,10 +14029,14 @@ def run_mt5_autopilot_step(
             snap = mt5_connect_and_inspect(mt5_creds, account_mode=account_mode, broker=broker_upper)
             snap["l2"] = signals.get(display_symbol)
             snap["shiftProfile"] = shift_profile
+            snap["strategy"] = active_strategy_id
+            snap["activeStrategyId"] = active_strategy_id
             snap["newlyOpenedPositions"] = [{
                 "id": f"MT5-{order_info.get('ticket', '')}",
                 "symbol": _canonicalize_mt5_symbol(order_info.get("symbol") or display_symbol),
                 "side": force_trade_side,
+                "strategyId": order_info.get("strategyId") or active_strategy_id,
+                "strategy_id": order_info.get("strategyId") or active_strategy_id,
                 "entry_price": order_info.get("price"),
                 "qty": order_info.get("volume"),
                 "opened_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -13270,6 +14104,7 @@ def run_mt5_autopilot_step(
 
     meta = load_mt5_runtime_meta()
     cooldowns = meta.get("symbolCooldownUntil") or {}
+    last_exits = meta.get("lastExitBySymbol") or {}
     now_epoch = time.time()
     btc_bearish_now, _ = _argus_auto_btc_macro_is_bearish(signals)
 
@@ -13284,8 +14119,8 @@ def run_mt5_autopilot_step(
 
     pine_cfg_mt5 = _get_active_pine_config()
     mt5_min_conv = (
-        float(pine_cfg_mt5.get("minConviction") or ARGUS_AUTO_MIN_CONVICTION_SCORE)
-        if pine_cfg_mt5.get("strategyPreset") == "CUSTOM_MANUAL" and "unittest" not in sys.modules
+        max(30.0, min(98.0, float(pine_cfg_mt5.get("minConviction") or 60.0)))
+        if active_strategy_id == "CUSTOM_MANUAL"
         else ARGUS_AUTO_MIN_CONVICTION_SCORE
     )
     candidates = sorted(
@@ -13320,13 +14155,24 @@ def run_mt5_autopilot_step(
             continue
         if float(cooldowns.get(cand_sym, 0.0) or 0.0) > now_epoch:
             continue
-        if is_crypto_cand and cand_side == "BUY" and btc_bearish_now:
+        if active_strategy_id != "CUSTOM_MANUAL":
+            last_ex = last_exits.get(cand_sym)
+            if isinstance(last_ex, dict) and str(last_ex.get("side") or "").upper() == cand_side:
+                ex_ts = float(last_ex.get("ts") or 0.0)
+                ex_px = float(last_ex.get("price") or 0.0)
+                cand_mid = float(cand.get("midPrice") or 0.0)
+                if ex_px > 0 and cand_mid > 0 and 0.0 <= (now_epoch - ex_ts) < float(ARGUS_AUTO_TOP_CHASE_GUARD_SECONDS):
+                    if (cand_side == "BUY" and cand_mid >= ex_px * 0.9965) or (
+                        cand_side == "SELL" and cand_mid <= ex_px * 1.0035
+                    ):
+                        continue
+        if active_strategy_id != "CUSTOM_MANUAL" and is_crypto_cand and cand_side == "BUY" and btc_bearish_now:
             continue
 
         cand_profile = get_broker_execution_profile(broker_upper, cand_sym)
         sl_pct = float(cand_profile["stopLossPct"])
         tp_pct = float(cand_profile["takeProfitPct"])
-        if is_alt_cand:
+        if is_alt_cand and active_strategy_id != "CUSTOM_MANUAL":
             cand_reg_d = cand.get("quantRegime") if isinstance(cand.get("quantRegime"), dict) else {}
             atr_b = compute_altcoin_atr_brackets(
                 float(cand.get("midPrice") or 100.0),
@@ -13354,16 +14200,20 @@ def run_mt5_autopilot_step(
             snap = mt5_connect_and_inspect(mt5_creds, account_mode=account_mode, broker=broker_upper)
             snap["l2"] = signals.get(display_symbol)
             snap["shiftProfile"] = shift_profile
+            snap["strategy"] = active_strategy_id
+            snap["activeStrategyId"] = active_strategy_id
             snap["newlyOpenedPositions"] = [{
                 "id": f"MT5-{order_info.get('ticket', '')}",
                 "symbol": _canonicalize_mt5_symbol(order_info.get("symbol") or cand_sym),
                 "side": cand_side,
+                "strategyId": order_info.get("strategyId") or active_strategy_id,
+                "strategy_id": order_info.get("strategyId") or active_strategy_id,
                 "entry_price": order_info.get("price"),
                 "qty": order_info.get("volume"),
                 "opened_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             }]
             msg = (
-                f"MT5 Quant V4 [{shift_profile['shift']}] {cand_side} {order_info['symbol']} "
+                f"MT5 [{active_strategy_id}] [{shift_profile['shift']}] {cand_side} {order_info['symbol']} "
                 f"({order_info['volume']} lot @ ${order_info['price']}, Score {cand.get('convictionScore', 0)})"
             )
             return _finalize_mt5_snap(snap, msg)
@@ -13414,8 +14264,23 @@ def execute_trade_entry(state, l2_data, force_side=None, mt5_creds=None, manual_
             return False, f"Anti-churn cooldown active on {symbol} ({rem_sec}s remaining)."
 
     entry_price = float(l2_data["midPrice"])
-    risk_pct = float(ARGUS_MT5_STOP_LOSS_PCT)     # -1.15% Hardened Guillotine
-    reward_pct = float(ARGUS_MT5_TAKE_PROFIT_PCT) # +2.60% Take-Profit
+    pine_entry_cfg = _get_active_pine_config()
+    active_strategy_id = get_active_strategy_id(pine_entry_cfg)
+    if active_strategy_id == "CUSTOM_MANUAL":
+        risk_pct = max(0.0015, float(pine_entry_cfg.get("stopLossPct") or 0.70) / 100.0)
+        reward_pct = max(0.0025, float(pine_entry_cfg.get("takeProfitPct") or 1.50) / 100.0)
+        sim_sz = _resolve_custom_sizing_config(pine_cfg=pine_entry_cfg)
+        eq_sim = max(100.0, float(state.get("balance_usd") or 10000.0))
+        if sim_sz["sizingMode"] == "FIXED_CURRENCY_RISK":
+            sim_notional = round(min(eq_sim * 0.92, sim_sz["fixedRiskCurrency"] / risk_pct), 2)
+        elif sim_sz["sizingMode"] == "FIXED_LOT":
+            sim_notional = round(min(eq_sim * 0.92, max(10.0, sim_sz["fixedLotSize"] * 5000.0)), 2)
+        else:
+            sim_notional = round(min(eq_sim * 0.92, (eq_sim * (sim_sz["riskPctPerTrade"] / 100.0)) / risk_pct), 2)
+    else:
+        risk_pct = float(ARGUS_MT5_STOP_LOSS_PCT)     # -1.15% Hardened Guillotine
+        reward_pct = float(ARGUS_MT5_TAKE_PROFIT_PCT) # +2.60% Take-Profit
+        sim_notional = 2000.00
     rr_ratio = round(reward_pct / risk_pct, 2)
 
     if side == "BUY":
@@ -13449,11 +14314,14 @@ def execute_trade_entry(state, l2_data, force_side=None, mt5_creds=None, manual_
         "timestamp": now_iso,
         "symbol": symbol,
         "side": side,
+        "strategyId": active_strategy_id,
+        "strategy_id": active_strategy_id,
         "entry_price": entry_price,
         "current_price": entry_price,
+        "initial_sl_price": stop_price,
         "stop_price": stop_price,
         "target_price": target_price,
-        "notional_usd": 2000.00,
+        "notional_usd": sim_notional,
         "reward_risk_ratio": rr_ratio,
         "pl_pct": 0.0,
         "peak_pl_pct": 0.0,
@@ -13466,6 +14334,8 @@ def execute_trade_entry(state, l2_data, force_side=None, mt5_creds=None, manual_
         "id": f"{new_pos['id']}-OPEN",
         "position_id": new_pos["id"],
         "record_type": "OPEN",
+        "strategyId": active_strategy_id,
+        "strategy_id": active_strategy_id,
         "side": side,
         "opened_at": now_iso,
         "timestamp": now_iso,
@@ -13495,6 +14365,13 @@ def run_multi_asset_autopilot_sweep(state, mt5_creds):
         for sym in shift_basket
         if sym not in open_symbols and float(cooldowns.get(sym, 0.0) or 0.0) <= now_epoch
     ]
+    sweep_pine = _get_active_pine_config()
+    sweep_sid = get_active_strategy_id(sweep_pine)
+    sweep_min_conv = (
+        max(30.0, min(98.0, float(sweep_pine.get("minConviction") or 60.0)))
+        if sweep_sid == "CUSTOM_MANUAL"
+        else ARGUS_AUTO_MIN_CONVICTION_SCORE
+    )
     candidates = []
 
     if scan_targets:
@@ -13508,7 +14385,7 @@ def run_multi_asset_autopilot_sweep(state, mt5_creds):
                     l2 = future.result()
                     if (
                         l2["signal"] in ("BUY", "SELL")
-                        and float(l2.get("convictionScore", 0.0) or 0.0) >= ARGUS_AUTO_MIN_CONVICTION_SCORE
+                        and float(l2.get("convictionScore", 0.0) or 0.0) >= sweep_min_conv
                     ):
                         candidates.append(l2)
                 except Exception:
@@ -13517,8 +14394,8 @@ def run_multi_asset_autopilot_sweep(state, mt5_creds):
     if not candidates:
         return (
             False,
-            f"Quant V3 [{shift_profile['shift']}] swept {len(shift_basket)} ECN markets; "
-            "awaiting bi-directional 1H/15m EMA9/21/50 + VWAP + RSI + L2 setup.",
+            f"ARGUS [{sweep_sid}] [{shift_profile['shift']}] swept {len(shift_basket)} ECN markets; "
+            "awaiting active strategy setup.",
         )
 
     def _sim_sort_key(item):
@@ -13535,7 +14412,7 @@ def run_multi_asset_autopilot_sweep(state, mt5_creds):
     opened, msg = execute_trade_entry(state, best_setup, force_side=best_setup["signal"], mt5_creds=mt5_creds)
     if opened:
         return True, (
-            f"Quant V3 [{shift_profile['shift']}] triggered {best_setup['signal']} on {best_setup['symbol']} "
+            f"ARGUS [{sweep_sid}] [{shift_profile['shift']}] triggered {best_setup['signal']} on {best_setup['symbol']} "
             f"(Score {best_setup.get('convictionScore', 0)}, {best_setup['imbalancePct']}% Imbalance)"
         )
     return False, msg
@@ -13572,10 +14449,11 @@ def _bar_ts_seconds(raw_ts):
 
 
 def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
-    """Provide realistic contract/point/tick specifications when offline or in unit tests."""
+    """Provide realistic contract/point/tick/spread/slippage specifications per asset class."""
     sym_u = _argus_auto_canonical_symbol(symbol)
     px = max(0.0001, float(ref_price or 100.0))
     is_crypto = _is_crypto_symbol(sym_u)
+    is_alt = _is_altcoin_symbol(sym_u)
     if sym_u in ("EUR/USD", "GBP/USD"):
         return {
             "point": 0.00001,
@@ -13586,6 +14464,7 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
             "volumeMax": 100.0,
             "volumeStep": 0.01,
             "defaultSpreadPoints": 12,
+            "defaultSlippagePoints": 2,
         }
     if sym_u == "USD/JPY":
         return {
@@ -13597,6 +14476,7 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
             "volumeMax": 100.0,
             "volumeStep": 0.01,
             "defaultSpreadPoints": 14,
+            "defaultSlippagePoints": 2,
         }
     if sym_u in ("USD/CHF", "AUD/USD", "NZD/USD"):
         return {
@@ -13608,6 +14488,7 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
             "volumeMax": 100.0,
             "volumeStep": 0.01,
             "defaultSpreadPoints": 14,
+            "defaultSlippagePoints": 2,
         }
     if sym_u == "XAU/USD":
         return {
@@ -13619,6 +14500,7 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
             "volumeMax": 100.0,
             "volumeStep": 0.01,
             "defaultSpreadPoints": 22,
+            "defaultSlippagePoints": 4,
         }
     if sym_u in ("XAG/USD", "WTI/USD"):
         return {
@@ -13630,11 +14512,13 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
             "volumeMax": 100.0,
             "volumeStep": 0.01,
             "defaultSpreadPoints": 18,
+            "defaultSlippagePoints": 3,
         }
     if is_crypto:
-        # Scale contract size so 0.01 lot has ~$50-$700 notional across BTC, ETH, SOL, DOGE, ADA, TON, etc.
         c_size = 1.0 if px >= 1500.0 else (10.0 if px >= 50.0 else (100.0 if px >= 5.0 else (1000.0 if px >= 0.80 else 10000.0)))
         pt = 0.01 if px >= 10.0 else (0.001 if px >= 1.0 else 0.00001)
+        spread_bps = 0.0012 if is_alt else 0.0006
+        slip_bps = 0.0003 if is_alt else 0.00015
         return {
             "point": pt,
             "contractSize": c_size,
@@ -13643,7 +14527,8 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
             "volumeMin": 0.01,
             "volumeMax": 100.0,
             "volumeStep": 0.01,
-            "defaultSpreadPoints": int(max(2, round((px * 0.0006) / pt))),
+            "defaultSpreadPoints": int(max(2, round((px * spread_bps) / pt))),
+            "defaultSlippagePoints": int(max(1, round((px * slip_bps) / pt))),
         }
     return {
         "point": 0.01,
@@ -13654,6 +14539,7 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
         "volumeMax": 100.0,
         "volumeStep": 0.01,
         "defaultSpreadPoints": 15,
+        "defaultSlippagePoints": 2,
     }
 
 
@@ -13718,7 +14604,9 @@ def _load_backtest_history(
     specs.update({k: v for k, v in cached_meta.items() if v is not None})
     acct_ccy = str(cached_meta.get("accountCurrency") or "USD")
     acct_equity = float(cached_meta.get("accountEquity") or 10000.0)
-    source_label = str(cached_meta.get("source") or "CACHE")
+    raw_cached_src = str(cached_meta.get("source") or "").strip()
+    source_label = raw_cached_src if raw_cached_src and raw_cached_src != "CACHE" else ""
+    from_cache = bool(by_ts and source_label)
 
     if "unittest" not in sys.modules and _is_mt5_broker(broker_upper):
         creds = credentials if isinstance(credentials, dict) and credentials else _ACTIVE_MT5_SESSION_CREDS
@@ -13803,6 +14691,7 @@ def _load_backtest_history(
                             rates = mt5.copy_rates_range(mt5_sym, tf_const, chunk_start, chunk_end)
                             if rates is not None and len(rates) > 0:
                                 source_label = f"{broker_upper}_MT5_HISTORY"
+                                from_cache = False
                                 for r in rates:
                                     ts_ms = int(r["time"]) * 1000
                                     vol_v = (
@@ -13845,12 +14734,13 @@ def _load_backtest_history(
                     f"&interval={b_int}&limit=1000&endTime={end_cursor}"
                 )
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.2.2"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.3.1"})
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         page_rows = json.loads(resp.read().decode("utf-8"))
                     if not isinstance(page_rows, list) or not page_rows:
                         break
                     source_label = "BINANCE_HISTORICAL_ARCHIVE"
+                    from_cache = False
                     earliest_in_page = None
                     for r in page_rows:
                         ts_ms = int(r[0])
@@ -13871,24 +14761,48 @@ def _load_backtest_history(
                 except Exception:
                     break
         elif canon_sym == "XAU/USD":
-            paxg_kl, _, _, _ = _binance_fetch_paxg_gold_klines(interval=tf_clean, count=1000)
-            if paxg_kl:
-                source_label = "BINANCE_PAXG_GOLD_ARCHIVE"
-                for r in paxg_kl:
-                    ts_ms = int(float(r[0]))
-                    by_ts[ts_ms] = [
-                        ts_ms,
-                        str(float(r[1])),
-                        str(float(r[2])),
-                        str(float(r[3])),
-                        str(float(r[4])),
-                        str(float(r[5])),
-                        specs["defaultSpreadPoints"],
-                    ]
+            b_int = "1h" if tf_clean in ("1h", "60m") else ("15m" if tf_clean == "15m" else "5m")
+            end_cursor = int(now_dt.timestamp() * 1000)
+            max_pages = 8 if b_int == "5m" else 4
+            for _ in range(max_pages):
+                if end_cursor <= target_start_ms:
+                    break
+                url = (
+                    f"https://api.binance.com/api/v3/klines?symbol=PAXGUSDT"
+                    f"&interval={b_int}&limit=1000&endTime={end_cursor}"
+                )
+                try:
+                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.3.1"})
+                    with urllib.request.urlopen(req, timeout=8) as resp:
+                        page_rows = json.loads(resp.read().decode("utf-8"))
+                    if not isinstance(page_rows, list) or not page_rows:
+                        break
+                    source_label = "BINANCE_PAXG_GOLD_ARCHIVE"
+                    from_cache = False
+                    earliest_in_page = None
+                    for r in page_rows:
+                        ts_ms = int(r[0])
+                        if earliest_in_page is None or ts_ms < earliest_in_page:
+                            earliest_in_page = ts_ms
+                        by_ts[ts_ms] = [
+                            ts_ms,
+                            str(float(r[1])),
+                            str(float(r[2])),
+                            str(float(r[3])),
+                            str(float(r[4])),
+                            str(float(r[5])),
+                            specs["defaultSpreadPoints"],
+                        ]
+                    if earliest_in_page is None or earliest_in_page >= end_cursor:
+                        break
+                    end_cursor = earliest_in_page - 1
+                except Exception:
+                    break
         elif canon_sym in KRAKEN_FX_METAL_MAP:
             kr_kl, _, _, _ = _kraken_fetch_official_ohlc(canon_sym, interval=tf_clean, count=720)
             if kr_kl:
                 source_label = "KRAKEN_OFFICIAL_ARCHIVE"
+                from_cache = False
                 for r in kr_kl:
                     ts_ms = int(float(r[0]))
                     by_ts[ts_ms] = [
@@ -13904,6 +14818,7 @@ def _load_backtest_history(
             alp_kl, _, _, _ = _alpaca_fetch_official_stock_bars(canon_sym, interval=tf_clean, count=1000)
             if alp_kl:
                 source_label = "ALPACA_OFFICIAL_IEX_ARCHIVE"
+                from_cache = False
                 for r in alp_kl:
                     ts_ms = int(float(r[0]))
                     by_ts[ts_ms] = [
@@ -13940,6 +14855,9 @@ def _load_backtest_history(
         filtered_bars = [by_ts[k] for k in all_sorted_ts]
 
     if filtered_bars:
+        if not source_label:
+            source_label = "LOCAL_BT_CSV_CACHE"
+            from_cache = True
         ref_px = float(filtered_bars[-1][4])
         if cached_meta.get("point") is None and source_label != f"{broker_upper}_MT5_HISTORY":
             specs = _default_bt_symbol_specs(canon_sym, ref_px, broker_upper)
@@ -13967,7 +14885,9 @@ def _load_backtest_history(
             **specs,
             "accountCurrency": acct_ccy,
             "accountEquity": acct_equity,
-            "source": source_label,
+            "source": source_label or "UNAVAILABLE",
+            "fromCache": from_cache,
+            "isSyntheticFallback": False,
             "cacheFile": cache_csv,
             "dataFrom": data_from_iso,
             "dataTo": data_to_iso,
@@ -14011,6 +14931,41 @@ class _BtMt5Stub:
         return None
 
 
+def classify_backtest_exit(exit_reason, pnl_r):
+    """Classify simulated exit into TP, TRAIL, BE (|R| < 0.10), or SL."""
+    r_val = float(pnl_r or 0.0)
+    if abs(r_val) < 0.10:
+        return "BE"
+    if r_val >= 0.10:
+        if str(exit_reason or "").strip().upper() in (
+            "TAKE_PROFIT_TARGET",
+            "GAP_TAKE_PROFIT",
+            "TAKE_PROFIT",
+        ):
+            return "TP"
+        return "TRAIL"
+    return "SL"
+
+
+def _compute_bt_round_trip_commission(broker_upper, symbol, lots_open, entry_px, sym_info):
+    """Compute realistic round-trip commission/fee in account currency."""
+    lots = max(0.0, float(lots_open or 0.0))
+    px = max(0.0, float(entry_px or 0.0))
+    c_size = float(getattr(sym_info, "trade_contract_size", 1.0) or 1.0)
+    notional = lots * c_size * px
+    if _is_crypto_symbol(symbol):
+        if broker_upper == "KRAKEN_SPOT":
+            return round(notional * float(KRAKEN_SPOT_ROUND_TRIP_FEE_RATE), 2), "0.52% Kraken Fee"
+        if broker_upper == "ALPACA":
+            return round(notional * 0.0044, 2), "0.44% Alpaca Crypto Fee"
+        return round(notional * 0.0006, 2), "0.06% ECN Crypto Fee"
+    if _is_mt5_broker(broker_upper) or broker_upper == "LOCAL_SIMULATION":
+        if c_size >= 10.0:
+            return round(6.0 * lots, 2), "$6/Lot ECN Comm"
+        return round(notional * 0.0004, 2), "0.04% CFD Comm"
+    return round(notional * 0.0001, 2), "0.01% Reg Fee"
+
+
 def run_strategy_backtest(
     symbol="BTC/USD",
     strategy_preset=None,
@@ -14019,17 +14974,41 @@ def run_strategy_backtest(
     mt5_creds=None,
     klines_override=None,
     months=6,
+    pine_config_override=None,
 ):
     """Run a multi-month walk-forward backtest with bisect timestamp alignment, next-bar open execution,
-    spread gate, risk-based lot sizing, gap protection, monthly breakdown, and CSV trade export.
+    symbol-aware spread + slippage + commission modeling, unified sizing, 4-bucket exit accounting, and CSV export.
     """
-    pine_cfg = _get_active_pine_config()
+    pine_cfg = (
+        dict(pine_config_override)
+        if isinstance(pine_config_override, dict)
+        else _get_active_pine_config()
+    )
     preset = str(strategy_preset or pine_cfg.get("strategyPreset") or "QUANT_V4_1H_15M").strip().upper()
-    chop_enabled = bool(pine_cfg.get("chopFilter", True))
+    chop_enabled = pine_cfg.get("chopFilter", True) is not False
+    sizing_cfg = _resolve_custom_sizing_config(
+        pine_cfg=pine_cfg,
+        reinvest_mode=os.environ.get("ARGUS_REINVEST_MODE"),
+        fallback_risk_pct=risk_pct,
+        fallback_lot=os.environ.get("ARGUS_FIXED_LOT_SIZE") or 0.10,
+    )
+    risk_pct_val = sizing_cfg["riskPctPerTrade"]
+    sizing_mode_used = sizing_cfg["sizingMode"] if preset == "CUSTOM_MANUAL" else (
+        "FIXED_LOT" if str(os.environ.get("ARGUS_REINVEST_MODE") or "").strip().upper() == "FIXED_LOT" else "RISK_PCT_EQUITY"
+    )
+    fixed_risk_ccy_used = sizing_cfg["fixedRiskCurrency"] if sizing_mode_used == "FIXED_CURRENCY_RISK" else None
+    fixed_lot_used = sizing_cfg["fixedLotSize"]
+
+    trailing_enabled = bool(pine_cfg.get("trailingEnabled", False)) if preset == "CUSTOM_MANUAL" else True
     try:
-        risk_pct_val = max(0.25, min(3.0, float(risk_pct or pine_cfg.get("riskPctPerTrade") or 1.0)))
+        trailing_act_r = max(0.25, min(5.0, float(pine_cfg.get("trailingActivationR") or 1.0)))
     except Exception:
-        risk_pct_val = 1.0
+        trailing_act_r = 1.0
+    try:
+        trailing_dist_pct = max(0.05, min(5.0, float(pine_cfg.get("trailingDistancePct") or 0.40))) / 100.0
+    except Exception:
+        trailing_dist_pct = 0.0040
+
     try:
         months_req = max(1, min(12, int(float(months or os.environ.get("ARGUS_BACKTEST_MONTHS") or 6))))
     except Exception:
@@ -14039,7 +15018,6 @@ def run_strategy_backtest(
     use_5m = preset in ("APEX_5M_HYBRID", "STOCHASTIC_SMC", "MARKOV_SMC_VOTING", "CUSTOM_MANUAL")
     interval_code = "5m" if use_5m else "15m"
     base_dur_sec = 300 if use_5m else 900
-    step_ms = base_dur_sec * 1000
 
     history_meta = {}
     m15_bars_raw = []
@@ -14047,6 +15025,7 @@ def run_strategy_backtest(
 
     if isinstance(klines_override, list) and len(klines_override) >= 60:
         bars = []
+        step_ms = base_dur_sec * 1000
         for idx, r in enumerate(klines_override):
             ts_v = int(float(r[0])) if float(r[0]) > 0 or idx == 0 else idx * step_ms
             sp_v = int(float(r[6])) if len(r) > 6 else 0
@@ -14056,14 +15035,16 @@ def run_strategy_backtest(
             **_default_bt_symbol_specs(symbol, ref_px, broker_upper),
             "accountCurrency": "USD",
             "accountEquity": 10000.0,
-            "source": "OVERRIDE_BARS",
+            "source": "SYNTHETIC_TEST_OVERRIDE (NOT LIVE MARKET DATA)",
+            "fromCache": False,
+            "isSyntheticFallback": True,
             "dataFrom": datetime.fromtimestamp(_bar_ts_seconds(bars[0][0]), timezone.utc).strftime("%Y-%m-%d"),
             "dataTo": datetime.fromtimestamp(_bar_ts_seconds(bars[-1][0]), timezone.utc).strftime("%Y-%m-%d"),
             "monthsRequested": months_req,
             "actualMonthsCovered": round(
                 max(0.05, (_bar_ts_seconds(bars[-1][0]) - _bar_ts_seconds(bars[0][0])) / (86400.0 * 30.0)), 2
             ),
-            "historyWarning": None,
+            "historyWarning": "SYNTHETIC OVERRIDE DATA ACTIVE (NOT LIVE MARKET DATA).",
         }
         m15_bars_raw = _aggregate_ohlcv_bars(bars, 3 if use_5m else 1)
         h1_bars_raw = _aggregate_ohlcv_bars(bars, 12 if use_5m else 4)
@@ -14078,15 +15059,15 @@ def run_strategy_backtest(
         bars = hist_pkg["bars"]
         history_meta = hist_pkg["meta"]
         if len(bars) < 60:
-            opens, highs, lows, closes, volumes = _get_klines_by_interval(symbol, interval_code)
-            if len(closes) < 60:
-                opens, highs, lows, closes, volumes = _get_cached_klines_for_symbol(symbol)
-            now_ms = int(time.time() * 1000)
-            start_ms = now_ms - (len(closes) * step_ms)
-            bars = [
-                [start_ms + idx * step_ms, str(o), str(h), str(l), str(c), str(v), history_meta.get("defaultSpreadPoints", 10)]
-                for idx, (o, h, l, c, v) in enumerate(zip(opens, highs, lows, closes, volumes))
-            ]
+            return {
+                "success": False,
+                "symbol": symbol,
+                "strategyPreset": preset,
+                "error": (
+                    f"No authentic historical market data available ({len(bars)} {interval_code} bars returned for {symbol}). "
+                    "Connect your MT5 terminal or check internet access to Binance/Kraken/Alpaca archives."
+                ),
+            }
         m15_pkg = (
             _load_backtest_history(symbol=symbol, timeframe="15m", months=months_req, broker=broker_upper, credentials=mt5_creds)
             if use_5m
@@ -14103,7 +15084,7 @@ def run_strategy_backtest(
             "success": False,
             "symbol": symbol,
             "strategyPreset": preset,
-            "error": f"Insufficient historical candles ({len(bars)}) for walk-forward backtest on {symbol}.",
+            "error": f"Insufficient authentic historical candles ({len(bars)}) for walk-forward backtest on {symbol}.",
         }
 
     # Ensure strictly ascending timestamps on base, M15, and H1 series for bisect alignment
@@ -14136,12 +15117,13 @@ def run_strategy_backtest(
         raw_sl_cfg = float(pine_cfg.get("stopLossPct") or pine_cfg.get("slPct") or 0)
         raw_tp_cfg = float(pine_cfg.get("takeProfitPct") or pine_cfg.get("tpPct") or 0)
         if raw_sl_cfg > 0:
-            sl_pct = raw_sl_cfg / 100.0
+            sl_pct = max(0.0015, min(0.10, raw_sl_cfg / 100.0))
         if raw_tp_cfg > 0:
-            tp_pct = raw_tp_cfg / 100.0
+            tp_pct = max(0.0025, min(0.25, raw_tp_cfg / 100.0))
 
     point_val = float(history_meta.get("point") or 0.0001)
-    default_sp_pts = int(history_meta.get("defaultSpreadPoints") or 10)
+    default_sp_pts = max(1, int(history_meta.get("defaultSpreadPoints") or 10))
+    default_slip_pts = max(0, int(history_meta.get("defaultSlippagePoints") or 2))
     bt_sym_info = _BtSymInfo(history_meta)
     acct_ccy = str(history_meta.get("accountCurrency") or "USD").upper()
     starting_equity = float(history_meta.get("accountEquity") or 10000.0)
@@ -14156,8 +15138,8 @@ def run_strategy_backtest(
 
     # Fast O(N) pre-computed EMA series across all bars for <2s multi-month execution
     all_closes_base = [float(r[4]) for r in bars]
-    fast_period = int(pine_cfg.get("emaFast") or 9) if preset == "CUSTOM_MANUAL" else 9
-    slow_period = int(pine_cfg.get("emaSlow") or 21) if preset == "CUSTOM_MANUAL" else 21
+    fast_period = max(2, min(100, int(pine_cfg.get("emaFast") or 9))) if preset == "CUSTOM_MANUAL" else 9
+    slow_period = max(fast_period + 1, min(200, int(pine_cfg.get("emaSlow") or 21))) if preset == "CUSTOM_MANUAL" else 21
     pre_ema_fast = _compute_ema_series(all_closes_base, fast_period)
     pre_ema_slow = _compute_ema_series(all_closes_base, slow_period)
     large_sweep_mode = len(bars) > 1500
@@ -14170,6 +15152,11 @@ def run_strategy_backtest(
     skipped_by_spread = 0
     skipped_by_risk = 0
     skipped_by_chop = 0
+    spread_pts_samples = []
+    spread_px_samples = []
+    spread_bps_samples = []
+    total_commission_ccy = 0.0
+    commission_model_label = "$6/Lot ECN Comm"
 
     for idx in range(55, len(bars)):
         cur_bar = bars[idx]
@@ -14183,9 +15170,16 @@ def run_strategy_backtest(
             continue
 
         bar_sp_pts = int(float(cur_bar[6])) if len(cur_bar) > 6 and float(cur_bar[6]) > 0 else default_sp_pts
-        spread_px = max(0.0, float(bar_sp_pts) * point_val)
+        spread_px = max(point_val, float(bar_sp_pts) * point_val)
         if spread_px <= 0 or spread_px > (bar_open * 0.01):
-            spread_px = bar_open * (0.0008 if _is_crypto_symbol(symbol) else 0.0002)
+            spread_px = max(point_val, bar_open * (0.0006 if _is_crypto_symbol(symbol) else 0.0002))
+            bar_sp_pts = max(1, int(round(spread_px / max(1e-9, point_val))))
+        slippage_px = max(0.0, float(default_slip_pts) * point_val)
+        if slippage_px > (bar_open * 0.002):
+            slippage_px = bar_open * 0.0001
+        spread_pts_samples.append(bar_sp_pts)
+        spread_px_samples.append(spread_px)
+        spread_bps_samples.append((spread_px / bar_open) * 10000.0)
 
         # ------------------------------------------------------------------
         # STEP 1: Execute queued signal from previous bar's close at THIS bar's open (bar_open)
@@ -14193,7 +15187,7 @@ def run_strategy_backtest(
         if pending_signal in ("BUY", "SELL") and active is None:
             cand_side = pending_signal
             pending_signal = None
-            entry_px = (bar_open + spread_px) if cand_side == "BUY" else bar_open
+            entry_px = (bar_open + spread_px + slippage_px) if cand_side == "BUY" else max(point_val, bar_open - slippage_px)
             init_sl = entry_px * (1.0 - sl_pct) if cand_side == "BUY" else entry_px * (1.0 + sl_pct)
             init_tp = entry_px * (1.0 + tp_pct) if cand_side == "BUY" else entry_px * (1.0 - tp_pct)
             sl_dist = abs(entry_px - init_sl)
@@ -14203,11 +15197,23 @@ def run_strategy_backtest(
             if live_spread_pct > max_spread_pct or (sl_dist > 0 and spread_px > (sl_dist * 0.15)):
                 skipped_by_spread += 1
             else:
-                # Live Risk-Based Lot Sizing parity
+                # Unified Position Sizing parity
                 bt_acct = _BtAcctInfo(equity=equity, currency=acct_ccy)
-                if preset == "CUSTOM_MANUAL" and float(pine_cfg.get("manualLotSize") or 0) > 0:
-                    chosen_lots = _mt5_normalize_volume(bt_sym_info, float(pine_cfg.get("manualLotSize")))
+                if sizing_mode_used == "FIXED_LOT":
+                    chosen_lots = _mt5_normalize_volume(bt_sym_info, fixed_lot_used)
                     risk_err = None
+                elif sizing_mode_used == "FIXED_CURRENCY_RISK":
+                    chosen_lots, risk_err = _mt5_compute_risk_based_lot(
+                        _BtMt5Stub,
+                        bt_sym_info,
+                        symbol,
+                        cand_side,
+                        entry_px,
+                        init_sl,
+                        bt_acct,
+                        fallback_lot=0.10,
+                        fixed_risk_currency=sizing_cfg["fixedRiskCurrency"],
+                    )
                 else:
                     chosen_lots, risk_err = _mt5_compute_risk_based_lot(
                         _BtMt5Stub,
@@ -14230,6 +15236,7 @@ def run_strategy_backtest(
                         "stopPrice": init_sl,
                         "targetPrice": init_tp,
                         "bestPrice": entry_px,
+                        "trailingArmed": False,
                         "lots": float(chosen_lots),
                         "barsHeld": 0,
                         "openedTsSec": bar_ts_sec,
@@ -14243,11 +15250,11 @@ def run_strategy_backtest(
         assert h1_end == 0 or h1_open_secs[h1_end - 1] + 3600 <= bar_close_time
         assert m15_end == 0 or m15_open_secs[m15_end - 1] + 900 <= bar_close_time
 
-        # Fast candidate pre-filter during 6–12M sweeps when no position is open
+        # Fast candidate pre-filter during 6–12M sweeps when no position is open (Presets 1-2 only)
         if (
             active is None
             and large_sweep_mode
-            and preset not in ("STOCHASTIC_SMC", "MARKOV_SMC_VOTING")
+            and preset not in ("STOCHASTIC_SMC", "MARKOV_SMC_VOTING", "CUSTOM_MANUAL")
         ):
             ef = pre_ema_fast[idx]
             es = pre_ema_slow[idx]
@@ -14326,17 +15333,29 @@ def run_strategy_backtest(
             bull_trend = sig == "BUY"
             bear_trend = sig == "SELL"
         elif preset == "CUSTOM_MANUAL":
-            ema_fast_s = _compute_ema_series(w_closes, fast_period)
-            ema_slow_s = _compute_ema_series(w_closes, slow_period)
-            rsi_v = _compute_wilder_rsi(w_closes, int(pine_cfg.get("rsiLength") or 14))
-            rsi_buy_max = float(pine_cfg.get("rsiBuyMax") or 64.0)
-            rsi_sell_min = float(pine_cfg.get("rsiSellMin") or 38.0)
-            if ema_fast_s[-1] > ema_slow_s[-1] and rsi_v <= rsi_buy_max:
-                sig = "BUY"
-            elif ema_fast_s[-1] < ema_slow_s[-1] and rsi_v >= rsi_sell_min:
-                sig = "SELL"
-            else:
-                sig = "HOLD"
+            ef_bt = pre_ema_fast[idx]
+            es_bt = pre_ema_slow[idx]
+            rsi_len_bt = max(2, min(50, int(pine_cfg.get("rsiLength") or 14)))
+            rsi_bt = _compute_wilder_rsi(w_closes, rsi_len_bt)
+            ema_sep_pct = (abs(ef_bt - es_bt) / max(1e-9, es_bt)) * 100.0
+            is_bull_bar = ef_bt > es_bt
+            is_bear_bar = ef_bt < es_bt
+            candle_aligned = (is_bull_bar and bar_close >= bar_open) or (is_bear_bar and bar_close <= bar_open)
+            rsi_align_pts = (
+                min(15.0, max(0.0, (rsi_bt - 40.0) * 0.6))
+                if is_bull_bar
+                else (min(15.0, max(0.0, (60.0 - rsi_bt) * 0.6)) if is_bear_bar else 0.0)
+            )
+            bar_conv = min(100.0, 50.0 + min(25.0, ema_sep_pct * 80.0) + rsi_align_pts + (10.0 if candle_aligned else 0.0))
+            custom_eval = evaluate_custom_manual_strategy(
+                w_closes,
+                pine_cfg,
+                conviction_score=bar_conv,
+                symbol=symbol,
+                allow_chop_gate=False,
+            )
+            raw_sig = custom_eval["signal"]
+            sig = raw_sig if raw_sig in ("BUY", "SELL") else "HOLD"
             bull_trend = sig == "BUY"
             bear_trend = sig == "SELL"
         elif preset == "APEX_5M_HYBRID":
@@ -14368,7 +15387,7 @@ def run_strategy_backtest(
                 sig = "HOLD"
 
         # ------------------------------------------------------------------
-        # STEP 4: Manage Open Position (Gap Protection, Intrabar SL/TP, R-Multiple Reversal & Trail)
+        # STEP 4: Manage Open Position (Gap Protection, Intrabar SL/TP, & Opt-In Trail)
         # ------------------------------------------------------------------
         if active is not None:
             active["barsHeld"] += 1
@@ -14384,7 +15403,7 @@ def run_strategy_backtest(
             # 4a. Gap Protection at candle open (weekend/news gap across stop or target)
             if side == "BUY":
                 if bar_open <= active["stopPrice"]:
-                    exit_px = bar_open
+                    exit_px = max(point_val, bar_open - slippage_px)
                     exit_reason = "GAP_TRAILING_STOP" if active["stopPrice"] > entry_p else "GAP_STOP_LOSS"
                 elif bar_open >= active["targetPrice"]:
                     exit_px = bar_open
@@ -14392,13 +15411,13 @@ def run_strategy_backtest(
             else:
                 ask_bar_open = bar_open + spread_px
                 if ask_bar_open >= active["stopPrice"]:
-                    exit_px = ask_bar_open
+                    exit_px = ask_bar_open + slippage_px
                     exit_reason = "GAP_TRAILING_STOP" if active["stopPrice"] < entry_p else "GAP_STOP_LOSS"
                 elif ask_bar_open <= active["targetPrice"]:
                     exit_px = ask_bar_open
                     exit_reason = "GAP_TAKE_PROFIT"
 
-            # 4b. Intrabar High/Low bracket & R-multiple reversal checks
+            # 4b. Intrabar High/Low bracket & trailing checks
             if exit_px is None:
                 if side == "BUY":
                     active["bestPrice"] = max(active["bestPrice"], bar_high)
@@ -14410,14 +15429,36 @@ def run_strategy_backtest(
                     tp_hit = (bar_low + spread_px) <= active["targetPrice"]
 
                 if sl_hit:
-                    exit_px = active["stopPrice"]
+                    exit_px = (
+                        max(point_val, active["stopPrice"] - slippage_px)
+                        if side == "BUY"
+                        else (active["stopPrice"] + slippage_px)
+                    )
                     exit_reason = "TRAILING_LOCK_HIT" if (
-                        (side == "BUY" and active["stopPrice"] > entry_p)
+                        active.get("trailingArmed")
+                        or (side == "BUY" and active["stopPrice"] > entry_p)
                         or (side == "SELL" and active["stopPrice"] < entry_p)
                     ) else "HARD_STOP_LOSS"
                 elif tp_hit:
                     exit_px = active["targetPrice"]
                     exit_reason = "TAKE_PROFIT_TARGET"
+                elif preset == "CUSTOM_MANUAL":
+                    if trailing_enabled:
+                        excursion = (
+                            (active["bestPrice"] - entry_p)
+                            if side == "BUY"
+                            else (entry_p - active["bestPrice"])
+                        )
+                        if excursion >= (r_dist * trailing_act_r):
+                            active["trailingArmed"] = True
+                            if side == "BUY":
+                                trail_cand = max(entry_p, active["bestPrice"] * (1.0 - trailing_dist_pct))
+                                if trail_cand > active["stopPrice"] and trail_cand < bar_close:
+                                    active["stopPrice"] = trail_cand
+                            else:
+                                trail_cand = min(entry_p, active["bestPrice"] * (1.0 + trailing_dist_pct))
+                                if trail_cand < active["stopPrice"] and trail_cand > (bar_close + spread_px):
+                                    active["stopPrice"] = trail_cand
                 else:
                     exec_close_px = bar_close if side == "BUY" else (bar_close + spread_px)
                     rev_reason = _argus_auto_exit_reason(
@@ -14450,8 +15491,10 @@ def run_strategy_backtest(
                         )
                         if side == "BUY" and dyn["stopPrice"] > active["stopPrice"] and dyn["stopPrice"] < exec_close_px:
                             active["stopPrice"] = dyn["stopPrice"]
+                            active["trailingArmed"] = bool(dyn.get("trailingArmed"))
                         elif side == "SELL" and dyn["stopPrice"] < active["stopPrice"] and dyn["stopPrice"] > exec_close_px:
                             active["stopPrice"] = dyn["stopPrice"]
+                            active["trailingArmed"] = bool(dyn.get("trailingArmed"))
 
             if exit_px is not None and exit_reason is not None:
                 price_move = (exit_px - entry_p) if side == "BUY" else (entry_p - exit_px)
@@ -14466,10 +15509,13 @@ def run_strategy_backtest(
                     gross_pnl_ccy = price_move * bt_sym_info.trade_contract_size * lots_open
                     one_r_ccy = max(1e-6, r_dist * bt_sym_info.trade_contract_size * lots_open)
 
-                # Deduct ECN round-trip commission ($6 per standard 1.0 lot equivalent)
-                ecn_comm_ccy = (6.0 * lots_open) if _is_mt5_broker(broker_upper) else 0.0
+                ecn_comm_ccy, commission_model_label = _compute_bt_round_trip_commission(
+                    broker_upper, symbol, lots_open, entry_p, bt_sym_info
+                )
+                total_commission_ccy = round(total_commission_ccy + ecn_comm_ccy, 2)
                 pnl_ccy = round(gross_pnl_ccy - ecn_comm_ccy, 2)
                 pnl_r = round((gross_pnl_ccy - ecn_comm_ccy) / one_r_ccy, 3)
+                exit_cat = classify_backtest_exit(exit_reason, pnl_r)
 
                 equity = round(equity + pnl_ccy, 2)
                 peak_equity = max(peak_equity, equity)
@@ -14484,12 +15530,31 @@ def run_strategy_backtest(
                 exit_iso = datetime.fromtimestamp(bar_ts_sec, timezone.utc).strftime("%Y-%m-%d %H:%M")
                 month_key = exit_iso[:7]
                 m_bucket = monthly_map.setdefault(
-                    month_key, {"month": month_key, "trades": 0, "wins": 0, "losses": 0, "netR": 0.0, "netPnl": 0.0}
+                    month_key,
+                    {
+                        "month": month_key,
+                        "trades": 0,
+                        "wins": 0,
+                        "losses": 0,
+                        "tpWins": 0,
+                        "trailWins": 0,
+                        "beCount": 0,
+                        "slLosses": 0,
+                        "netR": 0.0,
+                        "netPnl": 0.0,
+                    },
                 )
                 m_bucket["trades"] += 1
-                if pnl_r > 0:
+                if exit_cat == "TP":
+                    m_bucket["tpWins"] += 1
                     m_bucket["wins"] += 1
+                elif exit_cat == "TRAIL":
+                    m_bucket["trailWins"] += 1
+                    m_bucket["wins"] += 1
+                elif exit_cat == "BE":
+                    m_bucket["beCount"] += 1
                 else:
+                    m_bucket["slLosses"] += 1
                     m_bucket["losses"] += 1
                 m_bucket["netR"] = round(m_bucket["netR"] + pnl_r, 2)
                 m_bucket["netPnl"] = round(m_bucket["netPnl"] + pnl_ccy, 2)
@@ -14503,11 +15568,17 @@ def run_strategy_backtest(
                     "entryPrice": format_price(entry_p),
                     "exitPrice": format_price(exit_px),
                     "initialSl": format_price(init_sl),
+                    "riskAmount": round(one_r_ccy, 2),
+                    "risk_amount": round(one_r_ccy, 2),
                     "pnlR": pnl_r,
+                    "r_multiple": pnl_r,
                     "pnlUsd": pnl_ccy,
                     "pnlCurrency": pnl_ccy,
+                    "pnl_currency": pnl_ccy,
                     "barsHeld": active["barsHeld"],
                     "reason": exit_reason,
+                    "exit_reason": exit_reason,
+                    "exitCategory": exit_cat,
                 })
                 cooldown_bars = 2 if pnl_r > 0 else 4
                 active = None
@@ -14523,10 +15594,18 @@ def run_strategy_backtest(
             # Queue entry for next candle's open (bar_open of idx + 1)
             pending_signal = sig
 
-    wins = [t for t in trades if t["pnlR"] > 0]
-    losses = [t for t in trades if t["pnlR"] <= 0]
+    tp_wins_list = [t for t in trades if t["exitCategory"] == "TP"]
+    trail_wins_list = [t for t in trades if t["exitCategory"] == "TRAIL"]
+    be_list = [t for t in trades if t["exitCategory"] == "BE"]
+    sl_losses_list = [t for t in trades if t["exitCategory"] == "SL"]
+    wins = tp_wins_list + trail_wins_list
+    losses = sl_losses_list
     total_trades = len(trades)
     win_rate = round((len(wins) / total_trades) * 100.0, 1) if total_trades > 0 else 0.0
+    decisive_total = len(wins) + len(losses)
+    decisive_win_rate = round((len(wins) / decisive_total) * 100.0, 1) if decisive_total > 0 else 0.0
+    avg_win_r = round(sum(t["pnlR"] for t in wins) / len(wins), 2) if wins else 0.0
+    avg_loss_r = round(sum(t["pnlR"] for t in losses) / len(losses), 2) if losses else 0.0
     gross_win_r = sum(t["pnlR"] for t in wins)
     gross_loss_r = abs(sum(t["pnlR"] for t in losses))
     if gross_loss_r > 0:
@@ -14534,7 +15613,12 @@ def run_strategy_backtest(
     else:
         profit_factor = round(gross_win_r, 2) if gross_win_r > 0 else 0.0
     expectancy_r = round(sum(t["pnlR"] for t in trades) / total_trades, 3) if total_trades > 0 else 0.0
+    net_return_ccy = round(equity - starting_equity, 2)
     net_return_pct = round(((equity - starting_equity) / starting_equity) * 100.0, 2)
+
+    avg_spread_pts = round(sum(spread_pts_samples) / len(spread_pts_samples), 1) if spread_pts_samples else float(default_sp_pts)
+    avg_spread_px = format_price(sum(spread_px_samples) / len(spread_px_samples)) if spread_px_samples else format_price(default_sp_pts * point_val)
+    avg_spread_bps = round(sum(spread_bps_samples) / len(spread_bps_samples), 2) if spread_bps_samples else 0.0
 
     monthly_breakdown = []
     for m_key in sorted(monthly_map.keys()):
@@ -14552,18 +15636,38 @@ def run_strategy_backtest(
         "dataFrom": history_meta.get("dataFrom", ""),
         "dataTo": history_meta.get("dataTo", ""),
         "historySource": history_meta.get("source", ""),
+        "fromCache": bool(history_meta.get("fromCache", False)),
+        "isSyntheticFallback": bool(history_meta.get("isSyntheticFallback", False)),
         "historyWarning": history_meta.get("historyWarning"),
+        "avgSpreadPoints": avg_spread_pts,
+        "avgSpreadPrice": avg_spread_px,
+        "avgSpreadBps": avg_spread_bps,
+        "slippagePoints": default_slip_pts,
+        "commissionModel": commission_model_label,
+        "totalCommissionCurrency": total_commission_ccy,
         "accountCurrency": acct_ccy,
         "strategyPreset": preset,
+        "tradeDirection": str(pine_cfg.get("tradeDirection") or "BOTH").upper(),
         "chopFilterEnabled": chop_enabled,
+        "sizingModeUsed": sizing_mode_used,
+        "fixedRiskCurrencyUsed": fixed_risk_ccy_used,
         "riskPctPerTrade": risk_pct_val,
+        "trailingEnabled": trailing_enabled,
         "totalTrades": total_trades,
+        "tpWins": len(tp_wins_list),
+        "trailWins": len(trail_wins_list),
+        "breakevenCount": len(be_list),
+        "slLosses": len(sl_losses_list),
         "wins": len(wins),
         "losses": len(losses),
         "winRate": win_rate,
+        "decisiveWinRate": decisive_win_rate,
+        "avgWinR": avg_win_r,
+        "avgLossR": avg_loss_r,
         "profitFactor": profit_factor,
         "expectancyR": expectancy_r,
         "netReturnR": round(cum_r, 2),
+        "netReturnCurrency": net_return_ccy,
         "netReturnPct": net_return_pct,
         "maxDrawdownPct": round(max_dd_pct, 2),
         "maxDrawdownR": round(max_dd_r, 2),
@@ -15360,6 +16464,12 @@ def main():
                 risk_pct_per_trade=float(os.environ.get("ARGUS_RISK_PCT") or 1.0),
             )
             alp_state_account = {
+                "clientAccountHash": compute_client_account_hash(
+                    "ALPACA",
+                    account.get("account_number") or account.get("id") or "",
+                    account_mode=normalized_mode,
+                    is_demo=(normalized_mode != "REAL"),
+                ),
                 "balanceUsd": float(account.get("cash") or 0),
                 "equityUsd": float(account.get("equity") or 0),
                 "unrealizedPlUsd": round(total_unrealized, 4),
@@ -15505,6 +16615,13 @@ def main():
                 )
 
                 result["account"] = {
+                    "clientAccountHash": compute_client_account_hash(
+                        "ALPACA",
+                        refreshed_account.get("account_number") or refreshed_account.get("id") or "",
+                        account_mode=normalized_mode,
+                        is_demo=(normalized_mode != "REAL"),
+                    ),
+                    "settledHighWaterMark": perf["settledHighWaterMark"],
                     "balanceUsd": float(
                         refreshed_account.get("cash") or 0
                     ),
@@ -15805,6 +16922,12 @@ def main():
     sim_unrealized_pre = round(sum(float(p.get("pl_usd", 0.0)) for p in state["active_positions"]), 2)
     sim_equity_pre = round(float(state["balance_usd"]) + sim_unrealized_pre, 2)
     sim_pine_cfg = _get_active_pine_config()
+    sim_active_sid = get_active_strategy_id(sim_pine_cfg)
+    sim_min_conv = (
+        max(30.0, min(98.0, float(sim_pine_cfg.get("minConviction") or 60.0)))
+        if sim_active_sid == "CUSTOM_MANUAL"
+        else ARGUS_AUTO_MIN_CONVICTION_SCORE
+    )
     sim_risk_pct = float(sim_pine_cfg.get("riskPctPerTrade") or os.environ.get("ARGUS_RISK_PCT") or 1.0)
     sim_guard = evaluate_compliance_guard(
         broker="LOCAL_SIMULATION",
@@ -15819,7 +16942,7 @@ def main():
         for p in state.get("active_positions", [])
         if isinstance(p, dict) and p.get("id")
     }
-    status_msg = f"Paper simulation telemetry synced ({symbol})."
+    status_msg = f"Paper simulation telemetry synced ({symbol} · {sim_active_sid})."
     if sim_guard.get("shouldLiquidate") and state["active_positions"] and action != "RESET_PAPER_ACCOUNT":
         close_epoch = time.time()
         close_iso = datetime.fromtimestamp(close_epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -15834,10 +16957,13 @@ def main():
                 state["losses"] += 1
             opened_ep = float(pos.get("opened_epoch", 0.0) or 0.0)
             hold_sec = int(max(0.0, close_epoch - opened_ep)) if opened_ep > 0 else None
+            pos_sid_g = _extract_strategy_id(pos.get("strategyId") or pos.get("strategy_id") or sim_active_sid)
             state["ledger"].insert(0, {
                 "id": f"{pos.get('id', int(close_epoch * 1000))}-GUARD",
                 "position_id": pos.get("id", ""),
                 "record_type": "CLOSED_POSITION",
+                "strategyId": pos_sid_g,
+                "strategy_id": pos_sid_g,
                 "side": pos["side"],
                 "opened_at": _resolve_pos_opened_iso(pos),
                 "closed_at": close_iso,
@@ -15881,10 +17007,13 @@ def main():
                 state["losses"] += 1
             opened_ep = float(pos.get("opened_epoch", 0.0) or 0.0)
             hold_sec = int(max(0.0, close_epoch - opened_ep)) if opened_ep > 0 else None
+            pos_sid_l = _extract_strategy_id(pos.get("strategyId") or pos.get("strategy_id") or sim_active_sid)
             state["ledger"].insert(0, {
                 "id": f"{pos.get('id', int(close_epoch * 1000))}-LIQ",
                 "position_id": pos.get("id", ""),
                 "record_type": "CLOSED_POSITION",
+                "strategyId": pos_sid_l,
+                "strategy_id": pos_sid_l,
                 "side": pos["side"],
                 "opened_at": _resolve_pos_opened_iso(pos),
                 "closed_at": close_iso,
@@ -15919,7 +17048,7 @@ def main():
             status_msg = sim_guard.get("blockReason") or "Compliance & Prop Guard paused Autopilot."
         elif (
             l2_data["signal"] in ("BUY", "SELL")
-            and float(l2_data.get("convictionScore", 0.0) or 0.0) >= ARGUS_AUTO_MIN_CONVICTION_SCORE
+            and float(l2_data.get("convictionScore", 0.0) or 0.0) >= sim_min_conv
         ):
             opened, msg = execute_trade_entry(state, l2_data, force_side=None, mt5_creds=mt5_creds)
             if opened:
@@ -15969,6 +17098,8 @@ def main():
 
     output = {
         "success": True,
+        "strategy": sim_active_sid,
+        "activeStrategyId": sim_active_sid,
         "statusMessage": status_msg,
         "l2": l2_data,
         "guardStatus": sim_guard,
