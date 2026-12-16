@@ -2,12 +2,15 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import {
   X, TrendingUp, TrendingDown, Activity,
   RefreshCw, Cpu, Settings, CheckCircle2, Key, ExternalLink, RotateCcw, AlertTriangle, Globe, Shield, Bell,
-  Volume2, VolumeX, FileText, Download
+  Volume2, VolumeX, FileText, Download, Copy, ClipboardPaste
 } from 'lucide-react';
 import {
   computePreset5RiskRewardPreview,
   generatePineScriptV5Mirror,
-  sanitizePineConfig
+  normalizeArgusSymbol,
+  parseStrategyConfigJson,
+  sanitizePineConfig,
+  serializeStrategyConfigJson
 } from '../utils/argusBridge';
 import { useArgusCloudSync } from '../hooks/useArgusCloudSync';
 import {
@@ -341,6 +344,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   const [backtestResult, setBacktestResult] = useState(null);
   const [backtestMonths, setBacktestMonths] = useState(6);
   const [pineCopied, setPineCopied] = useState(false);
+  const [strategyJsonCopied, setStrategyJsonCopied] = useState(false);
+  const [showStrategyJsonPasteBox, setShowStrategyJsonPasteBox] = useState(false);
+  const [strategyJsonPasteDraft, setStrategyJsonPasteDraft] = useState('');
+  const [strategyJsonFeedback, setStrategyJsonFeedback] = useState(null);
   const [chartVisualOverlays, setChartVisualOverlays] = useState(() => {
     const allowedOverlays = new Set(['RSI', 'EMA', 'MACD', 'BB', 'VWAP', 'ICHIMOKU', 'STOCH']);
     try {
@@ -426,8 +433,15 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   });
 
   const handleOpenStrategyStudio = useCallback(() => {
-    setStudioDraftConfig(pineConfig);
+    const normalizedPine =
+      pineConfig?.strategyPreset === 'STOCHASTIC_SMC'
+        ? { ...pineConfig, strategyPreset: 'MARKOV_SMC_VOTING' }
+        : pineConfig;
+    setStudioDraftConfig(normalizedPine);
     setLiveApplySavedFlash(false);
+    setStrategyJsonFeedback(null);
+    setShowStrategyJsonPasteBox(false);
+    setStrategyJsonPasteDraft('');
     setShowPineModal(true);
   }, [pineConfig]);
 
@@ -437,6 +451,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       'APEX_5M_HYBRID',
       'STOCHASTIC_SMC',
       'MARKOV_SMC_VOTING',
+      'DESTROYER_ANGEL_MOTIF',
       'CUSTOM_MANUAL'
     ]);
     const cleanSid = String(rawStrategyId || '').trim().toUpperCase();
@@ -1039,6 +1054,9 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     setArgusL2Data((prev) =>
       prev && prev.symbol && prev.symbol !== argusSymbol ? null : prev
     );
+    setBacktestResult((prev) =>
+      prev && prev.symbol && prev.symbol !== argusSymbol ? null : prev
+    );
   }, [argusSymbol]);
 
   useEffect(() => {
@@ -1391,11 +1409,16 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     return Math.max(28, Math.min(120, Math.round(totalChars * 0.17)));
   }, [activeBulletins]);
 
-  const handleRunStrategyBacktest = useCallback(async () => {
+  const handleRunStrategyBacktest = useCallback(async (symbolOverride = null) => {
     if (!window.argus?.runStrategyBacktest) {
       setBridgeError('Historical backtest bridge unavailable. Restart the application.');
       return;
     }
+    const rawTargetSym =
+      typeof symbolOverride === 'string' && symbolOverride.trim()
+        ? symbolOverride.trim()
+        : selectedSymbolRef.current || argusSymbol;
+    const targetSymbol = normalizeArgusSymbol(rawTargetSym) || rawTargetSym;
     setBacktestRunning(true);
     setBacktestResult(null);
     try {
@@ -1411,7 +1434,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
           ? Number(targetPine.manualLotSize) || Number(fixedLotSize) || 0.1
           : Number(fixedLotSize) || Number(targetPine.manualLotSize) || 0.1;
       const res = await window.argus.runStrategyBacktest({
-        symbol: argusSymbol,
+        symbol: targetSymbol,
         broker: brokerProvider,
         accountMode: brokerAccountMode,
         months: Number(backtestMonths) || 6,
@@ -1420,10 +1443,19 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         fixedLotSize: effectiveFixedLot,
         pineConfig: targetPine
       });
-      setBacktestResult(res || { success: false, error: 'Empty backtest response.' });
+      if (res && res.success && res.symbol && normalizeArgusSymbol(res.symbol) !== targetSymbol) {
+        setBacktestResult({
+          success: false,
+          symbol: res.symbol,
+          error: `Backtest symbol mismatch: requested ${targetSymbol}, engine returned ${res.symbol}.`
+        });
+      } else {
+        setBacktestResult(res || { success: false, symbol: targetSymbol, error: 'Empty backtest response.' });
+      }
     } catch (err) {
       setBacktestResult({
         success: false,
+        symbol: targetSymbol,
         error: err?.message || 'Backtest execution failed.'
       });
     } finally {
@@ -1447,9 +1479,11 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       setStatusMessage('No backtest trades to export yet. Run a historical backtest first.');
       return;
     }
+    const simulatedSymbol = normalizeArgusSymbol(backtestResult?.symbol || '') || backtestResult?.symbol || argusSymbol || 'ASSET';
     const acctCcy = backtestResult?.accountCurrency || 'USD';
     const disclaimerRow = [
       `SIMULATED HISTORICAL BACKTEST (${acctCcy}) — HYPOTHETICAL RESULTS ONLY — NOT INVESTMENT ADVICE (MiFID II / ESMA). Past or simulated performance does not guarantee future results.`,
+      `Symbol: ${simulatedSymbol}`,
       `Source: ${backtestResult?.historySource || 'ARCHIVE'}`,
       `Window: ${backtestResult?.dataFrom || 'N/A'} -> ${backtestResult?.dataTo || 'N/A'}`,
       `Sizing: ${backtestResult?.sizingModeUsed || backtestResult?.sizingMode || 'RISK_PCT_EQUITY'}`,
@@ -1477,7 +1511,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     const rows = trades.map((t) => [
       t.entryTime || '',
       t.exitTime || '',
-      t.symbol || argusSymbol,
+      t.symbol || simulatedSymbol,
       t.side || '',
       t.lots ?? '',
       t.entryPrice ?? '',
@@ -1500,15 +1534,16 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    const cleanSym = String(argusSymbol || 'ASSET').replace(/[^a-zA-Z0-9]/g, '_');
+    const cleanSym = String(simulatedSymbol).replace(/[^a-zA-Z0-9]/g, '_');
     const cleanPreset = String(backtestResult?.strategyPreset || pineConfig.strategyPreset || 'STRATEGY');
+    const monthsUsed = Number(backtestResult?.monthsRequested || backtestMonths) || 6;
     link.href = url;
-    link.setAttribute('download', `argus_backtest_${cleanSym}_${cleanPreset}_${backtestMonths}M.csv`);
+    link.setAttribute('download', `argus_backtest_${cleanSym}_${cleanPreset}_${monthsUsed}M.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    setStatusMessage(`Exported ${trades.length} backtest trade(s) to CSV.`);
+    setStatusMessage(`Exported ${trades.length} ${simulatedSymbol} backtest trade(s) to CSV.`);
   }, [backtestResult, argusSymbol, pineConfig.strategyPreset, backtestMonths]);
 
   const argusPositionsRef = useRef(argusPositions);
@@ -2287,6 +2322,14 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
       return;
     }
 
+    if (pineConfig?.strategyPreset === 'DESTROYER_ANGEL_MOTIF') {
+      setShowPineModal(true);
+      setBridgeError(
+        'Walk-Forward Live Gate: DESTROYER_ANGEL_MOTIF is restricted to PAPER / Backtester review (6M PF <= 1.0 on EUR/USD & BTC/USD). Select Presets 1–3 or Preset 5 before switching to LIVE mode.'
+      );
+      return;
+    }
+
     // Switching PAPER -> REAL: verify Live credentials exist in vault first
     let currentLiveSlot = vaultModeProfiles?.[brokerProvider]?.REAL;
     if (window.argus?.getBrokerVault) {
@@ -2609,7 +2652,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
         setRevokedReason('');
       }
 
-      if (data?.success && data?.feeOverdueLocked === true && !isFeeExemptPaperOrDemo) {
+      if (data?.success && data?.feeOverdueLocked === true && !isFounderAdmin && !isFeeExemptPaperOrDemo) {
         setLicenseDaysLeft(0);
         setArgusAutopilot(false);
         try {
@@ -2706,6 +2749,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
   }, [
     clientEmail,
     brokerProvider,
+    isFounderAdmin,
     isFeeExemptPaperOrDemo,
     liveClientAccountHash,
     acctCurrencyUpper,
@@ -4637,6 +4681,17 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                       );
                       return;
                     }
+                    if (
+                      !argusAutopilot &&
+                      isRealMode &&
+                      pineConfig?.strategyPreset === 'DESTROYER_ANGEL_MOTIF'
+                    ) {
+                      setShowPineModal(true);
+                      setBridgeError(
+                        'Walk-Forward Live Gate: DESTROYER_ANGEL_MOTIF is disabled for auto-LIVE Real-Money execution until multi-asset walk-forward review passes. Switch to PAPER mode or select another preset.'
+                      );
+                      return;
+                    }
                     const next = !argusAutopilot;
                     setArgusAutopilot(next);
                     localStorage.setItem('argus_public_autopilot', String(next));
@@ -5888,27 +5943,38 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
 
               {/* FIXED STRATEGIES & MANUAL CUSTOM STRATEGY SELECTOR DROPDOWN */}
               <div className="p-3 rounded-xl bg-black border border-purple-500/40 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-[9px] font-black uppercase tracking-wider text-purple-300">
-                    Execution Strategy Engine (Fixed Presets 1–4 or Custom Rule Builder)
+                    Execution Strategy Engine (Institutional Presets 1–4 or Custom Rule Builder)
                   </label>
-                  <span className="text-[8px] px-2 py-0.5 rounded bg-purple-950 text-purple-200 border border-purple-500/40 font-bold">
+                  <span
+                    className={`text-[8px] px-2 py-0.5 rounded border font-bold ${
+                      draftCfg.strategyPreset === 'DESTROYER_ANGEL_MOTIF'
+                        ? 'bg-amber-950 text-amber-200 border-amber-500/50'
+                        : 'bg-purple-950 text-purple-200 border-purple-500/40'
+                    }`}
+                  >
                     {draftCfg.strategyPreset === 'CUSTOM_MANUAL'
                       ? '🛠️ PRESET 5: CUSTOM RULE BUILDER UNLOCKED'
-                      : draftCfg.strategyPreset === 'MARKOV_SMC_VOTING'
-                        ? '🔀 MARKOV + SMC 11-INDICATOR VOTING SELECTED'
-                        : draftCfg.strategyPreset === 'STOCHASTIC_SMC'
-                          ? '📡 STOCHASTIC 8,3,3 + SMC REGIME SELECTED'
+                      : draftCfg.strategyPreset === 'DESTROYER_ANGEL_MOTIF'
+                        ? '🛡️ WALK-FORWARD LIVE GATE · PAPER & BACKTEST MODE'
+                        : draftCfg.strategyPreset === 'MARKOV_SMC_VOTING' || draftCfg.strategyPreset === 'STOCHASTIC_SMC'
+                          ? '🔀 UNIFIED MARKOV + SMC + STOCHASTIC VOTING SELECTED'
                           : draftCfg.strategyPreset === 'APEX_5M_HYBRID'
-                            ? '⚡ 5M APEX WHALE & SCALPER SELECTED'
+                            ? '⚡ 5M APEX + SMC OB/FVG OPPOSITION SHIELD SELECTED'
                             : '🛡️ 1H/15M INSTITUTIONAL SELECTED'}
                   </span>
                 </div>
                 <select
-                  value={draftCfg.strategyPreset || 'APEX_5M_HYBRID'}
+                  value={
+                    draftCfg.strategyPreset === 'STOCHASTIC_SMC'
+                      ? 'MARKOV_SMC_VOTING'
+                      : draftCfg.strategyPreset || 'APEX_5M_HYBRID'
+                  }
                   onChange={(e) => {
                     const preset = e.target.value;
                     setLiveApplySavedFlash(false);
+                    setBacktestResult(null);
                     if (preset === 'CUSTOM_MANUAL') {
                       setStudioDraftConfig({
                         ...draftCfg,
@@ -5930,15 +5996,16 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                         trailingDistancePct: Number(draftCfg.trailingDistancePct) > 0 ? Number(draftCfg.trailingDistancePct) : 0.40,
                         manualLotSize: draftCfg.manualLotSize || Number(fixedLotSize) || 0.10
                       });
-                    } else if (preset === 'STOCHASTIC_SMC') {
+                    } else if (preset === 'DESTROYER_ANGEL_MOTIF') {
                       setStudioDraftConfig({
                         ...draftCfg,
                         enabled: true,
-                        strategyPreset: 'STOCHASTIC_SMC',
+                        strategyPreset: 'DESTROYER_ANGEL_MOTIF',
                         rsiBuyMax: 65.0,
-                        minConviction: 60.0,
-                        stopLossPct: 0.65,
-                        takeProfitPct: 1.50
+                        minConviction: 62.0,
+                        stopLossPct: 0.60,
+                        takeProfitPct: 1.20,
+                        trailingEnabled: false
                       });
                     } else if (preset === 'MARKOV_SMC_VOTING') {
                       setStudioDraftConfig({
@@ -5978,22 +6045,30 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                     Preset 1: Quant V4 Institutional (1H / 15m Structural Trend)
                   </option>
                   <option value="APEX_5M_HYBRID">
-                    Preset 2: 5m Apex Whale &amp; ECN Scalper (5m Swing-Wave + 0%-Fee Stock/ETF Scalper)
-                  </option>
-                  <option value="STOCHASTIC_SMC">
-                    Preset 3: Stochastic Strategy (Stochastic 8,3,3 + CHoCH/BOS SMC + H1 Regime Filter)
+                    Preset 2: 5m Apex Whale &amp; ECN Scalper (+ 15m/1H SMC OB/FVG Opposition Shield)
                   </option>
                   <option value="MARKOV_SMC_VOTING">
-                    Preset 4: Switching Markov Chains Strategy (2-Level Markov + 11-Indicator SMC Voting)
+                    Preset 3: Unified Markov + SMC + Stochastic Voting (2-Level Markov + 11-Indicator SMC &amp; Stoch 8,3,3)
+                  </option>
+                  <option value="DESTROYER_ANGEL_MOTIF">
+                    Preset 4: Destroyer Angel Motif [WALK-FORWARD GATE · PAPER/BACKTEST] (M5 SFP → MSS → ≤5-Bar OB/FVG 2.0R + DXY)
                   </option>
                   <option value="CUSTOM_MANUAL">
                     Preset 5: Manual / Custom Rule Builder (Symmetric BUY/SELL, Unified Sizing &amp; Pine v5 Mirror)
                   </option>
                 </select>
+                {draftCfg.strategyPreset === 'DESTROYER_ANGEL_MOTIF' && (
+                  <div className="p-2 rounded-lg bg-amber-950/45 border border-amber-500/50 text-[8px] text-amber-200 leading-relaxed">
+                    <strong className="text-amber-300 uppercase">🛡️ Mandatory 6M Walk-Forward Live Gate Active:</strong>{' '}
+                    6-Month FTMO Walk-Forward recorded PF &le; 1.0 across target pairs (<strong>XAU/USD PF 0.86</strong>,{' '}
+                    <strong>BTC/USD PF 0.79</strong>, <strong>EUR/USD PF 0.35</strong>). Auto-Live{' '}
+                    <strong>REAL-Money</strong> execution is gated off until reviewed; <strong>PAPER / Demo</strong> &amp; Walk-Forward Backtesting remain fully enabled.
+                  </div>
+                )}
                 <p className="text-[8px] text-zinc-400 leading-relaxed">
                   {draftCfg.strategyPreset === 'CUSTOM_MANUAL'
                     ? 'Custom Rule Builder Unlocked: Configure Trade Direction (BOTH/BUY/SELL), EMA Fast/Slow, Symmetric BUY/SELL RSI bounds, Position Sizing Mode (Fixed €/$ Risk, Equity %, or Fixed Lot), SL/TP, and Optional Trailing Stop, then click "Save & Apply to Live ARGUS".'
-                    : '🔒 Fixed Institutional Preset Selected: Custom rule inputs below are locked so they cannot alter Presets 1–4. Select "Preset 5: Manual / Custom Rule Builder" above to unlock custom rules.'}
+                    : '🔒 Fixed Institutional Preset Selected: Custom rule inputs below are locked so they cannot alter Presets 1–4. (Legacy STOCHASTIC_SMC configs automatically map to Unified Preset 3.)'}
                 </p>
 
                 {/* UNIVERSAL RISK % & CHOP FILTER (APPLIES ACROSS PRESETS 1–5) */}
@@ -6077,14 +6152,42 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
                     <span className="font-black uppercase tracking-wider text-cyan-300">
-                      📊 Multi-Month Walk-Forward Backtester ({argusSymbol} · {draftCfg.strategyPreset || 'APEX_5M_HYBRID'})
+                      📊 Multi-Month Walk-Forward Backtester ({backtestResult?.symbol || argusSymbol} · {draftCfg.strategyPreset || 'APEX_5M_HYBRID'})
                     </span>
                     <div className="text-[8px] text-zinc-400">
                       Zero-lookahead H1/M15 alignment · Next-bar open fills · Realistic Bid/Ask Spread + Slippage + Commission · 4-Bucket Exit Accounting
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    <select
+                      value={argusSymbol}
+                      disabled={backtestRunning}
+                      onChange={(e) => {
+                        const nextSym = e.target.value;
+                        selectedSymbolRef.current = nextSym;
+                        setBacktestResult(null);
+                        setArgusSymbol(nextSym);
+                        invokeArgusBridge('GET_L2', nextSym);
+                      }}
+                      className="bg-zinc-950 border border-cyan-500/50 focus:border-cyan-300 rounded-lg px-2 py-1.5 text-[9px] text-cyan-200 font-black outline-none"
+                      title="Select instrument to simulate in Walk-Forward Backtester"
+                    >
+                      {ASSET_BASKET.map((sym) => {
+                        const lock = getAssetBrokerLockStatus(
+                          sym,
+                          brokerProvider,
+                          hasAlpacaFeedKeys,
+                          activeKrakenQuote
+                        );
+                        return (
+                          <option key={sym} value={sym} disabled={lock.locked}>
+                            {sym}{lock.locked ? ' (Locked)' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+
                     <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-lg p-0.5">
                       {[1, 3, 6, 12].map((mVal) => (
                         <button
@@ -6106,10 +6209,10 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                     <button
                       type="button"
                       disabled={backtestRunning}
-                      onClick={handleRunStrategyBacktest}
+                      onClick={() => handleRunStrategyBacktest(argusSymbol)}
                       className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-black font-black uppercase tracking-wider text-[9px] shrink-0"
                     >
-                      {backtestRunning ? `Simulating ${backtestMonths}M...` : `Run ${backtestMonths}M Backtest`}
+                      {backtestRunning ? `Simulating ${argusSymbol} (${backtestMonths}M)...` : `Run ${backtestMonths}M Backtest`}
                     </button>
 
                     {backtestResult?.success && (backtestResult.allTrades?.length > 0 || backtestResult.recentTrades?.length > 0) && (
@@ -6145,7 +6248,11 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                       <div className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 space-y-1 text-[8px]">
                         <div className="flex items-center justify-between flex-wrap gap-2">
                           <span className="text-zinc-300">
-                            Provenance:{' '}
+                            Instrument:{' '}
+                            <strong className="text-emerald-300">
+                              {backtestResult.symbol || argusSymbol}
+                            </strong>{' '}
+                            · Provenance:{' '}
                             <strong className="text-cyan-300">
                               {backtestResult.historySource || 'HISTORICAL_ARCHIVE'}
                             </strong>
@@ -6177,7 +6284,14 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                           </span>
                           <span>
                             Entry Gates Blocked — Chop:{' '}
-                            <strong className="text-amber-300">{backtestResult.skippedByChopGate ?? 0}</strong> · Spread Spike (&gt;Max):{' '}
+                            <strong className="text-amber-300">{backtestResult.skippedByChopGate ?? 0}</strong>
+                            {Number(backtestResult.skippedByOppositionShield || 0) > 0 && (
+                              <>
+                                {' '}· OB/FVG Shield:{' '}
+                                <strong className="text-emerald-300">{backtestResult.skippedByOppositionShield}</strong>
+                              </>
+                            )}{' '}
+                            · Spread Spike (&gt;Max):{' '}
                             <strong className="text-cyan-300">{backtestResult.skippedBySpreadGate ?? 0}</strong> · Min-Lot Risk:{' '}
                             <strong className="text-purple-300">{backtestResult.skippedByRiskGate ?? 0}</strong>
                           </span>
@@ -6310,7 +6424,111 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                 });
                 const generatedPineMirror = generatePineScriptV5Mirror(draftCfg, argusSymbol);
 
+                const applyValidatedStrategyJson = (rawText) => {
+                  const parsedRes = parseStrategyConfigJson(rawText, draftCfg, ASSET_BASKET);
+                  if (!parsedRes.ok) {
+                    setStrategyJsonFeedback({
+                      type: 'error',
+                      message: parsedRes.error
+                    });
+                    setShowStrategyJsonPasteBox(true);
+                    return false;
+                  }
+                  const sanitizedDraft = sanitizePineConfig({
+                    ...parsedRes.config,
+                    enabled: true
+                  });
+                  const nextDraft = {
+                    ...sanitizedDraft,
+                    allowedAssets: parsedRes.config.allowedAssets
+                  };
+                  setStudioDraftConfig(nextDraft);
+                  setLiveApplySavedFlash(false);
+                  setBacktestResult(null);
+                  setShowStrategyJsonPasteBox(false);
+                  setStrategyJsonPasteDraft('');
+                  const clampNote =
+                    parsedRes.adjustments.length > 0
+                      ? ` Clamped/normalized: ${parsedRes.adjustments.join(', ')}.`
+                      : '';
+                  setStrategyJsonFeedback({
+                    type: parsedRes.adjustments.length > 0 ? 'warning' : 'success',
+                    message: `✓ Loaded ${nextDraft.strategyPreset} into Studio draft.${clampNote} Click "Save & Apply to Live ARGUS" below to activate.`
+                  });
+                  return true;
+                };
+
+                const handleCopyStrategyConfig = async () => {
+                  const cleanJson = serializeStrategyConfigJson(draftCfg);
+                  let copiedOk = false;
+                  try {
+                    if (navigator?.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(cleanJson);
+                      copiedOk = true;
+                    }
+                  } catch {
+                    // Fallback to Electron clipboard below
+                  }
+                  if (!copiedOk && typeof window !== 'undefined' && typeof window.require === 'function') {
+                    try {
+                      const { clipboard } = window.require('electron');
+                      if (clipboard?.writeText) {
+                        clipboard.writeText(cleanJson);
+                        copiedOk = true;
+                      }
+                    } catch {
+                      // Ignore Electron clipboard fallback error
+                    }
+                  }
+                  if (copiedOk) {
+                    setStrategyJsonCopied(true);
+                    setTimeout(() => setStrategyJsonCopied(false), 2000);
+                    setStrategyJsonFeedback({
+                      type: 'success',
+                      message: `✓ Strategy Config JSON copied (${draftCfg.strategyPreset}). Safe to share or back up.`
+                    });
+                  } else {
+                    setStrategyJsonPasteDraft(cleanJson);
+                    setShowStrategyJsonPasteBox(true);
+                    setStrategyJsonFeedback({
+                      type: 'warning',
+                      message: 'Clipboard write unavailable — copy the validated Strategy Config JSON from the box below.'
+                    });
+                  }
+                };
+
+                const handlePasteStrategyConfig = async () => {
+                  let rawClip = '';
+                  if (typeof window !== 'undefined' && typeof window.require === 'function') {
+                    try {
+                      const { clipboard } = window.require('electron');
+                      if (clipboard?.readText) {
+                        rawClip = clipboard.readText() || '';
+                      }
+                    } catch {
+                      // Fallback to navigator.clipboard
+                    }
+                  }
+                  if (!rawClip && navigator?.clipboard?.readText) {
+                    try {
+                      rawClip = (await navigator.clipboard.readText()) || '';
+                    } catch {
+                      // Open manual paste box if browser blocks clipboard read
+                    }
+                  }
+                  if (!rawClip.trim()) {
+                    setShowStrategyJsonPasteBox(true);
+                    setStrategyJsonFeedback({
+                      type: 'warning',
+                      message: 'Paste your ARGUS Strategy Config JSON below and click "Load JSON to Draft".'
+                    });
+                    return;
+                  }
+                  applyValidatedStrategyJson(rawClip);
+                };
+
                 return (
+                  <div className="space-y-3">
                   <div className={`space-y-3 p-3 rounded-xl bg-black border border-purple-500/30 transition-opacity ${isManualUnlocked ? 'opacity-100' : 'opacity-45 pointer-events-none select-none'}`}>
                     <div className="flex items-center justify-between">
                       <span className="text-[9px] font-black uppercase tracking-wider text-purple-300">
@@ -6657,16 +6875,35 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                         </div>
                       )}
                     </div>
+                  </div>
 
-                    {/* READ-ONLY GENERATED PINE SCRIPT V5 MIRROR EXPORTER */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[9px] font-black uppercase tracking-wider text-purple-300">
-                          GENERATED PINE SCRIPT V5 MIRROR (EXPORT TO TRADINGVIEW — READ-ONLY)
-                        </label>
+                  {/* STRATEGY CONFIG JSON COPY/PASTE & READ-ONLY PINE SCRIPT V5 MIRROR */}
+                  <div className="p-3 rounded-xl bg-black border border-purple-500/30 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <label className="text-[9px] font-black uppercase tracking-wider text-purple-300">
+                        STRATEGY CONFIG JSON &amp; PINE SCRIPT V5 MIRROR (EXPORT / IMPORT DRAFT)
+                      </label>
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <button
                           type="button"
-                          disabled={!isManualUnlocked}
+                          onClick={handleCopyStrategyConfig}
+                          className="px-2.5 py-1 rounded bg-cyan-950 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-200 text-[8px] font-black uppercase flex items-center gap-1 transition-colors"
+                          title="Export current Studio draft as validated JSON to clipboard"
+                        >
+                          <Copy size={10} />
+                          <span>{strategyJsonCopied ? '✓ Copied Config' : 'Copy Strategy Config'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handlePasteStrategyConfig}
+                          className="px-2.5 py-1 rounded bg-emerald-950 hover:bg-emerald-900 border border-emerald-500/50 text-emerald-200 text-[8px] font-black uppercase flex items-center gap-1 transition-colors"
+                          title="Validate and load Strategy Config JSON from clipboard into Studio draft"
+                        >
+                          <ClipboardPaste size={10} />
+                          <span>Paste Strategy Config</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             if (navigator?.clipboard?.writeText) {
                               navigator.clipboard.writeText(generatedPineMirror).catch(() => {});
@@ -6674,21 +6911,81 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                             setPineCopied(true);
                             setTimeout(() => setPineCopied(false), 2000);
                           }}
-                          className="px-2.5 py-0.5 rounded bg-purple-950 hover:bg-purple-900 border border-purple-500/50 text-purple-200 text-[8px] font-black uppercase"
+                          className="px-2.5 py-1 rounded bg-purple-950 hover:bg-purple-900 border border-purple-500/50 text-purple-200 text-[8px] font-black uppercase transition-colors"
                         >
                           {pineCopied ? '✓ Copied Pine v5' : '📋 Copy Pine v5'}
                         </button>
                       </div>
-                      <textarea
-                        rows={5}
-                        readOnly
-                        value={generatedPineMirror}
-                        className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-[9.5px] text-emerald-300 font-mono outline-none cursor-default"
-                      />
-                      <p className="text-[8px] text-zinc-400 mt-1">
-                        ARGUS executes the structured rules configured above in its native Python/ECN engine (arbitrary pasted Pine Script is not compiled). Copy this auto-generated v5 mirror to inspect signals on TradingView.
-                      </p>
                     </div>
+
+                    {strategyJsonFeedback && (
+                      <div
+                        className={`px-2.5 py-1.5 rounded-lg border text-[8.5px] font-bold flex items-center justify-between gap-2 ${
+                          strategyJsonFeedback.type === 'error'
+                            ? 'bg-red-950/50 border-red-500/50 text-red-200'
+                            : strategyJsonFeedback.type === 'warning'
+                              ? 'bg-amber-950/50 border-amber-500/50 text-amber-200'
+                              : 'bg-emerald-950/50 border-emerald-500/50 text-emerald-200'
+                        }`}
+                      >
+                        <span>{strategyJsonFeedback.message}</span>
+                        <button
+                          type="button"
+                          onClick={() => setStrategyJsonFeedback(null)}
+                          className="text-zinc-400 hover:text-white shrink-0"
+                          title="Dismiss notice"
+                        >
+                          <X size={11} />
+                        </button>
+                      </div>
+                    )}
+
+                    {showStrategyJsonPasteBox && (
+                      <div className="p-2.5 rounded-lg bg-zinc-950 border border-cyan-500/40 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[8px] font-black uppercase tracking-wider text-cyan-300">
+                            Validated JSON Import (Sanitized via sanitizePineConfig — Zero Code Execution)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowStrategyJsonPasteBox(false);
+                              setStrategyJsonPasteDraft('');
+                            }}
+                            className="text-[8px] text-zinc-400 hover:text-white uppercase font-bold"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={strategyJsonPasteDraft}
+                          onChange={(e) => setStrategyJsonPasteDraft(e.target.value)}
+                          placeholder='{"strategyPreset":"CUSTOM_MANUAL","tradeDirection":"BOTH","emaFast":9,"emaSlow":21,"rsiBuyMax":65,"rsiSellMin":35,"stopLossPct":0.7,"takeProfitPct":1.5}'
+                          className="w-full bg-black border border-zinc-800 focus:border-cyan-500 rounded p-2 text-[9px] text-cyan-200 font-mono outline-none"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => applyValidatedStrategyJson(strategyJsonPasteDraft)}
+                            className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-black text-[8.5px] font-black uppercase"
+                          >
+                            Load JSON to Draft
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <textarea
+                      rows={5}
+                      readOnly
+                      value={generatedPineMirror}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-[9.5px] text-emerald-300 font-mono outline-none cursor-default"
+                    />
+                    <p className="text-[8px] text-zinc-400">
+                      ARGUS executes structured rules in its native Python/ECN engine (arbitrary Pine Script or eval code is never executed). Use Copy/Paste Strategy Config to share validated JSON rules into your Studio draft, or copy the read-only Pine v5 mirror for TradingView inspection.
+                    </p>
+                  </div>
                   </div>
                 );
               })()}
@@ -6711,8 +7008,22 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                   </button>
                   <button
                     type="button"
-                    disabled={isApplyingLiveStrategy}
+                    disabled={
+                      isApplyingLiveStrategy ||
+                      (isRealMode && draftCfg.strategyPreset === 'DESTROYER_ANGEL_MOTIF')
+                    }
+                    title={
+                      isRealMode && draftCfg.strategyPreset === 'DESTROYER_ANGEL_MOTIF'
+                        ? 'Walk-Forward Live Gate: Switch to PAPER mode to test DESTROYER_ANGEL_MOTIF (disabled for auto-LIVE Real-Money while EUR/USD & BTC/USD 6M PF <= 1.0)'
+                        : 'Save strategy configuration and push to the active ARGUS runner'
+                    }
                     onClick={async () => {
+                      if (isRealMode && draftCfg.strategyPreset === 'DESTROYER_ANGEL_MOTIF') {
+                        setBridgeError(
+                          'Walk-Forward Live Gate: Switch to PAPER mode before applying DESTROYER_ANGEL_MOTIF.'
+                        );
+                        return;
+                      }
                       setIsApplyingLiveStrategy(true);
                       try {
                         const sanitized = sanitizePineConfig({

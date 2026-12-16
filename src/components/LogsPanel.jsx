@@ -33,8 +33,8 @@ const LogsPanel = ({ onSetAlarm, onClose, isPopout = false }) => {
                 <FileText size={20} className="text-blue-500" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-zinc-100 tracking-wide uppercase">{t('logs.title', 'System Logs & Reports')}</h2>
-                <div className="text-zinc-500 text-[11px] font-medium tracking-wider uppercase mt-0.5">{t('logs.subtitle', 'Local Persistent Storage')}</div>
+                <h2 className="text-lg font-semibold text-zinc-100 tracking-wide uppercase">{t('logs.title', 'Notes & Activity Logs')}</h2>
+                <div className="text-zinc-500 text-[11px] font-medium tracking-wider uppercase mt-0.5">{t('logs.subtitle', 'Saved Locally on Your PC')}</div>
               </div>
             </div>
             <button 
@@ -48,7 +48,7 @@ const LogsPanel = ({ onSetAlarm, onClose, isPopout = false }) => {
           <div className="flex-1 p-6 bg-zinc-950">
             <textarea 
                 className="w-full h-full bg-zinc-900/50 text-zinc-200 border border-zinc-800 rounded-md p-5 outline-none resize-none text-[13px] leading-relaxed custom-scrollbar focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition-all shadow-inner"
-                placeholder="Enter log entry, notes, or report data..."
+                placeholder="Write notes, reminders, or activity logs here..."
                 value={logText}
                 onChange={(e) => setLogText(e.target.value)}
             />
@@ -59,7 +59,7 @@ const LogsPanel = ({ onSetAlarm, onClose, isPopout = false }) => {
                 onClick={handleSave} 
                 className="flex items-center gap-2 bg-blue-600 text-white border border-transparent px-6 py-2.5 rounded-md text-[12px] font-bold tracking-wider uppercase hover:bg-blue-500 transition-colors shadow-sm"
               >
-                <Save size={16} /> {t('logs.save', 'Save Entry')}
+                <Save size={16} /> {t('logs.save', 'Save Notes')}
               </button>
           </div>
         </div>

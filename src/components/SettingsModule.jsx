@@ -217,7 +217,7 @@ const SettingsModule = () => {
               <div className="w-full max-w-2xl bg-zinc-950 border border-zinc-800 rounded-xl overflow-hidden flex flex-col shadow-2xl">
                   <div className="flex justify-between items-center p-5 border-b border-zinc-800 bg-zinc-900">
                       <div className="flex items-center gap-3 text-zinc-100 font-bold uppercase tracking-wider text-[12px]">
-                          <ScanFace size={18} className="text-blue-500 animate-pulse" /> Identity Registration Protocol
+                          <ScanFace size={18} className="text-blue-500 animate-pulse" /> Face ID Setup
                       </div>
                       <button onClick={() => setActiveScannerId(null)} className="text-zinc-500 hover:text-red-500 transition-colors p-1 rounded hover:bg-red-500/10"><X size={20} /></button>
                   </div>
@@ -230,7 +230,7 @@ const SettingsModule = () => {
                   <div className="p-6 bg-zinc-900 flex flex-col items-center gap-4">
                       <div className="text-[11px] uppercase font-semibold tracking-wider text-blue-400 animate-pulse text-center">{scannerStatus}</div>
                       <button onClick={captureBiometrics} className="px-8 py-3 bg-zinc-800 border border-zinc-700 text-zinc-300 font-bold tracking-wider uppercase text-[12px] hover:bg-blue-600 hover:text-white transition-all flex items-center gap-2 rounded-md shadow-sm">
-                          <ScanFace size={18} /> Extract Bio-Hash
+                          <ScanFace size={18} /> Save Face Scan
                       </button>
                   </div>
               </div>
@@ -250,18 +250,18 @@ const SettingsModule = () => {
               <div className="relative bg-zinc-950 border border-red-500/50 p-8 rounded-2xl shadow-[0_0_40px_rgba(239,68,68,0.2)] w-[400px]">
                   <div className="flex items-center gap-3 mb-6 border-b border-zinc-800 pb-4">
                       <ShieldAlert className="text-red-500 animate-pulse" size={24} />
-                      <h2 className="text-zinc-100 font-bold tracking-widest uppercase text-sm">Security Override</h2>
+                      <h2 className="text-zinc-100 font-bold tracking-widest uppercase text-sm">Admin Access</h2>
                   </div>
                   
                   <p className="text-[11px] text-zinc-400 uppercase tracking-widest font-semibold mb-6 leading-relaxed">
-                      Restricted Sector. Enter Director Clearance Cipher to unlock Root access.
+                      Enter your administrator password to unlock admin controls.
                   </p>
 
                   <input 
                       type="password" 
                       value={adminPassword}
                       onChange={(e) => { setAdminPassword(e.target.value); setAdminError(''); }}
-                      placeholder="ENTER CIPHER..."
+                      placeholder="ENTER PASSWORD..."
                       className="w-full bg-black border border-zinc-800 rounded-md p-3 text-[13px] text-center tracking-[0.5em] text-red-400 outline-none focus:border-red-500 transition-all mb-2"
                       onKeyDown={(e) => {
                           if (e.key === 'Enter') {
@@ -279,13 +279,13 @@ const SettingsModule = () => {
                           onClick={() => { setShowAdminPrompt(false); setAdminPassword(''); setAdminError(''); }}
                           className="flex-1 bg-zinc-900 text-zinc-400 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase hover:bg-zinc-800 transition-all"
                       >
-                          Abort
+                          Cancel
                       </button>
                       <button 
                           onClick={verifyDirectorAccess}
                           className="flex-1 bg-red-600/20 border border-red-500/50 text-red-400 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase hover:bg-red-600 hover:text-white transition-all shadow-[0_0_15px_rgba(239,68,68,0.2)]"
                       >
-                          Authorize
+                          Unlock
                       </button>
                   </div>
               </div>
@@ -319,20 +319,20 @@ const SettingsModule = () => {
         <div className={activeTab === 'IDENTITY' ? 'block space-y-6 animate-in fade-in duration-500 pb-4' : 'hidden'}>
           
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
-              <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2">Admin Profile</h3>
+              <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2">User Profile</h3>
               <div className="grid grid-cols-2 gap-6">
                 <div className="space-y-1.5">
-                  <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><User size={14}/> Admin Name</label>
+                  <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><User size={14}/> Your Name</label>
                   <input value={userProfile?.name || ''} onChange={(e) => updateUserProfile({name: e.target.value})} className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 transition-all" />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><ShieldCheck size={14}/> Protocol Title</label>
+                  <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><ShieldCheck size={14}/> Role / Title</label>
                   <input value={userProfile?.title || ''} onChange={(e) => updateUserProfile({title: e.target.value})} className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 transition-all" />
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-5">
                   <div className="space-y-1.5">
-                      <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Cpu size={14}/> Assistant ID</label>
+                      <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Cpu size={14}/> Assistant Name</label>
                       <input value={botName} onChange={(e) => setBotName(e.target.value.toUpperCase())} className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 transition-all" />
                   </div>
                   <div className="space-y-1.5">
@@ -340,7 +340,7 @@ const SettingsModule = () => {
                     <input type="date" value={userProfile?.dob || ''} onChange={(e) => updateUserProfile({dob: e.target.value})} className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-400 transition-all appearance-none" />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider block mb-1.5">Authority Clearance</label>
+                    <label className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider block mb-1.5">Account Role</label>
                     <select 
                         value={userProfile?.authority || 'Simple User'} 
                         onChange={(e) => {
@@ -352,8 +352,8 @@ const SettingsModule = () => {
                         }} 
                         className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none cursor-pointer text-zinc-100 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition-all appearance-none"
                     >
-                      <option value="Simple User">Standard Access</option>
-                      <option value="Admin">Admin Root</option>
+                      <option value="Simple User">Standard User</option>
+                      <option value="Admin">Administrator</option>
                     </select>
                   </div>
               </div>
@@ -361,7 +361,7 @@ const SettingsModule = () => {
 
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
            <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2 flex items-center gap-2">
-               <Brain size={14} className="text-purple-500" /> Neural Bridge API Keys
+               <Brain size={14} className="text-purple-500" /> AI & Integration API Keys
            </h3>
            <div className="grid grid-cols-3 gap-6">
                <div className="space-y-1.5">
@@ -373,7 +373,7 @@ const SettingsModule = () => {
                    <input type="password" value={xaiKey} onChange={e => setXaiKey(e.target.value)} placeholder="xai-..." className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 tracking-widest transition-all" />
                </div>
                <div className="space-y-1.5">
-                   <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Key size={14}/> GitHub PAT (Swarm Deployer)</label>
+                   <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider"><Key size={14}/> GitHub Token</label>
                    <input type="password" value={githubToken || ''} onChange={e => setGithubToken(e.target.value)} placeholder="ghp_..." className="w-full bg-zinc-950 border border-zinc-800 rounded-md p-3 text-[13px] outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 text-zinc-100 tracking-widest transition-all" />
                </div>
            </div>
@@ -381,7 +381,7 @@ const SettingsModule = () => {
 
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
               <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2 flex items-center gap-2">
-                  <Mail size={14} className="text-blue-500" /> Communications Interceptor
+                  <Mail size={14} className="text-blue-500" /> Email & Calendar Sync
               </h3>
               <div className="grid grid-cols-2 gap-6">
                 <div className="space-y-1.5">
@@ -402,7 +402,7 @@ const SettingsModule = () => {
           {/* ⚡ NEW SYSTEM LANGUAGE BLOCK */}
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
               <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2 flex items-center gap-2">
-                  <Globe size={14} className="text-blue-500" /> System Language Matrix
+                  <Globe size={14} className="text-blue-500" /> App Language
               </h3>
               <div className="grid grid-cols-2 gap-4">
                   <button 
@@ -422,7 +422,7 @@ const SettingsModule = () => {
 
           <div className="p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm space-y-5">
               <h3 className="text-[11px] text-zinc-500 font-bold uppercase tracking-widest border-b border-zinc-800 pb-3 mb-2 flex items-center gap-2">
-                  <Globe size={14} className="text-green-500" /> Social Broadcast Links & External APIs
+                  <Globe size={14} className="text-green-500" /> Social Accounts & Automation
               </h3>
               <div className="grid grid-cols-1 gap-5">
                   <div className="space-y-1.5">
@@ -441,7 +441,7 @@ const SettingsModule = () => {
                   {/* WEBHOOK FIELD */}
                   <div className="space-y-1.5 mt-2 pt-4 border-t border-zinc-800">
                       <label className="text-[11px] text-zinc-500 uppercase font-semibold flex items-center gap-2 tracking-wider">
-                          <Key size={14}/> Make.com Deployment Webhook URL
+                          <Key size={14}/> Make.com Webhook URL
                       </label>
                       <input 
                           type="password" 
@@ -471,11 +471,11 @@ const SettingsModule = () => {
                   <div className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider truncate">{person.title}</div>
                   <div className="mt-3 flex items-center gap-2 flex-wrap">
                       <div className={`text-[10px] font-bold px-2 py-1 rounded border uppercase tracking-wider ${person.authority === 'Admin' ? 'bg-red-500/10 border-red-500/30 text-red-400' : 'bg-zinc-800 border-zinc-700 text-zinc-400'}`}>{person.authority}</div>
-                      {person.biometricHash && <div className="text-[10px] font-bold px-2 py-1 rounded flex items-center gap-1 border border-green-500/30 text-green-400 uppercase tracking-wider bg-green-500/10"><CheckCircle size={10} /> Bio-Locked</div>}
+                      {person.biometricHash && <div className="text-[10px] font-bold px-2 py-1 rounded flex items-center gap-1 border border-green-500/30 text-green-400 uppercase tracking-wider bg-green-500/10"><CheckCircle size={10} /> Face ID Active</div>}
                   </div>
                 </div>
                 <div className="absolute right-4 top-1/2 -translate-y-1/2 flex flex-col gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button onClick={() => setActiveScannerId(person.id)} className="p-2.5 bg-zinc-800 hover:bg-blue-600 text-zinc-400 hover:text-white rounded-md transition-colors shadow-sm" title={person.biometricHash ? "Update Bio-Hash" : "Register Bio-Hash"}><ScanFace size={16} /></button>
+                    <button onClick={() => setActiveScannerId(person.id)} className="p-2.5 bg-zinc-800 hover:bg-blue-600 text-zinc-400 hover:text-white rounded-md transition-colors shadow-sm" title={person.biometricHash ? "Update Face ID" : "Set Up Face ID"}><ScanFace size={16} /></button>
                     <button onClick={() => deleteUser(person.id)} className="p-2.5 bg-zinc-800 hover:bg-red-600 text-zinc-400 hover:text-white rounded-md transition-colors shadow-sm"><Trash2 size={16} /></button>
                 </div>
               </div>
@@ -509,7 +509,7 @@ const SettingsModule = () => {
                 {/* ONLINE VOICES */}
                 <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-lg shadow-sm space-y-4">
                     <label className="text-[11px] font-bold text-blue-500 uppercase tracking-widest flex items-center gap-2">
-                        <Brain size={14}/> Online Voices (Live Bridge)
+                        <Brain size={14}/> Online Voices (Voice Assistant)
                     </label>
                     <select 
                         value={onlineVoice} 
@@ -531,10 +531,10 @@ const SettingsModule = () => {
             {/* OPTICAL HANDSHAKE MODULE */}
             <div className="bg-zinc-900 border border-zinc-800 p-6 rounded-lg shadow-sm mt-6">
                 <div className="flex items-center gap-3 mb-3">
-                    <h3 className="font-bold tracking-widest uppercase text-[11px] text-zinc-500">Offline Device Synchronization</h3>
+                    <h3 className="font-bold tracking-widest uppercase text-[11px] text-zinc-500">Mobile QR Sync</h3>
                 </div>
                 <p className="text-[13px] text-zinc-400 mb-5 leading-relaxed font-medium">
-                    Generate a high-density optical matrix to securely transfer your persona, backstory, and core directives to the mobile unit without utilizing external network protocols.
+                    Scan a QR code to copy your profile, assistant name, and memory preferences directly to the Nexus AI mobile app without sending data over the internet.
                 </p>
                 
                 <button 
@@ -542,7 +542,7 @@ const SettingsModule = () => {
                     className="flex items-center gap-2 bg-zinc-800 hover:bg-blue-600 hover:text-white border border-transparent px-5 py-3 rounded-md transition-all font-bold tracking-wider text-[12px] group w-full justify-center text-zinc-300 shadow-sm"
                 >
                     <Smartphone size={16} /> 
-                    <span>Sync to Mobile Unit</span>
+                    <span>Sync to Mobile App</span>
                 </button>
             </div>
 
@@ -569,7 +569,7 @@ const SettingsModule = () => {
 
                             <div className="flex items-center gap-3 mb-6 w-full border-b border-zinc-800 pb-4">
                                 <ScanLine className="text-blue-500 animate-pulse" size={24} />
-                                <h2 className="text-zinc-100 font-bold tracking-wider uppercase text-sm">Optical Beacon Active</h2>
+                                <h2 className="text-zinc-100 font-bold tracking-wider uppercase text-sm">Scan QR Code on Mobile</h2>
                             </div>
 
                             <div className="bg-white p-5 rounded-xl shadow-lg mb-6 relative overflow-hidden group">
@@ -590,7 +590,7 @@ const SettingsModule = () => {
                             </div>
 
                             <p className="text-[11px] text-zinc-500 uppercase tracking-widest font-semibold text-center leading-relaxed">
-                                Open the Vision Module on the mobile unit and scan to import neural data.
+                                Open the QR scanner in the Nexus AI mobile app to import your profile.
                             </p>
                         </div>
                     </motion.div>
@@ -611,7 +611,7 @@ const SettingsModule = () => {
                     className="w-full h-64 bg-zinc-950 border border-zinc-800 rounded-md p-5 text-[14px] outline-none text-zinc-200 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 custom-scrollbar resize-none leading-relaxed transition-all"
                 />
                 <p className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider leading-relaxed">
-                    This data is injected directly into the neural bridge, giving the AI permanent context about your life, projects, and relationships.
+                    Jarvis remembers these details across chats and voice conversations to give you more personal answers.
                 </p>
             </div>
         </div>
@@ -624,8 +624,8 @@ const SettingsModule = () => {
                         <Power size={24} className="text-zinc-300" />
                     </div>
                     <div className="space-y-1.5">
-                        <div className="text-lg font-bold uppercase tracking-wider text-zinc-100">Core Auto-Launch</div>
-                        <div className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider">Initialize Nexus on OS Startup</div>
+                        <div className="text-lg font-bold uppercase tracking-wider text-zinc-100">Launch at Startup</div>
+                        <div className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider">Start Nexus AI automatically when Windows starts</div>
                     </div>
                 </div>
                 <div onClick={toggleAutoLaunch} className={`w-14 h-7 rounded-full transition-colors relative cursor-pointer ${autoLaunch ? 'bg-blue-600' : 'bg-zinc-800 border border-zinc-700'}`}>
@@ -634,7 +634,7 @@ const SettingsModule = () => {
             </div>
             
             <div className="p-6 border border-zinc-800 bg-zinc-900/30 rounded-lg text-center">
-                <p className="text-[11px] text-zinc-500 font-semibold uppercase tracking-wider">System Diagnostics: Optimized // Hardware Bridge: Active</p>
+                <p className="text-[11px] text-zinc-500 font-semibold uppercase tracking-wider">System Health: Healthy • Local Features Connected</p>
             </div>
         </div>
 
@@ -646,7 +646,7 @@ const SettingsModule = () => {
               <Heart size={40} className="mx-auto text-green-500" />
               <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">Support Aetheltech</h2>
               <p className="text-zinc-500 font-semibold tracking-widest uppercase text-[11px]">
-                Open Source // Free Forever
+                Desktop-First AI Workspace · Optional Pro & ARGUS Live
               </p>
             </div>
 
@@ -670,7 +670,7 @@ const SettingsModule = () => {
                        
                        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-4 w-80 p-6 bg-zinc-950 border border-zinc-800 rounded-lg shadow-2xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 text-[12px] text-zinc-300 text-left leading-relaxed">
                            <strong className="text-blue-500 block mb-3 text-[11px] font-bold uppercase tracking-widest">Support The Project</strong>
-                           Nexus AI is a completely free, localized neural network developed by Aetheltech. We believe in unrestricted access to advanced technology. If this system has enhanced your workflow, consider fueling our ongoing research and development with a donation. Every contribution directly supports our mission to keep AI accessible.
+                           Nexus AI is a desktop-first, user-configured AI workspace developed by Aetheltech, with optional Firebase cloud sync and Pro tools (€5 / 30 days). ARGUS Live execution carries a separate 15% weekly High-Water Mark performance fee (Paper/Demo exempt). Optional donations support ongoing independent R&D.
                            <div className="absolute top-full left-1/2 -translate-x-1/2 border-8 border-transparent border-t-zinc-800"></div>
                        </div>
                    </div>
@@ -684,9 +684,9 @@ const SettingsModule = () => {
             <div className="flex flex-col items-center justify-center space-y-6 mt-2">
                 <div className="text-center space-y-3 mb-4">
                     <Crown size={48} className={`mx-auto ${isProUser ? 'text-amber-400 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]' : 'text-zinc-600'}`} />
-                    <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">Nexus Pro Matrix</h2>
+                    <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">Nexus Pro</h2>
                     <p className="text-zinc-500 font-semibold tracking-widest uppercase text-[11px]">
-                        {isProUser ? 'Uplink Active // Full Access Granted' : 'Restricted Sector // Upgrade Required'}
+                        {isProUser ? 'Active Subscription • Full Access' : 'Upgrade to Unlock Creator & Builder Tools'}
                     </p>
                 </div>
 
@@ -694,7 +694,7 @@ const SettingsModule = () => {
                     <div className="w-full bg-amber-500/10 border border-amber-500/30 p-6 rounded-xl flex items-center justify-between shadow-[0_0_20px_rgba(245,158,11,0.1)]">
                         <div>
                             <div className="text-amber-400 font-bold uppercase tracking-wider text-sm mb-1 flex items-center gap-2">
-                                <CheckCircle size={16}/> Pro Uplink Active
+                                <CheckCircle size={16}/> Nexus Pro Active
                             </div>
                             <div className="text-zinc-400 text-[11px] uppercase tracking-widest mt-2">
                                 Valid until: {new Date(proExpiryDate).toLocaleDateString()}
@@ -712,18 +712,18 @@ const SettingsModule = () => {
                     
                     <div className="space-y-4">
                         <h3 className="text-lg font-bold text-zinc-100 flex items-center gap-2">
-                            <Zap className="text-amber-500" size={20} /> Nexus Engineering Suite
+                            <Zap className="text-amber-500" size={20} /> Nexus Creator & Builder Suite
                         </h3>
                         <p className="text-[13px] text-zinc-400 leading-relaxed font-medium">
-                            Upgrade to the Pro Matrix to unlock the ultimate AI Software Factory. Scaffold applications via voice, analyze 3D hardware schematics, and deploy the Swarm to autonomously hunt freelance bounties while you sleep.
+                            Upgrade to Nexus Pro to unlock the full creator toolkit: build live apps by voice, inspect 3D models and parts lists, and discover coding bounties automatically.
                         </p>
                     </div>
 
                     <div className="grid grid-cols-2 gap-4 py-5 border-y border-zinc-800/50">
-                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> App Forge Compiler</div>
+                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> Live App Builder</div>
                         <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> 3D Hardware Designer</div>
-                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> Hunter Bounty Matrix</div>
-                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> Priority Cloud Uplink</div>
+                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> Bounty Hunter</div>
+                        <div className="flex items-center gap-3 text-[12px] text-zinc-300 font-semibold tracking-wide"><CheckCircle size={16} className="text-green-500" /> Priority Cloud Sync</div>
                     </div>
 
                     <div className="flex items-center justify-between pt-2">
@@ -741,7 +741,7 @@ const SettingsModule = () => {
                             }}
                             className="bg-zinc-100 hover:bg-white text-zinc-950 px-8 py-3.5 rounded-md transition-all font-bold uppercase tracking-wider flex items-center gap-3 shadow-xl hover:scale-105 transform duration-200"
                         >
-                            <CreditCard size={18} /> Initialize Payment
+                            <CreditCard size={18} /> Subscribe Now
                         </button>
                     </div>
                 </div>
@@ -758,7 +758,7 @@ const SettingsModule = () => {
               onClick={handleSyncAndArchive} 
               className="w-full bg-blue-600 text-white py-4 rounded-md text-[13px] font-bold tracking-widest uppercase hover:bg-blue-500 transition-all flex items-center justify-center gap-3 shadow-sm active:scale-[0.98]"
             >
-              <Save size={18} /> Save Configuration
+              <Save size={18} /> Save Settings
             </button>
         </div>
       )}

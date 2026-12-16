@@ -254,7 +254,7 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
       {isDragging && (
         <div className="absolute inset-0 bg-zinc-950/80 border-2 border-blue-500 border-dashed flex flex-col items-center justify-center z-50 pointer-events-none backdrop-blur-sm">
           <UploadCloud size={48} className="text-blue-500 animate-bounce mb-3" />
-          <span className="text-zinc-100 font-semibold tracking-wide uppercase text-sm">{t('designer.drop', 'Drop 3D Model or Schematic to Project')}</span> {/* ⚡ TRANSLATED */}
+          <span className="text-zinc-100 font-semibold tracking-wide uppercase text-sm">{t('designer.drop', 'Drop 3D Model or Image Here')}</span> {/* ⚡ TRANSLATED */}
         </div>
       )}
 
@@ -289,7 +289,7 @@ const HologramCanvas = ({ onAnalyzeModel }) => {
             className="flex items-center space-x-2 text-[11px] text-zinc-300 hover:text-white hover:bg-zinc-800 px-3 py-2 rounded-md transition-all font-semibold uppercase tracking-wider"
           >
             {isExploded ? <Minimize size={14} /> : <Maximize size={14} />}
-            <span>{isExploded ? t('designer.assemble', 'Assemble') : t('designer.explode', 'Explode')}</span> {/* ⚡ TRANSLATED */}
+            <span>{isExploded ? t('designer.assemble', 'Assemble') : t('designer.explode', 'Separate Parts')}</span> {/* ⚡ TRANSLATED */}
           </button>
 
           <div className="w-px h-6 bg-zinc-800"></div>

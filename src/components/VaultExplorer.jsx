@@ -122,8 +122,8 @@ const VaultExplorer = () => {
                             <BrainCircuit size={20} className="text-purple-500" />
                         </div>
                         <div>
-                            <h2 className="text-[14px] font-bold tracking-widest uppercase text-zinc-100">{t('vault.mem_palace', 'MemPalace Subconscious')}</h2>
-                            <div className="text-[11px] font-semibold text-zinc-500 tracking-wider uppercase mt-1">{t('vault.mem_subtitle', 'Vector Memory Management')}</div>
+                            <h2 className="text-[14px] font-bold tracking-widest uppercase text-zinc-100">{t('vault.mem_palace', 'AI Saved Memories')}</h2>
+                            <div className="text-[11px] font-semibold text-zinc-500 tracking-wider uppercase mt-1">{t('vault.mem_subtitle', 'Facts & Preferences Jarvis Remembers')}</div>
                         </div>
                     </div>
                 </div>
@@ -135,7 +135,7 @@ const VaultExplorer = () => {
                         value={newMemoryText}
                         onChange={(e) => setNewMemoryText(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleAddMemory()}
-                        placeholder={t('vault.mem_placeholder', 'Manually inject a core memory or preference...')}
+                        placeholder={t('vault.mem_placeholder', 'Add a fact or preference for Jarvis to remember...')}
                         className="flex-1 bg-zinc-900 border border-zinc-800 text-zinc-100 px-5 py-3 rounded-md outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500/50 transition-all text-[13px] placeholder:text-zinc-600 shadow-sm"
                         disabled={isProcessing}
                     />
@@ -151,7 +151,7 @@ const VaultExplorer = () => {
                 {/* Memory List */}
                 <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-4">
                     {memories.length === 0 ? (
-                        <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider text-center mt-10">{t('vault.mem_empty', 'The neural vault is empty.')}</div>
+                        <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider text-center mt-10">{t('vault.mem_empty', 'No saved memories yet.')}</div>
                     ) : (
                         memories.map((mem) => (
                             <div key={mem.id} className="bg-zinc-900/50 border border-zinc-800 p-5 rounded-lg hover:border-purple-500/50 transition-all group relative shadow-sm">
@@ -186,8 +186,8 @@ const VaultExplorer = () => {
                         <HardDrive size={20} className="text-blue-500" />
                     </div>
                     <div>
-                        <h2 className="text-[14px] font-bold tracking-widest uppercase text-zinc-100">{t('vault.title', 'Nexus Secure Vault')}</h2>
-                        <div className="text-[11px] font-semibold text-zinc-500 tracking-wider uppercase mt-1">{t('vault.subtitle', 'Local Encrypted Storage')}</div>
+                        <h2 className="text-[14px] font-bold tracking-widest uppercase text-zinc-100">{t('vault.title', 'Saved Files & Memories')}</h2>
+                        <div className="text-[11px] font-semibold text-zinc-500 tracking-wider uppercase mt-1">{t('vault.subtitle', 'Stored Locally on Your PC')}</div>
                     </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -195,7 +195,7 @@ const VaultExplorer = () => {
                         onClick={() => { playSound('click'); setActiveView('MEM_PALACE'); loadMemories(); }}
                         className="px-3 py-2 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-600 hover:text-white text-purple-400 rounded-md text-[11px] font-bold uppercase tracking-wider flex items-center gap-2 transition-colors shadow-sm"
                     >
-                        <BrainCircuit size={14} /> {t('vault.mem_palace', 'MemPalace')}
+                        <BrainCircuit size={14} /> {t('vault.mem_palace', 'AI Saved Memories')}
                     </button>
                     <button onClick={loadFiles} className="text-zinc-500 hover:text-white transition-colors p-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 rounded-md shadow-sm">
                         <RefreshCw size={16} className={loading ? "animate-spin text-blue-500" : ""} />
@@ -206,10 +206,10 @@ const VaultExplorer = () => {
             <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-3">
                 {loading ? (
                     <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider animate-pulse flex items-center gap-2">
-                        <RefreshCw size={14} className="animate-spin" /> {t('vault.scanning', 'Scanning Vault Directory...')}
+                        <RefreshCw size={14} className="animate-spin" /> {t('vault.scanning', 'Loading saved files...')}
                     </div>
                 ) : files.length === 0 ? (
-                    <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider text-center mt-10">{t('vault.empty', 'The vault is currently empty.')}</div>
+                    <div className="text-zinc-600 text-[11px] font-bold uppercase tracking-wider text-center mt-10">{t('vault.empty', 'No saved files yet.')}</div>
                 ) : (
                     files.map((file, i) => (
                         <div 

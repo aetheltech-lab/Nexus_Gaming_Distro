@@ -33,7 +33,7 @@ const TelemetryWindow = () => {
             <div className="h-12 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between px-5 select-none" style={{ WebkitAppRegion: 'drag' }}>
                 <div className="flex items-center gap-3">
                     <div className={`w-2 h-2 rounded-full animate-pulse ${usagePercentage >= 90 ? 'bg-red-500' : usagePercentage >= 80 ? 'bg-amber-500' : 'bg-blue-500'}`}></div>
-                    <span className="text-[12px] font-bold tracking-wider uppercase text-zinc-100">ITT // Internal Telemetry</span>
+                    <span className="text-[12px] font-bold tracking-wider uppercase text-zinc-100">System Health & AI Usage</span>
                 </div>
                 <div className="flex gap-5 text-zinc-500" style={{ WebkitAppRegion: 'no-drag' }}>
                     <button onClick={handleMinimize} className="hover:text-white transition-colors text-lg leading-none mt-[-4px]">—</button>
@@ -46,9 +46,9 @@ const TelemetryWindow = () => {
                 
                 <div className="mb-10 p-6 bg-zinc-900 border border-zinc-800 rounded-lg shadow-sm">
                     <div className="flex justify-between items-center text-[11px] uppercase tracking-wider font-bold mb-4">
-                        <span className="text-zinc-400">Live API Quota Tracker (Main Audio)</span>
+                        <span className="text-zinc-400">Daily Voice & AI Usage</span>
                         <span className={`text-[14px] ${usagePercentage >= 80 ? 'text-red-400' : 'text-blue-500'}`}>
-                            {apiUsage} / {dailyLimit} RPD
+                            {apiUsage} / {dailyLimit} Today
                         </span>
                     </div>
                     
@@ -58,26 +58,26 @@ const TelemetryWindow = () => {
                     
                     {usagePercentage >= 80 && (
                         <div className="mt-4 text-[11px] font-bold text-red-500 tracking-wider uppercase animate-pulse">
-                            ⚠️ Warning: Approaching Rate Limit Threshold
+                            ⚠️ Warning: Approaching Daily Usage Limit
                         </div>
                     )}
                 </div>
 
                 <div className="mb-4 flex items-center gap-2 border-b border-zinc-800 pb-3">
-                    <span className="text-[12px] font-bold tracking-wider uppercase text-zinc-500">Active Nexus Neural Matrix</span>
+                    <span className="text-[12px] font-bold tracking-wider uppercase text-zinc-500">AI Models & Daily Limits</span>
                 </div>
                 
                 <div className="space-y-3 text-[12px]">
                     <div className="grid grid-cols-4 gap-4 text-[10px] text-zinc-500 font-semibold tracking-wider uppercase px-4 py-2">
-                        <div className="col-span-2">Model Designation</div>
-                        <div>RPM (Min)</div>
-                        <div>RPD (Day)</div>
+                        <div className="col-span-2">AI Model</div>
+                        <div>Per Min</div>
+                        <div>Per Day</div>
                     </div>
                     
                     <div className="grid grid-cols-4 gap-4 items-center bg-zinc-900 p-4 border border-zinc-700 shadow-sm transition-all rounded-md">
                         <div className="col-span-2 text-zinc-100 font-bold flex flex-col">
-                            <span>Gemini Live Audio Bridge</span>
-                            <span className="text-[10px] text-zinc-500 font-medium tracking-wider mt-1 uppercase">Core Voice / Audio Bridge</span>
+                            <span>Gemini Live Voice</span>
+                            <span className="text-[10px] text-zinc-500 font-medium tracking-wider mt-1 uppercase">Voice Assistant</span>
                         </div>
                         <div className="text-zinc-300 font-medium">15</div>
                         <div className="text-zinc-300 flex items-center">
@@ -94,7 +94,7 @@ const TelemetryWindow = () => {
                     <div className="grid grid-cols-4 gap-4 items-center bg-zinc-900/50 p-4 border border-zinc-800 hover:bg-zinc-900 transition-all rounded-md cursor-default">
                         <div className="col-span-2 text-zinc-300 flex flex-col">
                             <span className="font-bold">Gemini Embedding 001</span>
-                            <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">MemPalace / Vector Vault</span>
+                            <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">Long-Term Memory</span>
                         </div>
                         <div className="text-zinc-500 font-medium">100</div>
                         <div className="text-zinc-500 font-medium">1,000</div>
@@ -103,7 +103,7 @@ const TelemetryWindow = () => {
                     <div className="grid grid-cols-4 gap-4 items-center bg-zinc-900/50 p-4 border border-zinc-800 hover:bg-zinc-900 transition-all rounded-md cursor-default">
                         <div className="col-span-2 text-zinc-300 flex flex-col">
                             <span className="font-bold">Gemini 2.5 Flash Vision</span>
-                            <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">Vision Agent Fallback Matrix</span>
+                            <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">Camera & Image Understanding</span>
                         </div>
                         <div className="text-zinc-500 font-medium">5</div>
                         <div className="text-zinc-500 font-medium">20</div>
@@ -112,7 +112,7 @@ const TelemetryWindow = () => {
                     <div className="grid grid-cols-4 gap-4 items-center bg-zinc-900/50 p-4 border border-zinc-800 hover:bg-zinc-900 transition-all rounded-md cursor-default">
                         <div className="col-span-2 text-zinc-300 flex flex-col">
                             <span className="font-bold">Gemini 2.5 Flash</span>
-                            <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">Proactive Heartbeat / Subconscious</span>
+                            <span className="text-[10px] text-zinc-600 font-medium tracking-wider mt-1 uppercase">Chat & Daily Briefing</span>
                         </div>
                         <div className="text-zinc-500 font-medium">15</div>
                         <div className="text-zinc-500 font-medium">500</div>

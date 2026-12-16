@@ -45,11 +45,11 @@ const SectorWindow = ({ title, onClose, children }) => {
             <div className="px-6 py-3 bg-zinc-900 border-t border-zinc-800 text-[10px] font-semibold text-zinc-500 flex justify-between tracking-wider uppercase">
                  <span className="flex items-center gap-2">
                     <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse"></div>
-                    Sector Secured
+                    Ready
                  </span>
                  <span className="flex items-center gap-4">
-                    <span className="opacity-70">Encrypted Uplink Active</span>
-                    <span className="text-blue-500 font-bold">{(botName || 'NEXUS').toUpperCase()} CORE // V.{packageInfo.version}</span>
+                    <span className="opacity-70">Local Protection Active</span>
+                    <span className="text-blue-500 font-bold">{(botName || 'NEXUS').toUpperCase()} // V.{packageInfo.version}</span>
                  </span>
             </div>
         </div>

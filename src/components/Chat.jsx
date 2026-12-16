@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Terminal as TerminalIcon, Send, Code, Monitor, Smartphone, Cpu, User, Zap, X, Loader2, Download, Share2, Lock, Crown } from 'lucide-react';
+import { MessageCircle, Send, Code, Monitor, Smartphone, Cpu, User, Zap, X, Loader2, Download, Share2, Lock, Crown } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
 import { sendToBrain } from '../services/nexusBrain';
 import { parseIntent } from '../utils/SemanticParser';
 import { useTranslation } from 'react-i18next';
 
-const STANDBY_FORGE_HTML = `<!DOCTYPE html><html><body style="background-color: #09090b; color: #f4f4f5; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;"><div style="border: 1px solid #27272a; padding: 24px; border-radius: 8px; text-align: center; background: #18181b;"><div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px;">Canvas Standby</div><div style="font-size: 13px; color: #a1a1aa;">Use 'Compile App' or speak to Jarvis to inject render logic.</div></div></body></html>`;
+const STANDBY_FORGE_HTML = `<!DOCTYPE html><html><body style="background-color: #09090b; color: #f4f4f5; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;"><div style="border: 1px solid #27272a; padding: 24px; border-radius: 8px; text-align: center; background: #18181b;"><div style="font-size: 18px; font-weight: bold; letter-spacing: 1px; margin-bottom: 8px;">App Preview Ready</div><div style="font-size: 13px; color: #a1a1aa;">Click 'Build App' or describe an app to Jarvis to see a live preview.</div></div></body></html>`;
 
 const Chat = ({ onClose }) => {
   const { botName, userProfile, dictionary, modelName, geminiKey, playSound, speak, userEmail, appPassword, calendarLink, isLiveConnected, transmitTextToLiveBridge, connectLiveBridge, disconnectLiveBridge, isProUser, switchSettingsTab, openSafeExternal } = useNexus();
@@ -43,8 +43,8 @@ const Chat = ({ onClose }) => {
       try {
           const saved = localStorage.getItem('nexus_master_chat');
           return saved ? JSON.parse(saved) : [
-              { role: 'system', content: `[${botName ? botName.toUpperCase() : 'NEXUS'} UNIFIED COMMS ONLINE] // CIVIC TACTICAL UI` },
-              { role: 'bot', content: `Systems synchronized. Awaiting input, ${adminName}.` }
+              { role: 'system', content: `[${botName ? botName.toUpperCase() : 'NEXUS'} CHAT READY]` },
+              { role: 'bot', content: `Ready to help, ${adminName}.` }
           ];
       } catch {
           return [{ role: 'system', content: 'System Initialized.' }];
@@ -386,13 +386,13 @@ CRITICAL RULES:
       <div className="w-[500px] flex flex-col border-r border-zinc-800 bg-zinc-950 relative z-10">
         <div className="p-4 border-b border-zinc-800 bg-zinc-900/50 flex justify-between items-center">
             <div className="flex items-center gap-3">
-                <TerminalIcon className="text-cyan-400" size={20} />
+                <MessageCircle className="text-cyan-400" size={20} />
                 <div>
-                    <h2 className="text-sm font-black tracking-widest text-cyan-400 uppercase">{t('chat.title', 'UNIFIED COMMS')}</h2>
+                    <h2 className="text-sm font-black tracking-widest text-cyan-400 uppercase">{t('chat.title', 'Chat')}</h2>
                     <div className="flex items-center gap-2 mt-1">
                         <Zap size={10} className={isLiveConnected ? "text-cyan-300 animate-pulse" : "text-cyan-700"} />
                         <span className="text-[9px] tracking-widest uppercase text-cyan-600">
-                            {isLiveConnected ? t('chat.bridge_active', 'LIVE BRIDGE ACTIVE') : t('chat.bridge_offline', 'OFFLINE INTERCEPTOR')}
+                            {isLiveConnected ? t('chat.bridge_active', 'Voice Assistant Active') : t('chat.bridge_offline', 'Offline Mode')}
                         </span>
                     </div>
                 </div>
@@ -409,7 +409,7 @@ CRITICAL RULES:
     : 'bg-zinc-900 text-zinc-500 border-zinc-800 hover:text-zinc-300 hover:border-zinc-700'
                     }`}
                 >
-                    {isLiveConnected ? 'Link: ON' : 'Link: OFF'}
+                    {isLiveConnected ? 'Voice: ON' : 'Voice: OFF'}
                 </button>
                 <button onClick={onClose} className="p-2 text-cyan-500 hover:text-red-400 hover:bg-red-500/10 rounded-md transition-colors">
                     <X size={18} />
@@ -443,7 +443,7 @@ CRITICAL RULES:
                                 onClick={() => triggerAppForge(log.content)}
                                 className="mt-3 flex w-max items-center gap-2 bg-purple-500/10 border border-purple-500/50 hover:bg-purple-500 hover:text-black text-purple-400 px-4 py-2 rounded-md text-[10px] font-bold tracking-widest uppercase transition-all shadow-sm"
                             >
-                                <Zap className="animate-pulse" size={14}/> Beam to App Forge
+                                <Zap className="animate-pulse" size={14}/> Open in App Builder
                             </button>
                         )}
                     </div>
@@ -452,7 +452,7 @@ CRITICAL RULES:
             {isThinking && (
                 <div className="flex items-center gap-2 text-cyan-600 text-[10px] animate-pulse">
                     <Loader2 className="animate-spin" size={12}/>
-                    <span>PROCESSING DIRECTIVE...</span>
+                    <span>Thinking...</span>
                 </div>
             )}
             <div ref={endRef} />
@@ -463,7 +463,7 @@ CRITICAL RULES:
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleTransmit()}
-                placeholder={t('chat.placeholder', 'Enter command or directive...')}
+                placeholder={t('chat.placeholder', 'Type a message or app idea...')}
                 disabled={isThinking}
                 className="w-full bg-zinc-900 border border-zinc-800 px-4 py-3 text-[13px] text-zinc-100 placeholder-zinc-500 rounded-md focus:outline-none focus:border-cyan-500 transition-colors mb-4 shadow-sm"
             />
@@ -475,7 +475,7 @@ CRITICAL RULES:
                     disabled={isThinking || !input.trim()}
                     className="flex-1 bg-blue-500/10 border border-blue-500/50 hover:bg-blue-500 hover:text-black text-blue-500 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
                 >
-                    <Send size={14}/> {t('chat.send', 'Transmit')}
+                    <Send size={14}/> {t('chat.send', 'Send')}
                 </button>
                 <button 
                     onClick={() => {
@@ -485,7 +485,7 @@ CRITICAL RULES:
                     disabled={isThinking || (!input.trim() && isProUser)}
                     className="flex-1 bg-green-500/10 border border-green-500/50 hover:bg-green-500 hover:text-black text-green-500 py-3 rounded-md text-[11px] font-bold tracking-widest uppercase transition-all shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
                 >
-                    <Code size={14}/> {t('chat.compile', 'Compile App')}
+                    <Code size={14}/> {t('chat.compile', 'Build App')}
                 </button>
             </div>
         </div>
@@ -499,9 +499,9 @@ CRITICAL RULES:
                 <div className="bg-zinc-950 border border-amber-500/50 p-8 rounded-2xl shadow-[0_0_40px_rgba(245,158,11,0.15)] max-w-sm w-full text-center relative overflow-hidden">
                     <button onClick={() => setShowProForgePrompt(false)} className="absolute top-4 right-4 text-zinc-500 hover:text-red-400 transition-colors"><X size={20}/></button>
                     <Crown className="text-amber-500 mx-auto mb-4 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]" size={48}/>
-                    <h2 className="text-xl font-bold uppercase tracking-widest text-zinc-100 mb-2">Pro Matrix Required</h2>
+                    <h2 className="text-xl font-bold uppercase tracking-widest text-zinc-100 mb-2">Nexus Pro Required</h2>
                     <p className="text-[12px] text-zinc-400 leading-relaxed mb-6 font-medium">
-                        Live visual rendering, PC/Mobile previews, and instant app packaging are exclusive to the <span className="text-amber-500 font-bold">App Forge</span>.
+                        Live visual rendering, PC/Mobile previews, and instant app export are included in <span className="text-amber-500 font-bold">App Builder</span>.
                     </p>
                     <button 
                         onClick={() => {
@@ -523,9 +523,9 @@ CRITICAL RULES:
                     <Lock className="text-amber-500 relative z-10 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]" size={64}/>
                 </div>
                 <div className="space-y-3 mb-4">
-                    <h2 className="text-3xl font-bold uppercase tracking-widest text-zinc-100">App Forge Locked</h2>
+                    <h2 className="text-3xl font-bold uppercase tracking-widest text-zinc-100">App Builder Locked</h2>
                     <p className="text-zinc-400 font-medium tracking-wide text-[13px] max-w-md mx-auto leading-relaxed">
-                        The visual canvas and instant packaging pipeline require the <span className="text-amber-500 font-bold">Nexus Pro Matrix</span>. You can still generate raw code in the Unified Comms channel.
+                        Live app previews and one-click HTML export require <span className="text-amber-500 font-bold">Nexus Pro</span>. You can still generate raw code for free inside Chat.
                     </p>
                 </div>
                 <button 
@@ -540,7 +540,7 @@ CRITICAL RULES:
                 {/* ⚡ CIVIC CANVAS HEADER */}
                 <div className="h-14 border-b border-zinc-800 bg-zinc-950 flex items-center justify-between px-6">
                       <div className="flex items-center gap-2 text-[10px] text-cyan-600 font-bold uppercase tracking-widest">
-                          <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> {t('chat.app_forge', 'App Forge')}
+                          <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> {t('chat.app_forge', 'App Builder')}
                       </div>
                       
                       <div className="flex items-center gap-4">

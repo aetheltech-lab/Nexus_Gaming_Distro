@@ -253,20 +253,20 @@ Strict JSON format:
           <div className="flex justify-between items-center">
             <div className="flex items-center space-x-2 text-zinc-100">
               <Target size={18} className="text-blue-500" />
-              <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('solver.variables', 'Variables')}</h2>
+              <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('solver.variables', 'Key Factors')}</h2>
             </div>
             <span className="text-[11px] text-zinc-400 uppercase font-medium bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded">
               {safeConstraints.filter(i => i.identified).length} / {safeConstraints.length}
             </span>
           </div>
           <div className="text-sm font-semibold text-zinc-300 leading-snug bg-zinc-900/50 p-3 border border-zinc-800 rounded-md">
-            {String(project?.title || "Untitled Protocol")}
+            {String(project?.title || "Untitled Plan")}
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
           <h3 className="text-[11px] text-zinc-500 font-semibold mb-4 tracking-wider uppercase pb-2 border-b border-zinc-800/50">
-            {t('solver.constraints', 'Constraints & Resources')}
+            {t('solver.constraints', 'Limits & Resources')}
           </h3>
           <ul className="space-y-3">
             {safeConstraints.map((item) => (
@@ -294,10 +294,10 @@ Strict JSON format:
             <div>
               <h1 className="text-2xl font-bold text-white mb-2 flex items-center gap-3 tracking-wide">
                 <Globe className="text-blue-500" size={28} />
-                {t('solver.title', 'Problem Solver (Phi-3 Swarm)')}
+                {t('solver.title', 'Problem Solver')}
               </h1>
               <p className="text-[13px] font-medium text-zinc-400">
-                {t('solver.subtitle', 'Offline tactical reasoning engine driven by local Microsoft Phi-3.')}
+                {t('solver.subtitle', 'Break down complex goals into clear step-by-step action plans.')}
               </p>
             </div>
             <button 
@@ -306,7 +306,7 @@ Strict JSON format:
               className="flex items-center gap-2 bg-zinc-900 border border-zinc-700 hover:bg-zinc-800 px-4 py-2 rounded-md text-zinc-300 transition-colors shadow-sm"
             >
               {isSaving ? <Activity size={16} className="animate-spin" /> : <Save size={16} />}
-              <span className="text-[11px] font-bold uppercase tracking-wider">{t('solver.save', 'Save to Vault')}</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider">{t('solver.save', 'Save Plan')}</span>
             </button>
           </div>
           
@@ -316,7 +316,7 @@ Strict JSON format:
               value={problemInput} 
               onChange={(e) => setProblemInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleProblemAnalysis()}
-              placeholder={t('solver.placeholder', 'Enter parameters or tactical problem...')}
+              placeholder={t('solver.placeholder', 'Describe a problem or goal...')}
               className="flex-1 bg-zinc-900 border border-zinc-800 p-4 rounded-md text-[13px] text-zinc-100 placeholder-zinc-500 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 transition-all shadow-sm"
             />
             <button 
@@ -327,7 +327,7 @@ Strict JSON format:
               className={`bg-blue-600 hover:bg-blue-500 text-white px-8 py-4 rounded-md font-bold uppercase tracking-wider text-[12px] transition-all shadow-sm flex items-center gap-2 ${isAnalyzing ? 'opacity-50 cursor-not-allowed' : ''}`}
             >
               {isAnalyzing ? <Activity size={18} className="animate-spin" /> : <ListTree size={18} />}
-              {isAnalyzing ? t('solver.analyzing', 'Synthesizing...') : t('solver.analyze', 'Analyze')}
+              {isAnalyzing ? t('solver.analyzing', 'Planning...') : t('solver.analyze', 'Create Plan')}
             </button>
           </div>
         </div>
@@ -361,7 +361,7 @@ Strict JSON format:
                       className="ml-4 p-2 bg-blue-600/10 text-blue-400 hover:bg-blue-600 hover:text-white rounded-md transition-colors flex items-center gap-2 border border-blue-500/30 whitespace-nowrap shadow-sm group-hover:opacity-100 opacity-70"
                     >
                       <Zap size={14} className="animate-pulse" />
-                      <span className="text-[10px] font-bold uppercase tracking-wider">Execute</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider">Run Step</span>
                     </button>
                   )}
                 </div>
@@ -376,10 +376,10 @@ Strict JSON format:
         <div className="flex flex-col mb-6 border-b border-zinc-800 pb-5">
           <div className="flex items-center space-x-2 text-zinc-100">
             <MessageSquare size={18} className="text-blue-500" />
-            <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('solver.chat_title', 'Collective Intel Link')}</h2>
+            <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('solver.chat_title', 'Assistant Notes')}</h2>
           </div>
           <p className="text-[11px] font-medium text-zinc-500 mt-2">
-            {isLiveConnected ? "Audio bridge established. Ready for collaboration." : "Swarm Offline Synthesis Ready."}
+            {isLiveConnected ? "Voice Assistant connected. Ready to help." : "Offline Mode ready."}
           </p>
         </div>
         
@@ -392,7 +392,7 @@ Strict JSON format:
                 <div className={`flex items-center space-x-2 mb-1.5 ${isUser ? 'flex-row-reverse space-x-reverse' : ''}`}>
                   {isUser ? <User size={12} className="text-zinc-500" /> : <Cpu size={12} className="text-blue-500" />}
                   <span className="text-[10px] uppercase tracking-wider text-zinc-500 font-bold">
-                    {isUser ? 'Commander' : aiNameDisplay}
+                    {isUser ? 'You' : aiNameDisplay}
                   </span>
                 </div>
                 <div className={`p-3.5 rounded-lg max-w-[90%] text-[13px] leading-relaxed whitespace-pre-wrap shadow-sm ${
@@ -406,7 +406,7 @@ Strict JSON format:
             );
           }) : (
             <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600 text-center mt-10">
-              No recent insights in the log.
+              No notes yet.
             </div>
           )}
           <div ref={messagesEndRef} />

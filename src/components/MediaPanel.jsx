@@ -45,15 +45,15 @@ const MediaPanel = ({ onClose, isPopout = false }) => {
                 <LayoutGrid size={20} className="text-blue-500" />
               </div>
               <div>
-                <h2 className="text-lg font-semibold text-zinc-100 tracking-wide uppercase">{botName} Grid</h2>
-                <div className="text-zinc-500 text-[11px] font-medium tracking-wider uppercase mt-0.5">Application Registry</div>
+                <h2 className="text-lg font-semibold text-zinc-100 tracking-wide uppercase">{botName} Apps</h2>
+                <div className="text-zinc-500 text-[11px] font-medium tracking-wider uppercase mt-0.5">Quick App Launcher</div>
               </div>
             </div>
             
             <div className="flex items-center gap-6">
                <div className="text-right">
                  <span className="text-blue-500 font-bold text-lg">{safeApps.length} </span>
-                 <span className="text-zinc-500 text-[11px] uppercase font-semibold tracking-wider">Registered</span>
+                 <span className="text-zinc-500 text-[11px] uppercase font-semibold tracking-wider">Shortcuts</span>
                </div>
                <button 
                  onClick={handleClose} 
@@ -72,7 +72,7 @@ const MediaPanel = ({ onClose, isPopout = false }) => {
                 className="group relative bg-blue-500/10 border-2 border-blue-500/30 hover:border-blue-500 hover:bg-blue-500/20 p-4 rounded-lg transition-all duration-200 flex flex-col items-center justify-center h-32 shadow-sm"
               >
                   <div className="text-3xl text-blue-500 mb-3 group-hover:scale-110 transition-transform"><i className="fas fa-plus"></i></div>
-                  <div className="text-[11px] text-blue-400 font-bold tracking-wider uppercase">Register Protocol</div>
+                  <div className="text-[11px] text-blue-400 font-bold tracking-wider uppercase">Add Shortcut</div>
               </button>
 
               {safeApps.map((app) => (
@@ -93,8 +93,8 @@ const MediaPanel = ({ onClose, isPopout = false }) => {
           </div>
 
           <div className="px-6 py-3 bg-zinc-900 border-t border-zinc-800 text-[10px] text-zinc-600 font-semibold flex justify-between uppercase tracking-wider">
-            <span>Grid Render Scale: 1.0</span>
-            <span>Uplink Security: Verified</span>
+            <span>Desktop Shortcuts</span>
+            <span>Local Launcher Ready</span>
           </div>
         </div>
       </div>

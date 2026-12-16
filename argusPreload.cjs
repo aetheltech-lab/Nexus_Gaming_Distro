@@ -30,6 +30,7 @@ const ALLOWED_STRATEGY_PRESETS = new Set([
   'APEX_5M_HYBRID',
   'STOCHASTIC_SMC',
   'MARKOV_SMC_VOTING',
+  'DESTROYER_ANGEL_MOTIF',
   'CUSTOM_MANUAL'
 ]);
 
@@ -61,12 +62,89 @@ function sanitizeBroker(rawBroker, fallback = 'ROBOFOREX_MT5') {
   return ALLOWED_BROKERS.has(rawBroker) ? rawBroker : fallback;
 }
 
-function sanitizeSymbol(rawSymbol) {
-  if (typeof rawSymbol !== 'string') return 'BTC/USD';
-  const cleaned = rawSymbol.trim().toUpperCase().slice(0, 32);
+const CANONICAL_PAIR_ALIASES = Object.freeze({
+  XAUUSD: 'XAU/USD',
+  GOLD: 'XAU/USD',
+  PAXGUSD: 'XAU/USD',
+  PAXGUSDT: 'XAU/USD',
+  XAGUSD: 'XAG/USD',
+  SILVER: 'XAG/USD',
+  WTIUSD: 'WTI/USD',
+  XTIUSD: 'WTI/USD',
+  USOIL: 'WTI/USD',
+  USOUSD: 'WTI/USD',
+  WTI: 'WTI/USD',
+  EURUSD: 'EUR/USD',
+  GBPUSD: 'GBP/USD',
+  USDJPY: 'USD/JPY',
+  USDCHF: 'USD/CHF',
+  AUDUSD: 'AUD/USD',
+  NZDUSD: 'NZD/USD',
+  BTCUSD: 'BTC/USD',
+  XBTUSD: 'BTC/USD',
+  BTCUSDT: 'BTC/USD',
+  ETHUSD: 'ETH/USD',
+  ETHUSDT: 'ETH/USD',
+  SOLUSD: 'SOL/USD',
+  SOLUSDT: 'SOL/USD',
+  BNBUSD: 'BNB/USD',
+  BNBUSDT: 'BNB/USD',
+  XRPUSD: 'XRP/USD',
+  XRPUSDT: 'XRP/USD',
+  DOGEUSD: 'DOGE/USD',
+  DOGEUSDT: 'DOGE/USD',
+  AVAXUSD: 'AVAX/USD',
+  AVAXUSDT: 'AVAX/USD',
+  LINKUSD: 'LINK/USD',
+  LINKUSDT: 'LINK/USD',
+  SUIUSD: 'SUI/USD',
+  SUIUSDT: 'SUI/USD',
+  ADAUSD: 'ADA/USD',
+  ADAUSDT: 'ADA/USD',
+  AAVEUSD: 'AAVE/USD',
+  AAVEUSDT: 'AAVE/USD',
+  NEARUSD: 'NEAR/USD',
+  NEARUSDT: 'NEAR/USD',
+  TONUSD: 'TON/USD',
+  TONUSDT: 'TON/USD'
+});
+
+function normalizeArgusSymbol(rawSymbol) {
+  if (typeof rawSymbol !== 'string') return '';
+  let cleaned = rawSymbol
+    .replace(/\([^)]*\)/g, '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 40);
+  if (!cleaned) return '';
+  if (cleaned.includes(':')) {
+    cleaned = cleaned.split(':').pop().trim();
+  }
+  cleaned = cleaned
+    .replace(/(\.CASH|\.PRO|\.ECN|\.RAW|\.STD|-STD|-ECN|\.NYSE|\.NAS|\.US|_I|\.I|\.E|\.M|\.R|\.A|\.S|\.C|[+#])+$/g, '')
+    .trim();
+  if (/^[A-Z0-9]{2,6}[_-][A-Z0-9]{3,4}$/.test(cleaned)) {
+    cleaned = cleaned.replace(/[_-]/, '/');
+  }
+  const compact = cleaned.replace(/[^A-Z0-9]/g, '');
+  if (CANONICAL_PAIR_ALIASES[compact]) {
+    return CANONICAL_PAIR_ALIASES[compact];
+  }
+  if (
+    (compact.endsWith('USD') || compact.endsWith('EUR')) &&
+    compact.length >= 6 &&
+    compact.length <= 7 &&
+    !cleaned.includes('/')
+  ) {
+    cleaned = `${compact.slice(0, -3)}/${compact.slice(-3)}`;
+  }
   return /^[A-Z0-9][A-Z0-9._-]{0,14}(\/[A-Z0-9]{1,10})?$/.test(cleaned)
     ? cleaned
-    : 'BTC/USD';
+    : '';
+}
+
+function sanitizeSymbol(rawSymbol, fallback = 'BTC/USD') {
+  return normalizeArgusSymbol(rawSymbol) || fallback;
 }
 
 function sanitizeAccountMode(rawMode) {
@@ -516,8 +594,25 @@ const argusApi = {
     );
   },
 
-  runStrategyBacktest(options = {}) {
-    const payload = options && typeof options === 'object' ? options : {};
+  runStrategyBacktest(options = {}, extraOptions = {}) {
+    const payload =
+      typeof options === 'string'
+        ? { ...(extraOptions && typeof extraOptions === 'object' ? extraOptions : {}), symbol: options }
+        : options && typeof options === 'object'
+          ? options
+          : {};
+    const rawSymbolInput = payload.symbol ?? payload.instrument ?? payload.asset;
+    const hasExplicitSymbol = typeof rawSymbolInput === 'string' && rawSymbolInput.trim().length > 0;
+    const normalizedSymbol = hasExplicitSymbol
+      ? normalizeArgusSymbol(rawSymbolInput)
+      : 'BTC/USD';
+    if (!normalizedSymbol) {
+      return Promise.resolve({
+        success: false,
+        symbol: String(rawSymbolInput || ''),
+        error: `Invalid backtest symbol: ${String(rawSymbolInput || '')}`
+      });
+    }
     const rawMonths = Number(payload.months);
     const months = Number.isFinite(rawMonths) && rawMonths >= 1
       ? Math.min(12, Math.max(1, Math.round(rawMonths)))
@@ -529,7 +624,7 @@ const argusApi = {
         action: 'RUN_STRATEGY_BACKTEST',
         broker: ALLOWED_BROKERS.has(payload.broker) ? payload.broker : 'ROBOFOREX_MT5',
         accountMode: sanitizeAccountMode(payload.accountMode) || 'PAPER',
-        symbol: sanitizeSymbol(payload.symbol),
+        symbol: normalizedSymbol,
         months,
         reinvestMode: sanitizeReinvestMode(payload.reinvestMode),
         fixedLotSize: sanitizeFixedLotSize(payload.fixedLotSize ?? cleanPine?.manualLotSize ?? 0.10),

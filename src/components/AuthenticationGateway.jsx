@@ -50,8 +50,8 @@ const AuthenticationGateway = () => {
                     <div className="w-16 h-16 rounded-full bg-cyan-500/10 border border-cyan-400/30 flex items-center justify-center mb-5 shadow-[0_0_30px_rgba(6,182,212,0.2),inset_0_2px_10px_rgba(255,255,255,0.1)] backdrop-blur-md">
                         <Shield className="text-cyan-300 drop-shadow-[0_0_8px_rgba(6,182,212,0.8)]" size={32} />
                     </div>
-                    <h1 className="text-3xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-white/60 tracking-[0.2em] uppercase drop-shadow-sm">Nexus OS</h1>
-                    <p className="text-[10px] text-cyan-400/80 font-bold uppercase tracking-[0.3em] mt-2">Encrypted Access Terminal</p>
+                    <h1 className="text-3xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-white/60 tracking-[0.2em] uppercase drop-shadow-sm">Nexus AI</h1>
+                    <p className="text-[10px] text-cyan-400/80 font-bold uppercase tracking-[0.3em] mt-2">Secure Sign-In</p>
                 </div>
 
                 {error && (
@@ -63,7 +63,7 @@ const AuthenticationGateway = () => {
 
                 <form onSubmit={handleAuthenticate} className="space-y-6">
                     <div>
-                        <label className="block text-[10px] font-bold text-white/50 uppercase tracking-widest mb-2 ml-1">Operator Email</label>
+                        <label className="block text-[10px] font-bold text-white/50 uppercase tracking-widest mb-2 ml-1">Email Address</label>
                         <div className="relative group">
                             <Mail className="absolute left-4 top-1/2 -translate-y-1/2 text-white/30 group-focus-within:text-cyan-400 transition-colors" size={18} />
                             <input 
@@ -98,10 +98,10 @@ const AuthenticationGateway = () => {
                             disabled={loading}
                             className="w-full bg-gradient-to-r from-cyan-600/80 to-cyan-500/80 hover:from-cyan-500 hover:to-cyan-400 text-white border border-cyan-300/30 py-3.5 rounded-xl text-[12px] font-black uppercase tracking-widest transition-all shadow-[0_0_20px_rgba(6,182,212,0.3),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-md flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                            {loading ? <span className="animate-pulse">Authenticating...</span> : (
+                            {loading ? <span className="animate-pulse">Signing In...</span> : (
                                 <>
                                     {isLogin ? <Lock size={16} /> : <Zap size={16} />}
-                                    {isLogin ? 'Initiate Uplink' : 'Register Operator'}
+                                    {isLogin ? 'Sign In' : 'Create Account'}
                                 </>
                             )}
                         </button>
@@ -119,7 +119,7 @@ const AuthenticationGateway = () => {
                             {isLogin ? (
                                 <><UserPlus size={16} /> Create Account</>
                             ) : (
-                                <><LogIn size={16} /> Back to Login</>
+                                <><LogIn size={16} /> Back to Sign In</>
                             )}
                         </button>
                     </div>

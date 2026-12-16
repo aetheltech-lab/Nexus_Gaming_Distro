@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Target, Code, Terminal, ExternalLink, Copy, CheckCircle2, ShieldAlert, Send, Radar, MessageSquare, Trash2, Box, FileText, Lock } from 'lucide-react';
+import { X, Target, Code, Activity, ExternalLink, Copy, CheckCircle2, ShieldAlert, Send, Radar, MessageSquare, Trash2, Box, FileText, Lock } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
 
 const BountyHunterModule = ({ onClose }) => {
@@ -162,10 +162,10 @@ const BountyHunterModule = ({ onClose }) => {
                     <Lock size={64} className="text-amber-500 relative z-10 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]" />
                 </div>
                 <div className="text-center space-y-3">
-                    <h2 className="text-3xl font-bold uppercase tracking-widest text-zinc-100">Restricted Sector</h2>
+                    <h2 className="text-3xl font-bold uppercase tracking-widest text-zinc-100">Nexus Pro Required</h2>
                     <p className="text-zinc-400 font-medium tracking-wide text-sm max-w-md mx-auto leading-relaxed">
-                        The Hunter Bounty Matrix requires an active <span className="text-amber-500 font-bold">Nexus Pro</span> uplink. 
-                        Please upgrade your clearance level to deploy the autonomous Swarm.
+                        Bounty Hunter requires an active <span className="text-amber-500 font-bold">Nexus Pro</span> subscription. 
+                        Upgrade in Settings to scan open-source bounties and draft solutions automatically.
                     </p>
                 </div>
                 {/* ⚡ Routed Button */}
@@ -185,10 +185,10 @@ const BountyHunterModule = ({ onClose }) => {
                     <div>
                       <h1 className="text-3xl font-bold text-white mb-2 flex items-center gap-3 tracking-wide">
                         <Target className="text-cyan-500" size={32} />
-                        Bounty Hunter Matrix
+                        Bounty Hunter
                       </h1>
                       <p className="text-[14px] font-medium text-zinc-400">
-                        Hybrid Architecture: Local Swarm OSINT + Gemini Production Code Generator
+                        Discover open coding bounties and draft ready-to-review solutions with Gemini
                       </p>
                     </div>
                     
@@ -198,18 +198,18 @@ const BountyHunterModule = ({ onClose }) => {
                           onChange={(e) => setNetworkFilter(e.target.value)}
                           className="bg-zinc-900 border border-zinc-800 text-zinc-300 text-[11px] font-bold uppercase tracking-wider px-3 py-2 rounded-md outline-none focus:border-cyan-500 transition-colors"
                       >
-                          <option value="ALL">Omni-Net (All Targets)</option>
+                          <option value="ALL">All Platforms</option>
                           <option value="GITHUB">GitHub Bounties</option>
                           <option value="UPWORK">Freelance Contracts</option>
                           <option value="WEB3">Web3 & Crypto (DeFi)</option>
-                          <option value="SAAS">Micro-SaaS Forge</option>
-                          <option value="BUG_BOUNTY">Zero-Day / Bug Bounties</option>
+                          <option value="SAAS">Micro-SaaS Ideas</option>
+                          <option value="BUG_BOUNTY">Bug Bounties</option>
                       </select>
 
                       <button 
-                        onClick={() => { setBounties([]); setTerminalLogs(prev => [...prev, "[SYSTEM] Visual matrix purged. Ready for fresh deployment."]); }}
+                        onClick={() => { setBounties([]); setTerminalLogs(prev => [...prev, "[SYSTEM] Bounty list cleared."]); }}
                         className="flex items-center gap-2 px-3 py-2 bg-zinc-900 hover:bg-red-900/50 border border-zinc-800 hover:border-red-500/50 text-zinc-400 hover:text-red-400 font-bold uppercase tracking-wider text-[11px] rounded-md transition-all"
-                        title="Clear Matrix"
+                        title="Clear List"
                       >
                         <Trash2 size={16} />
                       </button>
@@ -220,13 +220,13 @@ const BountyHunterModule = ({ onClose }) => {
                         className="flex items-center gap-2 px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:bg-cyan-900 disabled:text-cyan-700 text-white font-bold uppercase tracking-wider text-[11px] rounded-md transition-all shadow-[0_0_10px_rgba(6,182,212,0.2)]"
                       >
                         <Radar size={16} className={isScanning ? "animate-spin" : ""} />
-                        {isScanning ? "Scanning Matrix..." : "Deploy Swarm Scan"}
+                        {isScanning ? "Searching..." : "Find Bounties"}
                       </button>
                       
                       <div className="flex items-center gap-3 px-4 py-2 bg-zinc-900 border border-zinc-800 rounded-md">
-                        <Terminal size={16} className={isScanning ? "text-cyan-500 animate-pulse" : "text-zinc-500"} />
+                        <Activity size={16} className={isScanning ? "text-cyan-500 animate-pulse" : "text-zinc-500"} />
                         <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-300">
-                          {isScanning ? "Active" : "Standby"}
+                          {isScanning ? "Active" : "Ready"}
                         </span>
                       </div>
                     </div>
@@ -275,7 +275,7 @@ const BountyHunterModule = ({ onClose }) => {
                               className="flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-wider text-blue-400 hover:text-white transition-colors"
                             >
                               {copiedId === bounty.id ? <CheckCircle2 size={12} className="text-green-500" /> : <Copy size={12} />}
-                              {copiedId === bounty.id ? 'Copied to Clipboard' : 'Copy Payload'}
+                              {copiedId === bounty.id ? 'Copied to Clipboard' : 'Copy Code'}
                             </button>
 
                             <button 
@@ -303,7 +303,7 @@ const BountyHunterModule = ({ onClose }) => {
                             <div className="mx-4 mb-4 mt-2 bg-zinc-950 border border-purple-500/30 rounded-md p-4 animate-in fade-in slide-in-from-top-2">
                                 <div className="flex items-center gap-2 mb-3 text-purple-400">
                                     <MessageSquare size={14} />
-                                    <span className="text-[11px] uppercase font-bold tracking-wider">Maintainer Comms Protocol</span>
+                                    <span className="text-[11px] uppercase font-bold tracking-wider">Reply Helper</span>
                                 </div>
                                 <textarea 
                                     value={commsInput}
@@ -337,7 +337,7 @@ const BountyHunterModule = ({ onClose }) => {
 
                       <div className="mt-4 flex items-center gap-2 text-zinc-500 bg-black/20 p-3 rounded border border-zinc-800/50">
                          <ShieldAlert size={14} className="text-yellow-500/70" />
-                         <span className="text-[11px] uppercase tracking-wider">Human Actuator Required: Review code before submitting to target platform.</span>
+                         <span className="text-[11px] uppercase tracking-wider">Manual Review Required: Always test and verify code before submitting to any platform.</span>
                       </div>
                     </div>
                   ))}

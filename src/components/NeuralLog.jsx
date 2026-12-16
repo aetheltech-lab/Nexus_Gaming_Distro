@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Cpu, User, Terminal } from 'lucide-react';
+import { Cpu, User, MessageCircle } from 'lucide-react';
 
 const NeuralLog = ({ logs, isVisible }) => {
     const scrollRef = useRef(null);
@@ -28,12 +28,12 @@ const NeuralLog = ({ logs, isVisible }) => {
                         {/* HEADER: Updated for Nexus */}
                         <div className="px-4 py-3 bg-cyan-950/30 border-b border-cyan-500/20 flex items-center justify-between">
                             <div className="flex items-center gap-2">
-                                <Terminal size={16} className="text-cyan-400" />
-                                <span className="text-xs font-bold tracking-[0.2em] text-cyan-200 uppercase">Nexus_Registry</span>
+                                <MessageCircle size={16} className="text-cyan-400" />
+                                <span className="text-xs font-bold tracking-[0.2em] text-cyan-200 uppercase">Chat Log</span>
                             </div>
                             <div className="flex items-center gap-1">
                                 <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse"></div>
-                                <span className="text-[10px] text-cyan-600 font-mono uppercase">Uplink_Live</span>
+                                <span className="text-[10px] text-cyan-600 font-mono uppercase">Connected</span>
                             </div>
                         </div>
 
@@ -44,7 +44,7 @@ const NeuralLog = ({ logs, isVisible }) => {
                         >
                             {logs.length === 0 && (
                                 <div className="text-cyan-800 text-center mt-20 italic text-xs tracking-widest uppercase">
-                                    Waiting_For_Input...
+                                    Ready for Messages...
                                 </div>
                             )}
 

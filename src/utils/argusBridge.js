@@ -29,6 +29,7 @@ const ALLOWED_STRATEGY_PRESETS = new Set([
   'APEX_5M_HYBRID',
   'STOCHASTIC_SMC',
   'MARKOV_SMC_VOTING',
+  'DESTROYER_ANGEL_MOTIF',
   'CUSTOM_MANUAL'
 ]);
 
@@ -60,12 +61,89 @@ function sanitizeBroker(rawBroker, fallback = 'ROBOFOREX_MT5') {
   return ALLOWED_BROKERS.has(rawBroker) ? rawBroker : fallback;
 }
 
-function sanitizeSymbol(rawSymbol) {
-  if (typeof rawSymbol !== 'string') return 'BTC/USD';
-  const cleaned = rawSymbol.trim().toUpperCase().slice(0, 32);
+const CANONICAL_PAIR_ALIASES = Object.freeze({
+  XAUUSD: 'XAU/USD',
+  GOLD: 'XAU/USD',
+  PAXGUSD: 'XAU/USD',
+  PAXGUSDT: 'XAU/USD',
+  XAGUSD: 'XAG/USD',
+  SILVER: 'XAG/USD',
+  WTIUSD: 'WTI/USD',
+  XTIUSD: 'WTI/USD',
+  USOIL: 'WTI/USD',
+  USOUSD: 'WTI/USD',
+  WTI: 'WTI/USD',
+  EURUSD: 'EUR/USD',
+  GBPUSD: 'GBP/USD',
+  USDJPY: 'USD/JPY',
+  USDCHF: 'USD/CHF',
+  AUDUSD: 'AUD/USD',
+  NZDUSD: 'NZD/USD',
+  BTCUSD: 'BTC/USD',
+  XBTUSD: 'BTC/USD',
+  BTCUSDT: 'BTC/USD',
+  ETHUSD: 'ETH/USD',
+  ETHUSDT: 'ETH/USD',
+  SOLUSD: 'SOL/USD',
+  SOLUSDT: 'SOL/USD',
+  BNBUSD: 'BNB/USD',
+  BNBUSDT: 'BNB/USD',
+  XRPUSD: 'XRP/USD',
+  XRPUSDT: 'XRP/USD',
+  DOGEUSD: 'DOGE/USD',
+  DOGEUSDT: 'DOGE/USD',
+  AVAXUSD: 'AVAX/USD',
+  AVAXUSDT: 'AVAX/USD',
+  LINKUSD: 'LINK/USD',
+  LINKUSDT: 'LINK/USD',
+  SUIUSD: 'SUI/USD',
+  SUIUSDT: 'SUI/USD',
+  ADAUSD: 'ADA/USD',
+  ADAUSDT: 'ADA/USD',
+  AAVEUSD: 'AAVE/USD',
+  AAVEUSDT: 'AAVE/USD',
+  NEARUSD: 'NEAR/USD',
+  NEARUSDT: 'NEAR/USD',
+  TONUSD: 'TON/USD',
+  TONUSDT: 'TON/USD'
+});
+
+export function normalizeArgusSymbol(rawSymbol) {
+  if (typeof rawSymbol !== 'string') return '';
+  let cleaned = rawSymbol
+    .replace(/\([^)]*\)/g, '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 40);
+  if (!cleaned) return '';
+  if (cleaned.includes(':')) {
+    cleaned = cleaned.split(':').pop().trim();
+  }
+  cleaned = cleaned
+    .replace(/(\.CASH|\.PRO|\.ECN|\.RAW|\.STD|-STD|-ECN|\.NYSE|\.NAS|\.US|_I|\.I|\.E|\.M|\.R|\.A|\.S|\.C|[+#])+$/g, '')
+    .trim();
+  if (/^[A-Z0-9]{2,6}[_-][A-Z0-9]{3,4}$/.test(cleaned)) {
+    cleaned = cleaned.replace(/[_-]/, '/');
+  }
+  const compact = cleaned.replace(/[^A-Z0-9]/g, '');
+  if (CANONICAL_PAIR_ALIASES[compact]) {
+    return CANONICAL_PAIR_ALIASES[compact];
+  }
+  if (
+    (compact.endsWith('USD') || compact.endsWith('EUR')) &&
+    compact.length >= 6 &&
+    compact.length <= 7 &&
+    !cleaned.includes('/')
+  ) {
+    cleaned = `${compact.slice(0, -3)}/${compact.slice(-3)}`;
+  }
   return /^[A-Z0-9][A-Z0-9._-]{0,14}(\/[A-Z0-9]{1,10})?$/.test(cleaned)
     ? cleaned
-    : 'BTC/USD';
+    : '';
+}
+
+function sanitizeSymbol(rawSymbol, fallback = 'BTC/USD') {
+  return normalizeArgusSymbol(rawSymbol) || fallback;
 }
 
 function sanitizeAccountMode(rawMode) {
@@ -180,6 +258,169 @@ export function sanitizePineConfig(rawPine) {
     chopFilter: rawPine.chopFilter !== false,
     assetFilterMode: rawPine.assetFilterMode === 'CUSTOM' ? 'CUSTOM' : 'ALL',
     allowedAssets
+  };
+}
+
+const RECOGNIZED_STRATEGY_JSON_KEYS = new Set([
+  'strategyPreset',
+  'tradeDirection',
+  'sizingMode',
+  'fixedRiskCurrency',
+  'emaFast',
+  'emaSlow',
+  'rsiLength',
+  'rsiBuyMax',
+  'rsiSellMin',
+  'stopLossPct',
+  'takeProfitPct',
+  'minConviction',
+  'trailingEnabled',
+  'trailingActivationR',
+  'trailingDistancePct',
+  'manualLotSize',
+  'riskPctPerTrade',
+  'chopFilter',
+  'assetFilterMode',
+  'allowedAssets'
+]);
+
+export function serializeStrategyConfigJson(rawPine = {}) {
+  const sanitized = sanitizePineConfig({
+    enabled: true,
+    ...(rawPine && typeof rawPine === 'object' ? rawPine : {})
+  });
+  return JSON.stringify(
+    {
+      schema: 'ARGUS_STRATEGY_CONFIG_V1',
+      exportedAt: new Date().toISOString(),
+      config: sanitized
+    },
+    null,
+    2
+  );
+}
+
+export function parseStrategyConfigJson(rawJsonText, baseConfig = {}, fallbackAssets = []) {
+  if (typeof rawJsonText !== 'string' || !rawJsonText.trim()) {
+    return {
+      ok: false,
+      error: 'Clipboard is empty. Copy a valid ARGUS Strategy Config JSON object first or paste it below.'
+    };
+  }
+  const trimmed = rawJsonText.trim();
+  if (trimmed.length > 65536) {
+    return {
+      ok: false,
+      error: 'Pasted Strategy Config exceeds the 64 KB safety limit.'
+    };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return {
+      ok: false,
+      error: 'Invalid JSON syntax. Paste a valid ARGUS Strategy Config JSON object (arbitrary Pine Script or executable code is blocked).'
+    };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      error: 'Invalid format: Strategy Config must be a JSON object.'
+    };
+  }
+
+  const candidate =
+    parsed.config && typeof parsed.config === 'object' && !Array.isArray(parsed.config)
+      ? parsed.config
+      : parsed;
+
+  const providedKeys = Object.keys(candidate).filter((k) => RECOGNIZED_STRATEGY_JSON_KEYS.has(k));
+  if (providedKeys.length === 0) {
+    return {
+      ok: false,
+      error: 'Unrecognized JSON: No valid ARGUS Strategy Studio fields were found.'
+    };
+  }
+
+  const safeBase = baseConfig && typeof baseConfig === 'object' ? baseConfig : {};
+  const mergedInput = {
+    ...safeBase,
+    ...candidate,
+    enabled: true
+  };
+  const sanitized = sanitizePineConfig(mergedInput);
+  if (!sanitized) {
+    return {
+      ok: false,
+      error: 'Unable to validate Strategy Config fields.'
+    };
+  }
+
+  const adjustments = [];
+  if (
+    candidate.strategyPreset !== undefined &&
+    candidate.strategyPreset !== sanitized.strategyPreset
+  ) {
+    adjustments.push(`strategyPreset→${sanitized.strategyPreset}`);
+  } else if (sanitized.strategyPreset === 'STOCHASTIC_SMC') {
+    sanitized.strategyPreset = 'MARKOV_SMC_VOTING';
+    adjustments.push('STOCHASTIC_SMC→MARKOV_SMC_VOTING');
+  }
+  if (
+    candidate.tradeDirection !== undefined &&
+    candidate.tradeDirection !== sanitized.tradeDirection
+  ) {
+    adjustments.push(`tradeDirection→${sanitized.tradeDirection}`);
+  }
+  if (candidate.sizingMode !== undefined && candidate.sizingMode !== sanitized.sizingMode) {
+    adjustments.push(`sizingMode→${sanitized.sizingMode}`);
+  }
+
+  const numericChecks = [
+    'fixedRiskCurrency',
+    'emaFast',
+    'emaSlow',
+    'rsiLength',
+    'rsiBuyMax',
+    'rsiSellMin',
+    'stopLossPct',
+    'takeProfitPct',
+    'minConviction',
+    'trailingActivationR',
+    'trailingDistancePct',
+    'manualLotSize',
+    'riskPctPerTrade'
+  ];
+  for (const field of numericChecks) {
+    if (candidate[field] === undefined) continue;
+    const rawNum = Number(candidate[field]);
+    if (!Number.isFinite(rawNum) || Math.abs(rawNum - Number(sanitized[field])) > 1e-6) {
+      adjustments.push(`${field}→${sanitized[field]}`);
+    }
+  }
+
+  const defaultBasket = Array.isArray(fallbackAssets) ? fallbackAssets : [];
+  const nextAllowed =
+    sanitized.assetFilterMode === 'ALL'
+      ? defaultBasket.length > 0
+        ? [...defaultBasket]
+        : sanitized.allowedAssets
+      : sanitized.allowedAssets.length > 0
+        ? sanitized.allowedAssets
+        : defaultBasket.length > 0
+          ? [...defaultBasket]
+          : [];
+
+  return {
+    ok: true,
+    config: {
+      ...sanitized,
+      allowedAssets: nextAllowed
+    },
+    adjustments
   };
 }
 
@@ -620,8 +861,25 @@ export function createArgusRendererBridge(ipcRenderer) {
       );
     },
 
-    runStrategyBacktest(options = {}) {
-      const payload = options && typeof options === 'object' ? options : {};
+    runStrategyBacktest(options = {}, extraOptions = {}) {
+      const payload =
+        typeof options === 'string'
+          ? { ...(extraOptions && typeof extraOptions === 'object' ? extraOptions : {}), symbol: options }
+          : options && typeof options === 'object'
+            ? options
+            : {};
+      const rawSymbolInput = payload.symbol ?? payload.instrument ?? payload.asset;
+      const hasExplicitSymbol = typeof rawSymbolInput === 'string' && rawSymbolInput.trim().length > 0;
+      const normalizedSymbol = hasExplicitSymbol
+        ? normalizeArgusSymbol(rawSymbolInput)
+        : 'BTC/USD';
+      if (!normalizedSymbol) {
+        return Promise.resolve({
+          success: false,
+          symbol: String(rawSymbolInput || ''),
+          error: `Invalid backtest symbol: ${String(rawSymbolInput || '')}`
+        });
+      }
       const rawMonths = Number(payload.months);
       const months = Number.isFinite(rawMonths) && rawMonths >= 1
         ? Math.min(12, Math.max(1, Math.round(rawMonths)))
@@ -633,7 +891,7 @@ export function createArgusRendererBridge(ipcRenderer) {
           action: 'RUN_STRATEGY_BACKTEST',
           broker: ALLOWED_BROKERS.has(payload.broker) ? payload.broker : 'ROBOFOREX_MT5',
           accountMode: sanitizeAccountMode(payload.accountMode) || 'PAPER',
-          symbol: sanitizeSymbol(payload.symbol),
+          symbol: normalizedSymbol,
           months,
           reinvestMode: sanitizeReinvestMode(payload.reinvestMode),
           fixedLotSize: sanitizeFixedLotSize(payload.fixedLotSize ?? cleanPine?.manualLotSize ?? 0.10),

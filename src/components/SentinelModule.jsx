@@ -37,9 +37,9 @@ const SentinelModule = () => {
             <div className="flex flex-col items-end">
                 <div className="flex items-center gap-2 mb-1.5">
                     <Activity size={16} className="text-blue-500 animate-pulse" />
-                    <span className="text-[12px] font-bold tracking-wider uppercase text-zinc-300">System Pulse</span>
+                    <span className="text-[12px] font-bold tracking-wider uppercase text-zinc-300">System Health</span>
                 </div>
-                <div className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider">Real-Time Telemetry Active</div>
+                <div className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider">Live Hardware Monitor</div>
             </div>
         </div>
 
@@ -55,7 +55,7 @@ const SentinelModule = () => {
                         <Cpu size={24} className="text-zinc-500 group-hover:text-zinc-400 transition-colors" />
                         <div className={`text-3xl font-bold tracking-tight ${getStatusColor(telemetry.cpu)}`}>{telemetry.cpu}%</div>
                     </div>
-                    <div className="text-[11px] font-bold text-zinc-400 mb-3 tracking-widest uppercase">Processor Load</div>
+                    <div className="text-[11px] font-bold text-zinc-400 mb-3 tracking-widest uppercase">CPU Usage</div>
                     <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                         <div className={`h-full transition-all duration-1000 ${getBarColor(telemetry.cpu)}`} style={{ width: `${telemetry.cpu}%` }}></div>
                     </div>
@@ -67,7 +67,7 @@ const SentinelModule = () => {
                         <Server size={24} className="text-zinc-500 group-hover:text-zinc-400 transition-colors" />
                         <div className={`text-3xl font-bold tracking-tight ${getStatusColor(telemetry.ramUsage)}`}>{telemetry.ramUsage}%</div>
                     </div>
-                    <div className="text-[11px] font-bold text-zinc-400 mb-3 tracking-widest uppercase">Memory Allocation</div>
+                    <div className="text-[11px] font-bold text-zinc-400 mb-3 tracking-widest uppercase">Memory Usage</div>
                     <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                         <div className={`h-full transition-all duration-1000 ${getBarColor(telemetry.ramUsage)}`} style={{ width: `${telemetry.ramUsage}%` }}></div>
                     </div>
@@ -81,7 +81,7 @@ const SentinelModule = () => {
                             {desktopStats?.gpu?.usage || 0}%
                         </div>
                     </div>
-                    <div className="text-[11px] font-bold text-zinc-400 mb-3 tracking-widest uppercase">Graphics Core Load</div>
+                    <div className="text-[11px] font-bold text-zinc-400 mb-3 tracking-widest uppercase">GPU Usage</div>
                     <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                         <div className="h-full bg-blue-600 transition-all duration-1000" style={{ width: `${desktopStats?.gpu?.usage || 0}%` }}></div>
                     </div>
@@ -112,7 +112,7 @@ const SentinelModule = () => {
                         <div className="p-1.5 bg-blue-500/10 rounded">
                             <Zap size={18} className="text-blue-500" />
                         </div>
-                        <span className="font-bold tracking-widest uppercase text-zinc-200 text-[12px]">Power Registry</span>
+                        <span className="font-bold tracking-widest uppercase text-zinc-200 text-[12px]">Battery Status</span>
                     </div>
                     <div className="flex items-center justify-between mb-3">
                         <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">Current Battery</span>
@@ -136,7 +136,7 @@ const SentinelModule = () => {
                 <div className="bg-zinc-900/30 border border-zinc-800 p-5 rounded-lg">
                     <div className="flex items-center gap-3 border-b border-zinc-800 pb-3 mb-4">
                         <Gauge size={16} className="text-zinc-500" />
-                        <span className="font-bold tracking-widest text-[11px] text-zinc-400 uppercase">Terminal Info</span>
+                        <span className="font-bold tracking-widest text-[11px] text-zinc-400 uppercase">System Info</span>
                     </div>
                     <div className="space-y-4">
                         <div className="flex justify-between text-[11px] font-semibold tracking-wider">
@@ -148,7 +148,7 @@ const SentinelModule = () => {
                             <span className="text-zinc-300 uppercase">{telemetry.os}</span>
                         </div>
                         <div className="flex justify-between text-[11px] font-semibold tracking-wider">
-                            <span className="text-zinc-600 uppercase">Uplink:</span>
+                            <span className="text-zinc-600 uppercase">Network:</span>
                             <span className="text-green-500 uppercase">{telemetry.networkType}</span>
                         </div>
                     </div>

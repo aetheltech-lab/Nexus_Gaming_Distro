@@ -3069,6 +3069,475 @@ Format required: [{"type": "AID|GIG|BOUNTY", "title": "Actionable Task Name", "r
     }
 });
 
+// ============================================================================
+// ⚡ OPT-IN DAILY BRIEFING & ARGUS MACRO RADAR (LOCAL HUD + TOPIC PICKER)
+// ============================================================================
+function getArgusRuntimeDataDir() {
+    return argusMain.getArgusDataDir();
+}
+
+const DAILY_BRIEFING_TOPIC_IDS = [
+    'WORLD_SECURITY',
+    'GREECE',
+    'CYBERSECURITY_CISA',
+    'AI_TECH',
+    'MARKETS_ARGUS',
+    'ATHENS_WEATHER'
+];
+
+const DAILY_BRIEFING_TOPIC_SET = new Set(DAILY_BRIEFING_TOPIC_IDS);
+
+function sanitizeDailyBriefingTopics(rawTopics) {
+    if (!Array.isArray(rawTopics)) return [...DAILY_BRIEFING_TOPIC_IDS];
+    const filtered = Array.from(
+        new Set(
+            rawTopics
+                .map(t => String(t || '').trim().toUpperCase())
+                .filter(t => DAILY_BRIEFING_TOPIC_SET.has(t))
+        )
+    );
+    return filtered.length > 0 ? filtered : [...DAILY_BRIEFING_TOPIC_IDS];
+}
+
+function getDailyBriefingStatePath() {
+    const dir = app.getPath('userData');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    return path.join(dir, 'daily_briefing_state.json');
+}
+
+function readDailyBriefingState() {
+    const defaults = {
+        enabled: false, // Strictly opt-in: OFF by default until enabled by user
+        topics: [...DAILY_BRIEFING_TOPIC_IDS],
+        unread: false,
+        unreadCount: 0,
+        lastGeneratedAt: null,
+        lastReadAt: null,
+        lastScheduledDate: '',
+        latestBriefing: null
+    };
+    const stateFile = getDailyBriefingStatePath();
+    try {
+        if (fs.existsSync(stateFile)) {
+            const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+            if (raw && typeof raw === 'object') {
+                return {
+                    ...defaults,
+                    enabled: Boolean(raw.enabled),
+                    topics: sanitizeDailyBriefingTopics(raw.topics),
+                    unread: Boolean(raw.unread),
+                    unreadCount: Math.max(0, Math.round(Number(raw.unreadCount) || 0)),
+                    lastGeneratedAt: raw.lastGeneratedAt || null,
+                    lastReadAt: raw.lastReadAt || null,
+                    lastScheduledDate: String(raw.lastScheduledDate || ''),
+                    latestBriefing: raw.latestBriefing && typeof raw.latestBriefing === 'object'
+                        ? raw.latestBriefing
+                        : null
+                };
+            }
+        }
+    } catch (err) {
+        console.warn('[JARVIS_BRIEFING] Failed reading state:', err.message);
+    }
+    return defaults;
+}
+
+function writeDailyBriefingState(nextState) {
+    const current = readDailyBriefingState();
+    const merged = {
+        ...current,
+        ...(nextState && typeof nextState === 'object' ? nextState : {})
+    };
+    merged.enabled = Boolean(merged.enabled);
+    merged.topics = sanitizeDailyBriefingTopics(merged.topics);
+    merged.unread = Boolean(merged.unread);
+    merged.unreadCount = merged.unread
+        ? Math.max(1, Math.round(Number(merged.unreadCount) || 1))
+        : 0;
+    const stateFile = getDailyBriefingStatePath();
+    fs.writeFileSync(stateFile, JSON.stringify(merged, null, 2), 'utf8');
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('daily-briefing-updated', merged);
+    }
+    return merged;
+}
+
+async function fetchRssTopTitles(url, maxItems = 3) {
+    try {
+        const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+        if (!res.ok) return [];
+        const xml = await res.text();
+        const blocks = xml.split(/<item>|<entry>/i).slice(1, maxItems + 1);
+        return blocks.map(b => {
+            const m = b.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+            return m ? m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1').replace(/<[^>]*>?/gm, '').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim() : '';
+        }).filter(Boolean);
+    } catch {
+        return [];
+    }
+}
+
+function buildDeterministicBriefingFallback({
+    dateFormatted,
+    selectedSet,
+    worldNews,
+    greeceNews,
+    greeceTechShipping,
+    cisaKevSummary,
+    cyberNews,
+    aiTechNews,
+    marketNews,
+    oilCryptoNews,
+    weatherSummary
+}) {
+    const lines = [`Daily Briefing — ${dateFormatted}`];
+    const hasNewsSection =
+        selectedSet.has('WORLD_SECURITY') ||
+        selectedSet.has('GREECE') ||
+        selectedSet.has('CYBERSECURITY_CISA') ||
+        selectedSet.has('AI_TECH');
+    if (hasNewsSection) {
+        lines.push('', '📰 News & Intelligence');
+        if (selectedSet.has('WORLD_SECURITY')) {
+            lines.push(`- 🌍 World / Security: ${(worldNews.slice(0, 2).join(' • ')) || 'No critical geopolitical alerts in current feed.'}`);
+        }
+        if (selectedSet.has('GREECE')) {
+            const grCombined = [...greeceNews.slice(0, 2), ...greeceTechShipping.slice(0, 1)].filter(Boolean);
+            lines.push(`- 🇬🇷 Greece: ${grCombined.join(' • ') || 'Standard domestic & maritime activity.'}`);
+        }
+        if (selectedSet.has('CYBERSECURITY_CISA')) {
+            const cyberCombined = [cisaKevSummary, ...(cyberNews.slice(0, 2))].filter(Boolean);
+            lines.push(`- 🛡️ Cybersecurity / CISA: ${cyberCombined.join(' • ') || 'No new CISA KEV vulnerabilities flagged.'}`);
+        }
+        if (selectedSet.has('AI_TECH')) {
+            lines.push(`- 🤖 AI / Tech: ${(aiTechNews.slice(0, 2).join(' • ')) || 'Standard semiconductor & AI model releases.'}`);
+        }
+    }
+    if (selectedSet.has('MARKETS_ARGUS')) {
+        lines.push(
+            '',
+            '📈 Markets — ARGUS Macro Focus',
+            `- 📉 Global Markets: ${(marketNews.slice(0, 2).join(' • ')) || 'Awaiting macro catalyst confirmation.'}`,
+            `- 🛢️ Commodities & Crypto: ${(oilCryptoNews.slice(0, 2).join(' • ')) || 'Monitoring Oil, Gold (XAU/USD), and BTC liquidity.'}`,
+            '- 🎯 ARGUS Regime: HIGH VOLATILITY · CONFIRMATION REQUIRED (news is context only; ARGUS requires technical structure + risk gates).'
+        );
+    }
+    if (selectedSet.has('ATHENS_WEATHER')) {
+        lines.push('', '🌦️ Weather — Athens', `- ${weatherSummary}`);
+    }
+    return {
+        briefingText: lines.join('\n'),
+        argusRegime: 'HIGH_VOL_CONFIRM_REQUIRED',
+        verdict: 'Live feeds compiled locally. Add or verify your Gemini API key in Settings for AI executive synthesis.',
+        assetRadar: {
+            AI_SEMIS: 'NEUTRAL',
+            EQUITIES: 'NEUTRAL',
+            OIL_ENERGY: 'NEUTRAL',
+            CRYPTO: 'NEUTRAL',
+            GOLD_METALS: 'NEUTRAL',
+            FOREX: 'NEUTRAL'
+        }
+    };
+}
+
+async function executeJarvisDailyBriefingAndRadar(triggerSource = 'SCHEDULED', options = {}) {
+    try {
+        const currentState = readDailyBriefingState();
+        if (triggerSource !== 'MANUAL_UI' && !currentState.enabled) {
+            console.log(`[JARVIS_BRIEFING] Skipping ${triggerSource} run (opt-in toggle is OFF).`);
+            return { success: false, skipped: true, reason: 'Daily Briefing is opt-in (off by default).', state: currentState };
+        }
+
+        const selectedTopics = sanitizeDailyBriefingTopics(options?.topics || currentState.topics);
+        const selectedSet = new Set(selectedTopics);
+        console.log(`[JARVIS_BRIEFING] Initiating Local Daily Briefing & ARGUS Macro Radar (${triggerSource}) | Topics: ${selectedTopics.join(', ')}...`);
+
+        const [
+            worldNews,
+            greeceNews,
+            cyberNews,
+            aiTechNews,
+            greeceTechShipping,
+            marketNews,
+            oilCryptoNews,
+            athensWeatherRaw
+        ] = await Promise.all([
+            selectedSet.has('WORLD_SECURITY')
+                ? fetchRssTopTitles('https://news.google.com/rss/search?q=NATO+OR+Ukraine+OR+US+China+geopolitics+site:reuters.com+OR+site:bbc.com+OR+site:theguardian.com+when:1d&hl=en-US&gl=US&ceid=US:en', 4)
+                : Promise.resolve([]),
+            selectedSet.has('GREECE')
+                ? fetchRssTopTitles('https://www.ekathimerini.com/feed/', 4)
+                : Promise.resolve([]),
+            selectedSet.has('CYBERSECURITY_CISA')
+                ? fetchRssTopTitles('https://feeds.feedburner.com/TheHackersNews', 4)
+                : Promise.resolve([]),
+            selectedSet.has('AI_TECH')
+                ? fetchRssTopTitles('https://news.google.com/rss/search?q=Nvidia+OR+OpenAI+OR+Anthropic+OR+Google+Gemini+AI+semiconductors+when:1d&hl=en-US&gl=US&ceid=US:en', 4)
+                : Promise.resolve([]),
+            selectedSet.has('GREECE')
+                ? fetchRssTopTitles('https://news.google.com/rss/search?q=Greece+technology+OR+Greek+shipping+maritime+ICT+Athens+when:2d&hl=en-US&gl=US&ceid=US:en', 3)
+                : Promise.resolve([]),
+            selectedSet.has('MARKETS_ARGUS')
+                ? fetchRssTopTitles('https://news.google.com/rss/search?q=S%26P+500+OR+Nasdaq+OR+Federal+Reserve+OR+ECB+markets+when:1d&hl=en-US&gl=US&ceid=US:en', 4)
+                : Promise.resolve([]),
+            selectedSet.has('MARKETS_ARGUS')
+                ? fetchRssTopTitles('https://news.google.com/rss/search?q=Brent+Crude+Oil+OR+Bitcoin+OR+Gold+XAU+when:1d&hl=en-US&gl=US&ceid=US:en', 4)
+                : Promise.resolve([]),
+            selectedSet.has('ATHENS_WEATHER')
+                ? fetch('https://api.open-meteo.com/v1/forecast?latitude=37.93&longitude=23.75&current=temperature_2m,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&timezone=Europe%2FAthens&forecast_days=1')
+                    .then(r => r.ok ? r.json() : null).catch(() => null)
+                : Promise.resolve(null)
+        ]);
+
+        let cisaKevSummary = '';
+        if (selectedSet.has('CYBERSECURITY_CISA')) {
+            try {
+                const cisaRes = await fetch('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json');
+                if (cisaRes.ok) {
+                    const cisaJson = await cisaRes.json();
+                    const latestVulns = (cisaJson.vulnerabilities || []).slice(-2);
+                    cisaKevSummary = latestVulns.map(v => `${v.vendorProject} ${v.product} (${v.cveID}: ${v.shortDescription})`).join(' | ');
+                }
+            } catch {}
+        }
+
+        let weatherSummary = 'Athens: ~16–21°C, mild winds.';
+        if (athensWeatherRaw && athensWeatherRaw.current) {
+            const curT = athensWeatherRaw.current.temperature_2m;
+            const curW = athensWeatherRaw.current.wind_speed_10m;
+            const maxT = athensWeatherRaw.daily?.temperature_2m_max?.[0] ?? curT;
+            const minT = athensWeatherRaw.daily?.temperature_2m_min?.[0] ?? curT;
+            const rainP = athensWeatherRaw.daily?.precipitation_probability_max?.[0] ?? 0;
+            weatherSummary = `Current: ${curT}°C | Range: ${minT}°C–${maxT}°C | Rain Prob: ${rainP}% | Wind: ${curW} km/h`;
+        }
+
+        const dateFormatted = new Date().toLocaleDateString('en-GB', {
+            weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Athens'
+        });
+
+        const feedBlocks = [];
+        const sectionRules = [];
+        if (selectedSet.has('WORLD_SECURITY')) {
+            feedBlocks.push(`🌍 WORLD/SECURITY FEEDS: ${worldNews.join(' | ') || 'Standard geopolitical monitoring'}`);
+            sectionRules.push('- 🌍 World/security: concise summary of key global & security developments.');
+        }
+        if (selectedSet.has('GREECE')) {
+            feedBlocks.push(`🇬🇷 GREECE (eKathimerini & Maritime/Tech): ${[...greeceNews, ...greeceTechShipping].join(' | ') || 'Standard domestic monitoring'}`);
+            sectionRules.push('- 🇬🇷 Greece: concise domestic, tech & maritime highlights.');
+        }
+        if (selectedSet.has('CYBERSECURITY_CISA')) {
+            feedBlocks.push(`🛡️ CYBERSECURITY (CISA KEV + HackerNews): ${cisaKevSummary} | ${cyberNews.join(' | ')}`);
+            sectionRules.push('- 🛡️ Cybersecurity / CISA: active CISA KEV advisories & major security news.');
+        }
+        if (selectedSet.has('AI_TECH')) {
+            feedBlocks.push(`🤖 AI/TECHNOLOGY: ${aiTechNews.join(' | ') || 'Standard AI & semiconductor updates'}`);
+            sectionRules.push('- 🤖 AI/technology: key AI model, cloud & semiconductor developments.');
+        }
+        if (selectedSet.has('MARKETS_ARGUS')) {
+            feedBlocks.push(`📈 MARKETS & EQUITIES: ${marketNews.join(' | ')}`);
+            feedBlocks.push(`🛢️ OIL, GOLD & CRYPTO: ${oilCryptoNews.join(' | ')}`);
+            sectionRules.push('📈 Markets — ARGUS Macro Focus (Equities, Oil, Crypto, Gold XAU/USD, FACT -> MARKET IMPACT -> ARGUS RELEVANCE causal chain, ARGUS regime, and reminder that news is context—not a standalone trade entry signal).');
+        }
+        if (selectedSet.has('ATHENS_WEATHER')) {
+            feedBlocks.push(`🌦️ ATHENS WEATHER (Open-Meteo): ${weatherSummary}`);
+            sectionRules.push('🌦️ Weather — Athens (Current, range, rain probability, wind, practical note).');
+        }
+
+        const prompt = `You are J.A.R.V.I.S., Chief Intelligence & Quantitative Officer inside Nexus AI.
+Synthesize ONLY the user-selected topics below into a structured JSON response containing the Daily Executive Briefing and ARGUS Macro Radar.
+
+TODAY'S DATE: ${dateFormatted}
+SELECTED TOPICS: ${selectedTopics.join(', ')}
+${feedBlocks.join('\n')}
+
+CRITICAL RULES FOR THE BRIEFING TEXT:
+1. Include ONLY sections for the selected topics (${selectedTopics.join(', ')}). Do NOT include unchecked topics.
+2. Open with "Good morning. ${dateFormatted}" followed by:
+${sectionRules.join('\n')}
+3. Close with "Jarvis verdict:" (1 concise concluding sentence).
+
+Respond ONLY with a valid JSON object matching this exact schema:
+{
+  "briefingText": "full formatted briefing string",
+  "argusRegime": "RISK_ON" | "HIGH_VOL_CONFIRM_REQUIRED" | "RISK_OFF",
+  "verdict": "short 1-sentence verdict",
+  "assetRadar": {
+    "AI_SEMIS": "BULLISH" | "BEARISH" | "NEUTRAL" | "AVOID",
+    "EQUITIES": "BULLISH" | "BEARISH" | "NEUTRAL" | "AVOID",
+    "OIL_ENERGY": "BULLISH" | "BEARISH" | "NEUTRAL" | "AVOID",
+    "CRYPTO": "BULLISH" | "BEARISH" | "NEUTRAL" | "AVOID",
+    "GOLD_METALS": "BULLISH" | "BEARISH" | "NEUTRAL" | "AVOID",
+    "FOREX": "BULLISH" | "BEARISH" | "NEUTRAL" | "AVOID"
+  }
+}`;
+
+        const encryptedSecrets = readEncryptedNexusSecrets();
+        const dbFilePath = path.join(app.getPath('userData'), 'nexus_local_db.json');
+        let storedDbKey = '';
+        try {
+            if (fs.existsSync(dbFilePath)) {
+                storedDbKey = JSON.parse(fs.readFileSync(dbFilePath, 'utf8'))?.settings?.geminiKey || '';
+            }
+        } catch {}
+        const gk = String(options?.apiKey || encryptedSecrets.geminiKey || storedDbKey || '').trim();
+
+        let parsedRadar = null;
+        if (gk) {
+            try {
+                const gRes = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-goog-api-key': gk
+                    },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: prompt }] }],
+                        generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+                    })
+                });
+                if (gRes.ok) {
+                    const gData = await gRes.json();
+                    const rawJson = gData.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                    if (rawJson) parsedRadar = JSON.parse(rawJson);
+                }
+            } catch (gErr) {
+                console.warn('[JARVIS_BRIEFING] Gemini synthesis fallback triggered:', gErr.message);
+            }
+        }
+
+        if (!parsedRadar || !parsedRadar.briefingText) {
+            parsedRadar = buildDeterministicBriefingFallback({
+                dateFormatted,
+                selectedSet,
+                worldNews,
+                greeceNews,
+                greeceTechShipping,
+                cisaKevSummary,
+                cyberNews,
+                aiTechNews,
+                marketNews,
+                oilCryptoNews,
+                weatherSummary
+            });
+        }
+
+        // Save argus_macro_radar.json locally so argus_mt5_bridge.py 5-Node Council reads it automatically
+        const radarDir = getArgusRuntimeDataDir();
+        if (!fs.existsSync(radarDir)) fs.mkdirSync(radarDir, { recursive: true });
+        const radarFile = path.join(radarDir, 'argus_macro_radar.json');
+        let priorRadar = {};
+        try {
+            if (fs.existsSync(radarFile)) {
+                priorRadar = JSON.parse(fs.readFileSync(radarFile, 'utf8')) || {};
+            }
+        } catch {}
+
+        const nowIso = new Date().toISOString();
+        const radarPayload = {
+            updatedAt: nowIso,
+            updatedEpoch: Date.now() / 1000,
+            topics: selectedTopics,
+            argusRegime: selectedSet.has('MARKETS_ARGUS')
+                ? (parsedRadar.argusRegime || 'HIGH_VOL_CONFIRM_REQUIRED')
+                : (priorRadar.argusRegime || 'HIGH_VOL_CONFIRM_REQUIRED'),
+            verdict: parsedRadar.verdict || '',
+            assetRadar: selectedSet.has('MARKETS_ARGUS')
+                ? (parsedRadar.assetRadar || {})
+                : (priorRadar.assetRadar || {}),
+            briefingText: parsedRadar.briefingText
+        };
+        fs.writeFileSync(radarFile, JSON.stringify(radarPayload, null, 2), 'utf8');
+
+        const markReadNow = Boolean(options?.markRead);
+        const updatedState = writeDailyBriefingState({
+            topics: selectedTopics,
+            latestBriefing: radarPayload,
+            lastGeneratedAt: nowIso,
+            unread: !markReadNow,
+            unreadCount: markReadNow ? 0 : (currentState.unreadCount || 0) + 1
+        });
+
+        return { success: true, radar: radarPayload, state: updatedState };
+    } catch (err) {
+        console.error('[JARVIS_BRIEFING_ERROR]', err.message);
+        return { success: false, error: err.message };
+    }
+}
+
+ipcMain.handle('get-daily-briefing-state', async () => {
+    const state = readDailyBriefingState();
+    if (!state.latestBriefing) {
+        try {
+            const radarFile = path.join(getArgusRuntimeDataDir(), 'argus_macro_radar.json');
+            if (fs.existsSync(radarFile)) {
+                const existingRadar = JSON.parse(fs.readFileSync(radarFile, 'utf8'));
+                if (existingRadar?.briefingText) {
+                    state.latestBriefing = existingRadar;
+                    state.lastGeneratedAt = existingRadar.updatedAt || null;
+                }
+            }
+        } catch {}
+    }
+    return { success: true, state };
+});
+
+ipcMain.handle('save-daily-briefing-prefs', async (_event, payload = {}) => {
+    const current = readDailyBriefingState();
+    const nextEnabled = payload?.enabled !== undefined ? Boolean(payload.enabled) : current.enabled;
+    const nextTopics = payload?.topics !== undefined
+        ? sanitizeDailyBriefingTopics(payload.topics)
+        : current.topics;
+    const updated = writeDailyBriefingState({
+        enabled: nextEnabled,
+        topics: nextTopics
+    });
+    return { success: true, state: updated };
+});
+
+ipcMain.handle('mark-daily-briefing-read', async () => {
+    const updated = writeDailyBriefingState({
+        unread: false,
+        unreadCount: 0,
+        lastReadAt: new Date().toISOString()
+    });
+    return { success: true, state: updated };
+});
+
+ipcMain.handle('run-jarvis-daily-briefing', async (_event, payload = {}) => {
+    if (payload && typeof payload === 'object') {
+        const patch = {};
+        if (payload.enabled !== undefined) patch.enabled = Boolean(payload.enabled);
+        if (Array.isArray(payload.topics)) patch.topics = sanitizeDailyBriefingTopics(payload.topics);
+        if (Object.keys(patch).length > 0) writeDailyBriefingState(patch);
+    }
+    return await executeJarvisDailyBriefingAndRadar('MANUAL_UI', payload || {});
+});
+
+// Opt-in morning scheduler (08:00 Europe/Athens — runs ONLY when user enabled the opt-in toggle)
+setInterval(() => {
+    try {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Europe/Athens',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false
+        }).formatToParts(new Date());
+        const map = {};
+        for (const p of parts) map[p.type] = p.value;
+        const todayKey = `${map.year}-${map.month}-${map.day}`;
+        if (map.hour === '08' && Number(map.minute) < 5) {
+            const st = readDailyBriefingState();
+            if (st.enabled && st.lastScheduledDate !== todayKey) {
+                writeDailyBriefingState({ lastScheduledDate: todayKey });
+                executeJarvisDailyBriefingAndRadar('MORNING_SCHEDULE_0800');
+            }
+        }
+    } catch {}
+}, 60000);
+
 app.whenReady().then(async () => {
     await session.defaultSession.clearCache();
     console.log('[SYSTEM] Chromium visual cache purged. Loading fresh UI payload.');

@@ -846,45 +846,60 @@ const NexusInterface = () => {
   const renderModuleContent = (winId) => {
     const handleClose = () => closeModuleWindow(winId);
     switch (winId) {
-      case 'SETTINGS':
+      case 'SETTINGS': {
+        const settingsLabels = {
+          IDENTITY: 'Profile',
+          DATABASE: 'Users',
+          NEURAL: 'Voice & Sync',
+          MEMORY: 'Memory',
+          SYSTEM: 'System',
+          PRO: 'Nexus Pro',
+          SUPPORT: 'Support',
+          LICENSE: 'Support'
+        };
+        const settingsLabel = settingsLabels[settingsTab] || settingsTab;
         return {
-          title: `CORE // ${settingsTab} REGISTRY`,
+          title: `Settings — ${settingsLabel}`,
           compact: false,
           node: (
-            <SectorWindow title={`CORE // ${settingsTab} REGISTRY`} onClose={handleClose}>
+            <SectorWindow title={`Settings — ${settingsLabel}`} onClose={handleClose}>
               <SettingsModule category={settingsTab} />
             </SectorWindow>
           )
         };
-      case 'DICTIONARY':
+      }
+      case 'DICTIONARY': {
+        const dictLabels = { SHELL: 'Automations', WEB: 'Web', SOCIAL: 'Responses' };
+        const dictLabel = dictLabels[dictTab] || dictTab;
         return {
-          title: `CORE // ${dictTab} DICTIONARY`,
+          title: `Voice Commands — ${dictLabel}`,
           compact: false,
           node: (
-            <SectorWindow title={`CORE // ${dictTab} DICTIONARY`} onClose={handleClose}>
+            <SectorWindow title={`Voice Commands — ${dictLabel}`} onClose={handleClose}>
               <DictionaryModule />
             </SectorWindow>
           )
         };
+      }
       case 'VAULT_EXPLORER':
         return {
-          title: 'CORE // SECURE VAULT',
+          title: 'Saved Files & Memories',
           compact: false,
           node: (
-            <SectorWindow title="CORE // SECURE VAULT" onClose={handleClose}>
+            <SectorWindow title="Saved Files & Memories" onClose={handleClose}>
               <VaultExplorer />
             </SectorWindow>
           )
         };
       case 'BOUNTY_HUNTER':
         return {
-          title: 'HUNTER // BOUNTY MATRIX',
+          title: 'Bounty Hunter',
           compact: false,
           node: <BountyHunterModule onClose={handleClose} />
         };
       case 'DIRECTOR_HUB':
         return {
-          title: 'ROOT COMMAND // DIRECTOR HUB',
+          title: 'Admin Control Center',
           compact: false,
           node: (
             <ErrorBoundary>
@@ -894,7 +909,7 @@ const NexusInterface = () => {
         };
       case 'NEXUS_AV':
         return {
-          title: 'DEFENSE // NEXUS ANTI-VIRUS',
+          title: 'Nexus Anti-Virus',
           compact: false,
           node: (
             <ErrorBoundary>
@@ -904,13 +919,13 @@ const NexusInterface = () => {
         };
       case 'DESIGNER_MODULE':
         return {
-          title: 'CAD // 3D HOLOGRAM DESIGNER',
+          title: '3D Designer',
           compact: false,
           node: <DesignerModule onClose={handleClose} />
         };
       case 'PROBLEM_SOLVER':
         return {
-          title: 'SWARM // PROBLEM SOLVER',
+          title: 'Problem Solver',
           compact: false,
           node: (
             <ErrorBoundary>
@@ -920,7 +935,7 @@ const NexusInterface = () => {
         };
       case 'LOGS_PANEL':
         return {
-          title: 'DATABASE // SYSTEM LOGS',
+          title: 'Notes & Activity Logs',
           compact: true,
           node: (
             <ErrorBoundary>
@@ -930,7 +945,7 @@ const NexusInterface = () => {
         };
       case 'MEDIA_PANEL':
         return {
-          title: 'GRID // APPLICATION REGISTRY',
+          title: 'Quick App Launcher',
           compact: true,
           node: (
             <ErrorBoundary>
@@ -940,7 +955,7 @@ const NexusInterface = () => {
         };
       case 'CALENDAR_MODULE':
         return {
-          title: 'CHRONO // TACTICAL CALENDAR',
+          title: 'Calendar',
           compact: true,
           node: (
             <ErrorBoundary>
@@ -957,7 +972,7 @@ const NexusInterface = () => {
         };
       case 'WORLD_NEXUS':
         return {
-          title: 'OSINT // WORLD NEXUS TOPOGRAPHY',
+          title: 'World Map & Opportunities',
           compact: false,
           node: (
             <ErrorBoundary>
@@ -967,7 +982,7 @@ const NexusInterface = () => {
         };
       case 'CHAT':
         return {
-          title: 'COMMS // UNIFIED TERMINAL & FORGE',
+          title: 'Chat & App Builder',
           compact: false,
           node: (
             <ErrorBoundary>
@@ -977,13 +992,13 @@ const NexusInterface = () => {
         };
       case 'SENTINEL_CAM':
         return {
-          title: 'SENTINEL // SURVEILLANCE GRID',
+          title: 'Sentinel Camera Feed',
           compact: true,
           node: (
-            <SectorWindow title="SENTINEL // SURVEILLANCE GRID" onClose={handleClose}>
+            <SectorWindow title="Sentinel Camera Feed" onClose={handleClose}>
               <div className="p-20 text-center animate-pulse text-zinc-500">
-                <h3 className="text-lg font-bold mb-2 uppercase tracking-wider text-zinc-300">Connecting to Feed...</h3>
-                <p className="text-[11px] uppercase tracking-widest font-semibold">Encrypted RTSP Tunnel Establishing</p>
+                <h3 className="text-lg font-bold mb-2 uppercase tracking-wider text-zinc-300">Connecting to Camera...</h3>
+                <p className="text-[11px] uppercase tracking-widest font-semibold">Establishing Secure Video Stream</p>
               </div>
             </SectorWindow>
           )
@@ -1065,7 +1080,7 @@ const NexusInterface = () => {
       {argusMounted && (
         <DraggableModuleWindow
           winId="ARGUS_COMMAND"
-          title="QUANT // ARGUS TRADING PLATFORM"
+          title="ARGUS Trading Platform"
           compact={false}
           isHidden={!argusVisible}
           zIndex={getZIndex('ARGUS_COMMAND')}
@@ -1107,12 +1122,12 @@ const NexusInterface = () => {
               transition={{ duration: 0.8, repeat: Infinity }}
               className={`text-xl font-bold tracking-[0.4em] uppercase ${activeMode === 'VISUALIZER_BOOST' ? 'text-amber-400' : 'text-blue-400'}`}
             >
-              {activeMode === 'VISUALIZER_BOOST' ? 'Optimizing Core' : 'Purging Cache'}
+              {activeMode === 'VISUALIZER_BOOST' ? 'Boosting Performance' : 'Cleaning Temporary Files'}
             </motion.div>
             <div className="text-[11px] text-zinc-500 tracking-widest mt-3 uppercase font-semibold">
               {activeMode === 'VISUALIZER_BOOST'
-                ? 'Reallocating CPU Priority // Forcing Garbage Collection'
-                : 'Emptying Recycle Bin // Clearing Temp Directories'}
+                ? 'Freeing Memory • Optimizing System Speed'
+                : 'Emptying Recycle Bin • Clearing Temp Files'}
             </div>
           </motion.div>
         )}
@@ -1158,22 +1173,22 @@ class GlobalErrorBoundary extends React.Component {
           className="absolute inset-0 z-[99999] flex flex-col items-start justify-start p-10 bg-zinc-950 text-red-500 font-sans overflow-auto pointer-events-auto"
         >
           <h1 className="text-2xl font-bold mb-4 tracking-wider uppercase text-red-500">
-            Critical System Fracture
+            Something Went Wrong
           </h1>
           <p className="text-[14px] mb-6 text-red-400 font-medium">
-            The React Renderer encountered a fatal exception during execution.
+            Nexus AI ran into an unexpected display error.
           </p>
 
           <div className="bg-red-500/10 p-6 border border-red-500/30 rounded-lg w-full shadow-sm">
             <h2 className="text-[12px] font-bold text-white mb-2 uppercase tracking-widest">
-              Error Message:
+              Error Details:
             </h2>
             <p className="text-red-200 mb-6 whitespace-pre-wrap font-medium text-[13px]">
               {this.state.error && this.state.error.toString()}
             </p>
 
             <h2 className="text-[12px] font-bold text-white mb-2 uppercase tracking-widest">
-              Component Stack Trace:
+              Technical Details:
             </h2>
             <pre className="text-[11px] text-red-300/80 whitespace-pre-wrap leading-relaxed">
               {this.state.errorInfo && this.state.errorInfo.componentStack}
@@ -1184,7 +1199,7 @@ class GlobalErrorBoundary extends React.Component {
             onClick={() => window.location.reload()}
             className="mt-8 px-8 py-3 bg-red-600 border border-red-500 text-white rounded-md hover:bg-red-500 transition-all font-bold tracking-wider uppercase text-[12px] shadow-sm"
           >
-            Reboot Subsystem
+            Reload App
           </button>
         </div>
       );

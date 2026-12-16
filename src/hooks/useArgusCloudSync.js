@@ -24,6 +24,7 @@ const VALID_PRESETS = new Set([
   'APEX_5M_HYBRID',
   'STOCHASTIC_SMC',
   'MARKOV_SMC_VOTING',
+  'DESTROYER_ANGEL_MOTIF',
   'CUSTOM_MANUAL'
 ]);
 
@@ -58,19 +59,19 @@ const buildPresetConfig = (preset, prevConfig, fixedLotSize) => {
       scriptText: `//@version=5\nstrategy("User Custom Manual Strategy", overlay=true)\nemaFast = ta.ema(close, ${emaFast})\nemaSlow = ta.ema(close, ${emaSlow})\nrsiVal  = ta.rsi(close, ${rsiLength})\nlongCond = emaFast > emaSlow and rsiVal <= ${rsiBuyMax}\nif (longCond)\n    strategy.entry("CUSTOM_MANUAL_LONG", strategy.long)`
     };
   }
-  if (preset === 'STOCHASTIC_SMC') {
+  if (preset === 'DESTROYER_ANGEL_MOTIF') {
     return {
       ...base,
       enabled: true,
-      strategyPreset: 'STOCHASTIC_SMC',
+      strategyPreset: 'DESTROYER_ANGEL_MOTIF',
       rsiBuyMax: 65.0,
-      minConviction: 60.0,
-      stopLossPct: 0.65,
-      takeProfitPct: 1.50,
-      scriptText: `//@version=5\nstrategy("Stochastic 8,3,3 + SMC Regime Strategy", overlay=true)\nk = ta.sma(ta.stoch(close, high, low, 8), 3)\nd = ta.sma(k, 3)\nif (k < 20 or k > d)\n    strategy.entry("STOCH_SMC_LONG", strategy.long)`
+      minConviction: 62.0,
+      stopLossPct: 0.60,
+      takeProfitPct: 1.20,
+      scriptText: `//@version=5\nstrategy("ARGUS Destroyer Angel Motif (M5 SFP -> MSS -> OB/FVG 2.0R)", overlay=true)\nswingL = ta.lowest(low[1], 16)\nif (low < swingL and close > swingL)\n    strategy.entry("DESTROYER_ANGEL_LONG", strategy.long)`
     };
   }
-  if (preset === 'MARKOV_SMC_VOTING') {
+  if (preset === 'MARKOV_SMC_VOTING' || preset === 'STOCHASTIC_SMC') {
     return {
       ...base,
       enabled: true,
@@ -79,7 +80,7 @@ const buildPresetConfig = (preset, prevConfig, fixedLotSize) => {
       minConviction: 62.0,
       stopLossPct: 0.65,
       takeProfitPct: 1.60,
-      scriptText: `//@version=5\nstrategy("Switching Markov Chains + 2-Level SMC Voting", overlay=true)\nsma20 = ta.sma(close, 20)\nif (close > sma20)\n    strategy.entry("MARKOV_SMC_LONG", strategy.long)`
+      scriptText: `//@version=5\nstrategy("Unified Markov + SMC + Stochastic 8,3,3 Voting", overlay=true)\nsma20 = ta.sma(close, 20)\nk = ta.sma(ta.stoch(close, high, low, 8), 3)\nif (close > sma20 and k < 80)\n    strategy.entry("MARKOV_SMC_LONG", strategy.long)`
     };
   }
   if (preset === 'APEX_5M_HYBRID') {
@@ -210,6 +211,43 @@ const buildStructuralSignature = (payload) => {
       topLedgerType: topLedger?.record_type || ''
     }
   });
+};
+
+const FORWARD_TEST_START_UTC_MS = Date.parse('2026-12-10T19:00:00.000Z'); // 2026-12-10 21:00 EET
+
+export const buildRedactedOpsStatus = (livePayload = {}, nowMs = Date.now(), pcOnline = true) => {
+  const cfg = livePayload.config || {};
+  const pg = livePayload.propGuard || {};
+  const allowed = Array.isArray(cfg.allowedAssets) ? cfg.allowedAssets : [];
+  const countedMarket =
+    cfg.assetFilterMode === 'CUSTOM' && allowed.length === 1 ? String(allowed[0]) : null;
+  const rawMode = String(livePayload.accountMode || 'PAPER').toUpperCase();
+  const guardPreset = String(pg.preset || '').toUpperCase();
+  const accountMode =
+    rawMode !== 'REAL'
+      ? 'paper'
+      : guardPreset.includes('FTMO') || guardPreset.includes('CHALLENGE')
+        ? 'challenge'
+        : 'live';
+
+  return {
+    schemaVersion: 1,
+    generatedAt: new Date(nowMs).toISOString(),
+    appVersion: String(livePayload.appVersion || '8.5.0'),
+    argusVersion: String(livePayload.argusVersion || '1.3.1'),
+    pcOnline: Boolean(pcOnline),
+    forwardTest: {
+      dayCount: Math.max(0, Math.floor((nowMs - FORWARD_TEST_START_UTC_MS) / 86400000)),
+      countedMarket,
+      preset: String(cfg.strategyPreset || 'QUANT_V4_1H_15M'),
+      guardArmed: Boolean(pg.enabled),
+      violationsCount: null,
+      unreconciledOrdersCount: null,
+      lastReconciliationAt: null
+    },
+    autopilotEnabled: Boolean(cfg.autopilotEnabled),
+    accountMode
+  };
 };
 
 export const useArgusCloudSync = ({
@@ -362,7 +400,7 @@ export const useArgusCloudSync = ({
     return {
       pcOnline: true,
       lastHeartbeatMs: Date.now(),
-      appVersion: String(packageInfo?.version || '8.4.1'),
+      appVersion: String(packageInfo?.version || '8.5.0'),
       argusVersion: String(s.argusVersion || '1.3.1'),
       activeBroker: String(s.brokerProvider || 'ROBOFOREX_MT5'),
       brokerLabel: String(s.brokerLabel || s.brokerProvider || 'MT5 ECN'),
@@ -450,10 +488,14 @@ export const useArgusCloudSync = ({
     writeInFlightRef.current = true;
     try {
       const liveRef = doc(db, 'users', activeUid, 'argus_state', 'live');
+      const opsRef = doc(db, 'users', activeUid, 'ops_status', 'current');
       const payload = buildSafeLivePayload();
       const structuralSig = buildStructuralSignature(payload);
-      await setDoc(liveRef, payload, { merge: true });
       const nowMs = Date.now();
+      await Promise.all([
+        setDoc(liveRef, payload, { merge: true }),
+        setDoc(opsRef, buildRedactedOpsStatus(payload, nowMs, true))
+      ]);
       hasSyncedOnceRef.current = true;
       lastStructuralSigRef.current = structuralSig;
       lastSyncedEquityRef.current = Number(payload?.account?.equityUsd || 0);
@@ -473,8 +515,12 @@ export const useArgusCloudSync = ({
     writeInFlightRef.current = true;
     try {
       const liveRef = doc(db, 'users', activeUid, 'argus_state', 'live');
+      const opsRef = doc(db, 'users', activeUid, 'ops_status', 'current');
       const nowMs = Date.now();
-      await setDoc(liveRef, { pcOnline: true, lastHeartbeatMs: nowMs }, { merge: true });
+      await Promise.all([
+        setDoc(liveRef, { pcOnline: true, lastHeartbeatMs: nowMs }, { merge: true }),
+        setDoc(opsRef, buildRedactedOpsStatus(buildSafeLivePayload(), nowMs, true))
+      ]);
       lastWriteAtMsRef.current = nowMs;
       setLastCloudSyncMs(nowMs);
     } catch (error) {
@@ -549,7 +595,10 @@ export const useArgusCloudSync = ({
     const markOffline = () => {
       try {
         const liveRef = doc(db, 'users', uid, 'argus_state', 'live');
-        setDoc(liveRef, { pcOnline: false, lastHeartbeatMs: Date.now() }, { merge: true }).catch(() => {});
+        const opsRef = doc(db, 'users', uid, 'ops_status', 'current');
+        const offMs = Date.now();
+        setDoc(liveRef, { pcOnline: false, lastHeartbeatMs: offMs }, { merge: true }).catch(() => {});
+        setDoc(opsRef, { pcOnline: false, generatedAt: new Date(offMs).toISOString() }, { merge: true }).catch(() => {});
       } catch {
         // Ignore shutdown write errors
       }
@@ -718,6 +767,16 @@ export const useArgusCloudSync = ({
             );
             return;
           }
+          if (
+            s.brokerAccountMode === 'REAL' &&
+            s.pineConfig?.strategyPreset === 'DESTROYER_ANGEL_MOTIF'
+          ) {
+            await finalizeCommand(
+              'FAILED',
+              'Walk-Forward Live Gate: DESTROYER_ANGEL_MOTIF is gated to PAPER/Backtester mode until multi-asset walk-forward PF > 1.0 across all target symbols.'
+            );
+            return;
+          }
 
           s.setArgusAutopilot(true);
           try {
@@ -738,6 +797,13 @@ export const useArgusCloudSync = ({
           const preset = String(payload.strategyPreset || '').trim().toUpperCase();
           if (!VALID_PRESETS.has(preset)) {
             await finalizeCommand('FAILED', `Unsupported strategy preset: ${preset || 'empty'}`);
+            return;
+          }
+          if (s.brokerAccountMode === 'REAL' && preset === 'DESTROYER_ANGEL_MOTIF') {
+            await finalizeCommand(
+              'FAILED',
+              'Walk-Forward Live Gate: DESTROYER_ANGEL_MOTIF is disabled for auto-LIVE Real-Money mode (switch to PAPER mode to test).'
+            );
             return;
           }
           const updated = buildPresetConfig(preset, s.pineConfig, s.fixedLotSize);

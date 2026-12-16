@@ -161,9 +161,9 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
                       <X size={20}/>
                   </button>
                   <Lock className="text-amber-500 mx-auto mb-4 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)]" size={48}/>
-                  <h2 className="text-xl font-bold uppercase tracking-widest text-zinc-100 mb-2">Pro Matrix Required</h2>
+                  <h2 className="text-xl font-bold uppercase tracking-widest text-zinc-100 mb-2">Nexus Pro Required</h2>
                   <p className="text-[12px] text-zinc-400 leading-relaxed mb-6 font-medium">
-                      Advanced 3D structural analysis and hardware blueprint generation are exclusive to the <span className="text-amber-500 font-bold">Designer Module</span>.
+                      Interactive 3D previews and AI parts-list generation are included in <span className="text-amber-500 font-bold">3D Designer</span>.
                   </p>
                   <button 
                       onClick={() => {
@@ -197,7 +197,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
            <div className="flex justify-between items-center">
              <div className="flex items-center space-x-2 text-zinc-100">
               <Database size={18} className="text-blue-500" />
-              <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('designer.title', 'Logistics')}</h2>
+              <h2 className="text-[13px] font-semibold tracking-wider uppercase">{t('designer.title', 'Project Parts')}</h2>
             </div>
             <span className="text-[11px] text-zinc-400 uppercase font-medium bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded">
               {project.materials.filter(i => i.acquired).length} / {project.materials.length}
@@ -211,7 +211,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
 
         <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
           <h3 className="text-[11px] text-zinc-500 font-semibold mb-4 tracking-wider uppercase pb-2">
-            {t('designer.materials', 'Bill of Materials')}
+            {t('designer.materials', 'Parts List')}
           </h3>
           <ul className="space-y-2">
             {project.materials.map((item) => {
@@ -253,7 +253,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
         <div className="absolute top-5 left-6 z-10 flex items-center space-x-3 text-zinc-500 bg-zinc-950/80 px-4 py-2 rounded-md border border-zinc-800 backdrop-blur-sm">
           <Box size={14} className={isAnalyzing ? "text-blue-500" : ""} />
           <span className="text-[11px] font-semibold tracking-wider uppercase">
-            {isAnalyzing ? 'Analyzing Geometry...' : 'Rendering Engine'}
+            {isAnalyzing ? 'Analyzing Model...' : '3D Preview'}
           </span>
           {isAnalyzing && <div className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping ml-1"></div>}
         </div>
@@ -268,10 +268,10 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
         <div className="flex flex-col mb-5 border-b border-zinc-800 pb-5">
           <div className="flex items-center space-x-2 text-zinc-100">
             <Play size={18} className={isLiveConnected ? "text-blue-500 animate-pulse" : "text-zinc-600"} />
-            <h2 className="text-[13px] font-semibold tracking-wider uppercase">Live Connection</h2>
+            <h2 className="text-[13px] font-semibold tracking-wider uppercase">Voice Assistant</h2>
           </div>
           <p className="text-[11px] text-zinc-500 mt-2 font-medium">
-            {isLiveConnected ? "Audio bridge established. Speak to interact." : "Live Bridge is currently offline."}
+            {isLiveConnected ? "Voice Assistant connected. Speak to interact." : "Voice Assistant is currently offline."}
           </p>
         </div>
         
@@ -284,7 +284,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
                  <div className={`flex items-center space-x-2 mb-1.5 ${isUser ? 'flex-row-reverse space-x-reverse' : ''}`}>
                    {isUser ? <User size={12} className="text-zinc-500" /> : <Cpu size={12} className="text-blue-500" />}
                    <span className="text-[10px] uppercase font-bold tracking-wider text-zinc-500">
-                     {isUser ? 'Commander' : aiNameDisplay}
+                     {isUser ? 'You' : aiNameDisplay}
                    </span>
                  </div>
                  <div className={`text-[13px] p-3.5 rounded-lg max-w-[90%] leading-relaxed shadow-sm ${
@@ -298,7 +298,7 @@ Do not wrap in markdown quotes. Return pure JSON only.`;
              );
           }) : (
             <div className="text-[11px] text-zinc-600 text-center uppercase tracking-wider font-semibold mt-10">
-              No recent comms in the central log.
+              No messages yet.
             </div>
           )}
           <div ref={messagesEndRef} />

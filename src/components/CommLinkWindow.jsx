@@ -49,7 +49,7 @@ const CommLinkWindow = ({ draft, userEmail, appPassword, onCancel, onSuccess }) 
                     <div className="flex items-center gap-3 text-zinc-100 pointer-events-none">
                         <GripHorizontal size={16} className="text-zinc-500" />
                         <ShieldCheck size={18} className="text-blue-500" />
-                        <span className="text-[13px] tracking-wide uppercase font-semibold">Transmission Authorization Required</span>
+                        <span className="text-[13px] tracking-wide uppercase font-semibold">Review & Send Email</span>
                     </div>
                     <button onClick={onCancel} onPointerDown={(e) => e.stopPropagation()} className="text-zinc-500 hover:text-red-400 transition-colors cursor-pointer p-1 rounded hover:bg-red-500/10">
                         <X size={20} />
@@ -69,7 +69,7 @@ const CommLinkWindow = ({ draft, userEmail, appPassword, onCancel, onSuccess }) 
                     </div>
 
                     <div className="flex flex-col gap-1.5 flex-1">
-                        <span className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider">Message Payload</span>
+                        <span className="text-[11px] text-zinc-500 uppercase font-semibold tracking-wider">Message</span>
                         <textarea 
                             className="w-full h-48 bg-zinc-900/50 text-zinc-200 border border-zinc-800 rounded-md p-4 text-[13px] leading-relaxed focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 custom-scrollbar resize-none transition-all"
                             value={bodyText}
@@ -82,12 +82,12 @@ const CommLinkWindow = ({ draft, userEmail, appPassword, onCancel, onSuccess }) 
                     {draft?.attachmentName ? (
                         <div className="flex items-center gap-2 bg-green-950/20 border border-green-900/50 text-green-400 p-3 rounded mt-2">
                             <FileSpreadsheet size={16} />
-                            <span className="text-xs">Attached Payload: <strong>{draft.attachmentName}</strong></span>
+                            <span className="text-xs">Attachment: <strong>{draft.attachmentName}</strong></span>
                         </div>
                     ) : (
                         <div className="flex items-center gap-2 bg-orange-950/20 border border-orange-900/50 text-orange-400 p-3 rounded mt-2">
                             <AlertTriangle size={16} />
-                            <span className="text-xs">No local files attached to this transmission.</span>
+                            <span className="text-xs">No files attached to this email.</span>
                         </div>
                     )}
 
@@ -109,11 +109,11 @@ const CommLinkWindow = ({ draft, userEmail, appPassword, onCancel, onSuccess }) 
                         className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-6 py-2.5 rounded-md font-bold tracking-wide uppercase text-[12px] transition-all disabled:opacity-50 shadow-sm"
                     >
                         {isTransmitting ? (
-                            <span className="animate-pulse">Transmitting...</span>
+                            <span className="animate-pulse">Sending...</span>
                         ) : (
                             <>
                                 <Send size={16} />
-                                Authorize Transmission
+                                Send Email
                             </>
                         )}
                     </button>

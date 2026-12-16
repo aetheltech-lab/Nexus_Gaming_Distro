@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Bug, ShieldAlert, ShieldCheck, Terminal, Zap, Code, Loader2, AlertTriangle, Copy, Check, FolderOpen, Save, FileCode, MonitorPlay, Radar, Key, Cpu, Globe } from 'lucide-react';
+import { Bug, ShieldAlert, ShieldCheck, Bot, Zap, Code, Loader2, AlertTriangle, Copy, Check, FolderOpen, Save, FileCode, MonitorPlay, Radar, Key, Cpu, Globe } from 'lucide-react';
 import { useNexus } from '../context/NexusContext';
 
 // OpenRouter's free-tier lineup rotates constantly (models added/removed weekly),
@@ -33,7 +33,7 @@ const DebuggerAgent = () => {
   const [brokenCode, setBrokenCode] = useState("");
   const [fixedCode, setFixedCode] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
-  const [analysis, setAnalysis] = useState("[DEBUGGER ONLINE] Awaiting corrupted payload or Hunt directive...");
+  const [analysis, setAnalysis] = useState("[CODE FIXER READY] Describe a bug or paste code below to begin...");
   const [copied, setCopied] = useState(false);
   
   const [orKey, setOrKey] = useState("");
@@ -505,8 +505,8 @@ const DebuggerAgent = () => {
                 <Bug className="text-red-500 animate-pulse" size={20} />
             </div>
             <div>
-               <h2 className="text-sm font-black tracking-widest text-red-500 uppercase">Universal Debugger</h2>
-               <div className="text-[9px] tracking-widest uppercase text-zinc-500">Autonomous Hunt & Remediation</div>
+               <h2 className="text-sm font-black tracking-widest text-red-500 uppercase">Code Fixer & Debugger</h2>
+               <div className="text-[9px] tracking-widest uppercase text-zinc-500">Automated Bug Finder & Code Repair</div>
             </div>
         </div>
 
@@ -554,7 +554,7 @@ const DebuggerAgent = () => {
                       disabled={isSaving}
                       className="bg-emerald-500/20 hover:bg-emerald-500 text-emerald-500 hover:text-black border border-emerald-500/50 px-2 py-1 rounded text-[9px] uppercase font-bold tracking-widest transition-colors flex items-center gap-1 disabled:opacity-50 shadow-[0_0_15px_rgba(16,185,129,0.2)] animate-pulse hover:animate-none"
                   >
-                      {isSaving ? <Loader2 size={10} className="animate-spin"/> : <Save size={10}/>} Deploy Fix to Hard Drive
+                      {isSaving ? <Loader2 size={10} className="animate-spin"/> : <Save size={10}/>} Save Fix to File
                   </button>
               )}
            </div>
@@ -570,8 +570,8 @@ const DebuggerAgent = () => {
         <div className="flex flex-col border border-zinc-800 rounded-lg bg-zinc-900 overflow-hidden shadow-lg">
            <div className="bg-zinc-950 p-2 border-b border-zinc-800 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                  <Terminal size={14} className="text-cyan-500" />
-                  <span className="text-[10px] font-bold tracking-widest uppercase text-cyan-500">Diagnostic Console</span>
+                  <Bot size={14} className="text-cyan-500" />
+                  <span className="text-[10px] font-bold tracking-widest uppercase text-cyan-500">Code Fixer</span>
               </div>
               <div className="flex items-center gap-3">
                   <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-700 px-2 py-1 rounded" title="Enter Ollama Local Model Name (e.g., qwen2.5-coder:14b)">
@@ -652,7 +652,7 @@ const DebuggerAgent = () => {
 
               <div className="flex flex-col gap-1 flex-1">
                  <label className="text-[10px] font-bold tracking-widest uppercase text-zinc-400 flex items-center gap-2">
-                     <Code size={12} className="text-zinc-500"/> Code Payload
+                     <Code size={12} className="text-zinc-500"/> Code to Fix
                  </label>
                  <textarea 
                     value={brokenCode}

@@ -128,14 +128,14 @@ const WorldNexusModule = ({ onClose }) => {
       <div className="flex-grow flex flex-col bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden shadow-sm relative">
         <div className="flex items-center gap-3 p-4 border-b border-zinc-800 bg-zinc-950">
           <Globe className="text-blue-500" size={20} />
-          <h2 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">{t('world.title', 'Global Topography Grid')}</h2>
+          <h2 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">{t('world.title', 'World Map & Opportunities')}</h2>
           <div className="ml-auto mr-12 flex items-center gap-4">
              {clickCoords && (
                  <button onClick={handleResetLocation} className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-bold text-amber-500 bg-amber-500/10 hover:bg-amber-500/20 px-2 py-1 rounded border border-amber-500/30 transition-colors">
-                     <Crosshair size={12} /> Reset to Local
+                     <Crosshair size={12} /> My Area
                  </button>
              )}
-             <button onClick={() => fetchLiveTopography()} className="text-zinc-500 hover:text-blue-400 transition-colors" title="Force Sync">
+             <button onClick={() => fetchLiveTopography()} className="text-zinc-500 hover:text-blue-400 transition-colors" title="Refresh Map">
                  <RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />
              </button>
             <div className="flex items-center gap-2">
@@ -144,7 +144,7 @@ const WorldNexusModule = ({ onClose }) => {
                   <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${isSyncing ? 'bg-amber-500' : 'bg-blue-600'}`}></span>
                 </span>
                 <span className="text-[11px] text-zinc-400 uppercase tracking-wider font-semibold">
-                    {isSyncing ? t('world.syncing', 'Scanning...') : t('world.subtitle', 'Live Sync')}
+                    {isSyncing ? t('world.syncing', 'Updating...') : t('world.subtitle', 'Live Map')}
                 </span>
             </div>
           </div>
@@ -190,7 +190,7 @@ const WorldNexusModule = ({ onClose }) => {
                                       </div>
                                       <div className="flex gap-2">
   <button onClick={(e) => { e.stopPropagation(); handleDispatchToSolver(sig); }} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded text-[10px] uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-sm">
-      <Zap size={12} /> Solve in Matrix
+      <Zap size={12} /> Create Action Plan
   </button>
   <button onClick={(e) => { e.stopPropagation(); if (sig.url) openSafeExternal(sig.url); }} className="p-2 bg-zinc-200 hover:bg-zinc-300 text-zinc-800 rounded transition-colors" title="Open Source Link">
       <ExternalLink size={12} />
@@ -212,7 +212,7 @@ const WorldNexusModule = ({ onClose }) => {
         <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 shadow-sm">
           <div className="flex items-center gap-2.5 mb-4">
             <Filter size={16} className="text-blue-500" />
-            <h3 className="text-[12px] font-bold text-zinc-200 uppercase tracking-wider">{t('world.filters', 'Signal Filters')}</h3>
+            <h3 className="text-[12px] font-bold text-zinc-200 uppercase tracking-wider">{t('world.filters', 'Category Filters')}</h3>
           </div>
           <div className="flex flex-wrap gap-2">
             {/* ⚡ RENAMED TAB TO 'GIGS' */}
@@ -230,7 +230,7 @@ const WorldNexusModule = ({ onClose }) => {
         <div className="flex-grow flex flex-col bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden shadow-sm">
           <div className="p-4 border-b border-zinc-800 bg-zinc-950 flex items-center gap-2.5">
             <Activity size={16} className="text-blue-500" />
-            <h3 className="text-[12px] font-bold text-zinc-200 uppercase tracking-wider">{t('world.feed_title', 'Live Network Feed')}</h3>
+            <h3 className="text-[12px] font-bold text-zinc-200 uppercase tracking-wider">{t('world.feed_title', 'Opportunities Near You')}</h3>
           </div>
           
           <div className="flex-grow overflow-y-auto p-4 space-y-3 custom-scrollbar bg-zinc-900/50">
@@ -270,7 +270,7 @@ const WorldNexusModule = ({ onClose }) => {
       onClick={(e) => { e.stopPropagation(); handleDispatchToSolver(item); }} 
       className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-500/40 py-2 rounded text-[10px] uppercase font-bold tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-sm"
   >
-      <Zap size={12} /> Route to Problem Solver
+      <Zap size={12} /> Open in Problem Solver
   </button>
   <button 
       onClick={(e) => { e.stopPropagation(); if (item.url) openSafeExternal(item.url); }} 
@@ -285,7 +285,7 @@ const WorldNexusModule = ({ onClose }) => {
               </div>
             )) : (
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600 text-center mt-10">
-                    {t('world.no_signals', 'No active signals found for this sector.')}
+                    {t('world.no_signals', 'No active items found in this area.')}
                 </div>
             )}
           </div>

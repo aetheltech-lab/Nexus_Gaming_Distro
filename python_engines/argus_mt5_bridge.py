@@ -3831,8 +3831,42 @@ ALLOWED_STRATEGY_IDS = (
     "APEX_5M_HYBRID",
     "STOCHASTIC_SMC",
     "MARKOV_SMC_VOTING",
+    "DESTROYER_ANGEL_MOTIF",
     "CUSTOM_MANUAL",
 )
+
+
+def resolve_canonical_strategy_preset(raw_preset, default="QUANT_V4_1H_15M"):
+    """Normalize legacy STOCHASTIC_SMC alias to unified MARKOV_SMC_VOTING while preserving valid IDs."""
+    text = str(raw_preset or "").strip().upper()
+    if text == "STOCHASTIC_SMC":
+        return "MARKOV_SMC_VOTING"
+    return text if text in ALLOWED_STRATEGY_IDS else default
+
+
+DESTROYER_MOTIF_WALK_FORWARD_LIVE_GATED = True
+
+
+def is_strategy_blocked_for_live_mode(strategy_id, account_mode="PAPER", pine_cfg=None):
+    """Mandatory Walk-Forward Live Gate:
+    Blocks auto-live REAL-money execution for DESTROYER_ANGEL_MOTIF while 6M walk-forward Profit Factor remains <= 1.0
+    (XAU/USD PF 0.86, EUR/USD PF 0.35, BTC/USD PF 0.79). Paper/Demo & Backtester remain unlocked."""
+    sid = resolve_canonical_strategy_preset(strategy_id, default="")
+    mode_u = str(account_mode or "PAPER").strip().upper()
+    cfg = pine_cfg if isinstance(pine_cfg, dict) else {}
+    if (
+        DESTROYER_MOTIF_WALK_FORWARD_LIVE_GATED
+        and sid == "DESTROYER_ANGEL_MOTIF"
+        and mode_u == "REAL"
+        and not bool(cfg.get("_walkForwardLiveOverride"))
+    ):
+        return (
+            True,
+            "🛡️ WALK-FORWARD LIVE GATE: DESTROYER_ANGEL_MOTIF is restricted to PAPER/DEMO & Backtester review "
+            "(6M Walk-Forward PF <= 1.0: XAU/USD PF 0.86, EUR/USD PF 0.35, BTC/USD PF 0.79). "
+            "Switch to PAPER mode or select Presets 1–3 / Preset 5 for LIVE Real-Money execution.",
+        )
+    return False, ""
 
 
 def _extract_strategy_id(raw_val, default="QUANT_V4_1H_15M"):
@@ -3873,6 +3907,7 @@ def _is_5m_hybrid_mode():
         "APEX_5M_HYBRID",
         "STOCHASTIC_SMC",
         "MARKOV_SMC_VOTING",
+        "DESTROYER_ANGEL_MOTIF",
         "CUSTOM_MANUAL",
     )
 
@@ -6793,6 +6828,27 @@ def run_alpaca_paper_autopilot_step(
         )
 
     pine_cfg_now = _get_active_pine_config()
+    wf_blocked_alp, wf_reason_alp = is_strategy_blocked_for_live_mode(
+        active_strategy_id, account_mode=normalized_mode, pine_cfg=pine_cfg_now
+    )
+    if wf_blocked_alp:
+        return {
+            "success": True,
+            "broker": "ALPACA",
+            "accountMode": normalized_mode,
+            "strategy": active_strategy_id,
+            "activeStrategyId": active_strategy_id,
+            "walkForwardLiveGated": True,
+            "forceDisarmAutopilot": True,
+            "shiftProfile": shift_profile,
+            "action": "HOLD",
+            "message": wf_reason_alp,
+            "orderReconciliation": reconciliation,
+            "managementWarnings": management_warnings,
+            "scanErrors": scan_errors,
+            "l2": signals.get(display_symbol),
+            "feeAdjustmentsPending": fee_adjustments_pending,
+        }
     active_min_conv = (
         max(30.0, min(98.0, float(pine_cfg_now.get("minConviction") or 60.0)))
         if active_strategy_id == "CUSTOM_MANUAL"
@@ -7086,7 +7142,7 @@ def read_engine_runtime():
         if sys.stdin is None or sys.stdin.isatty():
             return runtime
 
-        raw = sys.stdin.read().strip()
+        raw = sys.stdin.read().lstrip("\ufeff").strip()
 
         if raw:
             loaded = json.loads(raw)
@@ -8932,10 +8988,589 @@ def _compute_stochastic_8_3_3(highs, lows, closes, k_period=8, k_smooth=3, d_per
     return round(k_final, 1), round(d_final, 1)
 
 
+def _scan_unmitigated_smc_zones(tf_label, tf_tuple, max_lookback=42):
+    """Deterministically detect unmitigated institutional Order Blocks (OB) and Fair Value Gaps (FVG)
+    from strictly completed candles in `tf_tuple = (opens, highs, lows, closes, volumes)` (zero look-ahead)."""
+    if not isinstance(tf_tuple, (tuple, list)) or len(tf_tuple) < 4:
+        return []
+    raw_o, raw_h, raw_l, raw_c = tf_tuple[0], tf_tuple[1], tf_tuple[2], tf_tuple[3]
+    n_all = min(len(raw_o), len(raw_h), len(raw_l), len(raw_c))
+    if n_all < 8:
+        return []
+    start = max(0, n_all - int(max_lookback))
+    opens = [float(x) for x in raw_o[start:n_all]]
+    highs = [float(x) for x in raw_h[start:n_all]]
+    lows = [float(x) for x in raw_l[start:n_all]]
+    closes = [float(x) for x in raw_c[start:n_all]]
+    n = len(closes)
+    if n < 8:
+        return []
+
+    tr_sum = 0.0
+    for i in range(1, n):
+        tr_sum += max(
+            highs[i] - lows[i],
+            abs(highs[i] - closes[i - 1]),
+            abs(lows[i] - closes[i - 1]),
+        )
+    atr = max(1e-9, tr_sum / float(n - 1))
+
+    # Precompute suffix max highs and suffix min lows in O(N) for fast unmitigated checks
+    suffix_max_h = [0.0] * n
+    suffix_min_l = [0.0] * n
+    suffix_max_c = [0.0] * n
+    suffix_min_c = [0.0] * n
+    cur_mh = -1e30
+    cur_ml = 1e30
+    cur_mc = -1e30
+    cur_nc = 1e30
+    for i in range(n - 1, -1, -1):
+        suffix_max_h[i] = cur_mh
+        suffix_min_l[i] = cur_ml
+        suffix_max_c[i] = cur_mc
+        suffix_min_c[i] = cur_nc
+        if highs[i] > cur_mh:
+            cur_mh = highs[i]
+        if lows[i] < cur_ml:
+            cur_ml = lows[i]
+        if closes[i] > cur_mc:
+            cur_mc = closes[i]
+        if closes[i] < cur_nc:
+            cur_nc = closes[i]
+
+    zones = []
+    for idx in range(2, n):
+        has_after = idx < (n - 1)
+        # 1. Bearish FVG (Overhead Supply Imbalance)
+        fvg_bear_top = lows[idx - 2]
+        fvg_bear_bot = highs[idx]
+        bear_disp = opens[idx - 1] - closes[idx - 1]
+        if fvg_bear_top > fvg_bear_bot and (fvg_bear_top - fvg_bear_bot) >= (0.15 * atr) and bear_disp >= (0.45 * atr):
+            mit_ceiling = fvg_bear_bot + 0.60 * (fvg_bear_top - fvg_bear_bot)
+            if (not has_after) or (suffix_max_h[idx] < mit_ceiling and suffix_max_c[idx] <= fvg_bear_top):
+                zones.append({
+                    "timeframe": tf_label,
+                    "kind": f"{tf_label}_BEARISH_FVG",
+                    "side": "SUPPLY",
+                    "low": fvg_bear_bot,
+                    "high": fvg_bear_top,
+                })
+
+        # 2. Bullish FVG (Underlying Demand Imbalance)
+        fvg_bull_bot = highs[idx - 2]
+        fvg_bull_top = lows[idx]
+        bull_disp = closes[idx - 1] - opens[idx - 1]
+        if fvg_bull_top > fvg_bull_bot and (fvg_bull_top - fvg_bull_bot) >= (0.15 * atr) and bull_disp >= (0.45 * atr):
+            mit_floor = fvg_bull_top - 0.60 * (fvg_bull_top - fvg_bull_bot)
+            if (not has_after) or (suffix_min_l[idx] > mit_floor and suffix_min_c[idx] >= fvg_bull_bot):
+                zones.append({
+                    "timeframe": tf_label,
+                    "kind": f"{tf_label}_BULLISH_FVG",
+                    "side": "DEMAND",
+                    "low": fvg_bull_bot,
+                    "high": fvg_bull_top,
+                })
+
+        # 3. Bearish Supply Order Block (Last up-candle before bearish structure-breaking impulse)
+        if closes[idx - 1] > opens[idx - 1]:
+            imp_bear = opens[idx] - closes[idx]
+            prior_l = min(lows[max(0, idx - 4) : idx])
+            if imp_bear >= (0.85 * atr) and closes[idx] < prior_l:
+                ob_low = opens[idx - 1]
+                ob_high = highs[idx - 1]
+                if ob_high > ob_low:
+                    mit_ob_top = ob_low + 0.70 * (ob_high - ob_low)
+                    if (not has_after) or (suffix_max_h[idx] < mit_ob_top and suffix_max_c[idx] <= ob_high):
+                        zones.append({
+                            "timeframe": tf_label,
+                            "kind": f"{tf_label}_SUPPLY_OB",
+                            "side": "SUPPLY",
+                            "low": ob_low,
+                            "high": ob_high,
+                        })
+
+        # 4. Bullish Demand Order Block (Last down-candle before bullish structure-breaking impulse)
+        if closes[idx - 1] < opens[idx - 1]:
+            imp_bull = closes[idx] - opens[idx]
+            prior_h = max(highs[max(0, idx - 4) : idx])
+            if imp_bull >= (0.85 * atr) and closes[idx] > prior_h:
+                ob_low = lows[idx - 1]
+                ob_high = opens[idx - 1]
+                if ob_high > ob_low:
+                    mit_ob_bot = ob_high - 0.70 * (ob_high - ob_low)
+                    if (not has_after) or (suffix_min_l[idx] > mit_ob_bot and suffix_min_c[idx] >= ob_low):
+                        zones.append({
+                            "timeframe": tf_label,
+                            "kind": f"{tf_label}_DEMAND_OB",
+                            "side": "DEMAND",
+                            "low": ob_low,
+                            "high": ob_high,
+                        })
+    return zones
+
+
+def evaluate_smc_opposition_shield(
+    symbol,
+    proposed_side,
+    entry_price,
+    m15_tuple=None,
+    h1_tuple=None,
+    target_distance_pct=0.015,
+):
+    """Preset 2 (APEX_5M_HYBRID) Opposition Shield:
+    Blocks BUY into unmitigated 15m/1H overhead Supply OB/FVG and SELL into underlying Demand OB/FVG."""
+    side_u = str(proposed_side or "").strip().upper()
+    px = float(entry_price or 0.0)
+    if side_u not in ("BUY", "SELL") or px <= 0:
+        return {"blocked": False, "blockingZone": None, "zonesChecked": 0, "reason": ""}
+
+    if m15_tuple is None and "unittest" not in sys.modules:
+        m15_tuple = _get_klines_by_interval(symbol, "15m", mid_price=px)
+    if h1_tuple is None and "unittest" not in sys.modules:
+        h1_tuple = _get_klines_by_interval(symbol, "1h", mid_price=px)
+
+    zones = []
+    if m15_tuple is not None:
+        zones.extend(_scan_unmitigated_smc_zones("M15", m15_tuple, max_lookback=40))
+    if h1_tuple is not None:
+        zones.extend(_scan_unmitigated_smc_zones("H1", h1_tuple, max_lookback=40))
+
+    tp_frac = max(0.0020, min(0.10, float(target_distance_pct or 0.015)))
+    # Block if unmitigated opposing institutional zone sits inside or directly across the pre-1R entry path (65% of TP)
+    path_reach = px * (tp_frac * 0.65)
+
+    for z in reversed(zones):
+        z_low = float(z["low"])
+        z_high = float(z["high"])
+        if side_u == "BUY" and z["side"] == "SUPPLY":
+            if z_high >= px and z_low <= (px + path_reach):
+                return {
+                    "blocked": True,
+                    "blockingZone": z,
+                    "zonesChecked": len(zones),
+                    "reason": (
+                        f"🛡️ SMC Opposition Shield ({symbol}): Blocked BUY @ {format_price(px)} into unmitigated "
+                        f"{z['kind']} [{format_price(z_low)} – {format_price(z_high)}]."
+                    ),
+                }
+        elif side_u == "SELL" and z["side"] == "DEMAND":
+            if z_low <= px and z_high >= (px - path_reach):
+                return {
+                    "blocked": True,
+                    "blockingZone": z,
+                    "zonesChecked": len(zones),
+                    "reason": (
+                        f"🛡️ SMC Opposition Shield ({symbol}): Blocked SELL @ {format_price(px)} into unmitigated "
+                        f"{z['kind']} [{format_price(z_low)} – {format_price(z_high)}]."
+                    ),
+                }
+
+    return {"blocked": False, "blockingZone": None, "zonesChecked": len(zones), "reason": ""}
+
+
+def evaluate_dxy_correlation_gate(proposed_side, symbol="XAU/USD", dxy_closes=None, eurusd_closes=None):
+    """Institutional DXY Correlation Confirmation for DESTROYER_ANGEL_MOTIF:
+    - Uses legitimate broker DXY/USDX feed when available, or validated EUR/USD inverse proxy (57.6% of ICE DXY basket).
+    - Longs require BEARISH DXY; Shorts require BULLISH DXY."""
+    side_u = str(proposed_side or "").strip().upper()
+    if side_u not in ("BUY", "SELL"):
+        return {"confirmed": False, "dxyTrend": "NEUTRAL", "source": "NONE", "reason": "No directional side"}
+
+    dxy_series = [float(x) for x in (dxy_closes or []) if float(x) > 0]
+    eur_series = [float(x) for x in (eurusd_closes or []) if float(x) > 0]
+    source_used = "DXY_DIRECT"
+
+    if len(dxy_series) < 15 and "unittest" not in sys.modules:
+        for dxy_cand in ("DXY", "USDX", "USDINDEX"):
+            mt5_dxy_kl, _, _, _ = _mt5_fetch_live_rates_and_tick(dxy_cand, interval="5m", count=60)
+            if len(mt5_dxy_kl) >= 15:
+                dxy_series = [float(r[4]) for r in mt5_dxy_kl if float(r[4]) > 0]
+                source_used = f"MT5_{dxy_cand}"
+                break
+
+    if len(dxy_series) >= 15:
+        ema9 = _compute_ema_series(dxy_series, 9)
+        ema21 = _compute_ema_series(dxy_series, 21)
+        slope = ema9[-1] - ema9[-3] if len(ema9) >= 3 else 0.0
+        if ema9[-1] < ema21[-1] or (dxy_series[-1] < ema21[-1] and slope < 0):
+            dxy_trend = "BEARISH"
+        elif ema9[-1] > ema21[-1] or (dxy_series[-1] > ema21[-1] and slope > 0):
+            dxy_trend = "BULLISH"
+        else:
+            dxy_trend = "NEUTRAL"
+    else:
+        source_used = "EURUSD_INVERSE_PROXY"
+        if len(eur_series) < 15 and "unittest" not in sys.modules:
+            proxy_tf = "15m" if _canonicalize_backtest_symbol(symbol) == "EUR/USD" else "5m"
+            _, _, _, eur_fetched, _ = _get_klines_by_interval("EUR/USD", proxy_tf)
+            eur_series = [float(x) for x in (eur_fetched or []) if float(x) > 0]
+        if len(eur_series) < 15:
+            return {
+                "confirmed": False,
+                "dxyTrend": "UNAVAILABLE",
+                "source": source_used,
+                "reason": "DXY / EURUSD inverse correlation feed unavailable (<15 bars)",
+            }
+        ema9_e = _compute_ema_series(eur_series, 9)
+        ema21_e = _compute_ema_series(eur_series, 21)
+        slope_e = ema9_e[-1] - ema9_e[-3] if len(ema9_e) >= 3 else 0.0
+        # Inverse correlation: Bullish EUR/USD -> Bearish DXY; Bearish EUR/USD -> Bullish DXY
+        if ema9_e[-1] > ema21_e[-1] or (eur_series[-1] > ema21_e[-1] and slope_e > 0):
+            dxy_trend = "BEARISH"
+        elif ema9_e[-1] < ema21_e[-1] or (eur_series[-1] < ema21_e[-1] and slope_e < 0):
+            dxy_trend = "BULLISH"
+        else:
+            dxy_trend = "NEUTRAL"
+
+    confirmed = (side_u == "BUY" and dxy_trend == "BEARISH") or (side_u == "SELL" and dxy_trend == "BULLISH")
+    req_label = "BEARISH" if side_u == "BUY" else "BULLISH"
+    reason = (
+        f"DXY {dxy_trend} ({source_used}) confirms {side_u}"
+        if confirmed
+        else f"DXY Correlation Veto ({source_used}): {side_u} requires {req_label} DXY (current: {dxy_trend})"
+    )
+    return {
+        "confirmed": confirmed,
+        "dxyTrend": dxy_trend,
+        "source": source_used,
+        "reason": reason,
+    }
+
+
+def evaluate_destroyer_angel_motif(
+    symbol,
+    m5_tuple,
+    mid_price=None,
+    dxy_closes=None,
+    eurusd_closes=None,
+    m15_closes=None,
+    h1_closes=None,
+    allow_chop_gate=True,
+    chop_enabled=True,
+):
+    """Standalone Deterministic M5 State Machine for Preset `DESTROYER_ANGEL_MOTIF`:
+    Sequential Gates:
+      (a) Macro Liquidity Sweep (SFP) on M5
+      (b) Market Structure Shift (MSS) with displacement creating a fresh OB or FVG
+      (c) Pullback / Retest into the newly formed OB or FVG strictly within <= 5 bars after MSS
+      (d) Institutional DXY Correlation Confirmation (Longs -> Bearish DXY; Shorts -> Bullish DXY)
+      (e) Execution & Risk: Entry on OB/FVG retest, SL strictly beyond sweep wick, TP at exact 1:2 R:R (2.0R),
+          obeying Universal Chop Filter.
+    """
+    if not isinstance(m5_tuple, (tuple, list)) or len(m5_tuple) < 4:
+        return {
+            "signal": "WAIT",
+            "strategyId": "DESTROYER_ANGEL_MOTIF",
+            "state": "AWAITING_M5_DATA",
+            "convictionScore": 0.0,
+            "reason": f"Destroyer Angel Motif ({symbol}): awaiting M5 OHLCV series",
+        }
+
+    opens = [float(x) for x in m5_tuple[0]]
+    highs = [float(x) for x in m5_tuple[1]]
+    lows = [float(x) for x in m5_tuple[2]]
+    closes = [float(x) for x in m5_tuple[3]]
+    n = min(len(opens), len(highs), len(lows), len(closes))
+    if n < 24:
+        return {
+            "signal": "WAIT",
+            "strategyId": "DESTROYER_ANGEL_MOTIF",
+            "state": "AWAITING_M5_DATA",
+            "convictionScore": 0.0,
+            "reason": f"Destroyer Angel Motif ({symbol}): awaiting >= 24 M5 bars (have {n})",
+        }
+
+    opens = opens[:n]
+    highs = highs[:n]
+    lows = lows[:n]
+    closes = closes[:n]
+    t_idx = n - 1
+    entry_ref = float(mid_price if (mid_price is not None and float(mid_price) > 0) else closes[t_idx])
+
+    tr_vals = [
+        max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+        for i in range(max(1, n - 20), n)
+    ]
+    atr_m5 = max(1e-9, sum(tr_vals[-14:]) / float(min(14, len(tr_vals))))
+
+    best_candidate = None
+    latest_expired_seen = False
+    latest_stage_state = "SCANNING_SFP"
+
+    # Scan candidate SFP anchor bars that can produce an MSS within [t_idx - 8 .. t_idx - 1]
+    sfp_start = max(10, t_idx - 16)
+    for i_sfp in range(t_idx - 2, sfp_start - 1, -1):
+        prior_win_start = max(0, i_sfp - 16)
+        if i_sfp - prior_win_start < 8:
+            continue
+        macro_low = min(lows[prior_win_start:i_sfp])
+        macro_high = max(highs[prior_win_start:i_sfp])
+
+        # ------------------------------------------------------------------
+        # PATH 1: BULLISH MOTIF (SSL Sweep -> Bullish MSS -> <=5-bar OB/FVG Retest)
+        # ------------------------------------------------------------------
+        is_bull_sfp = lows[i_sfp] < macro_low and closes[i_sfp] > macro_low
+        if is_bull_sfp:
+            latest_stage_state = "SFP_DETECTED"
+            sweep_wick = lows[i_sfp]
+            internal_swing_h = max(highs[max(0, i_sfp - 5) : i_sfp + 1])
+            i_mss = None
+            for j in range(i_sfp + 1, min(t_idx, i_sfp + 8)):
+                if lows[j] < sweep_wick:
+                    sweep_wick = lows[j]
+                body_j = closes[j] - opens[j]
+                imp2_j = closes[j] - opens[max(i_sfp, j - 1)]
+                if closes[j] > internal_swing_h and body_j > 0 and (body_j >= 0.50 * atr_m5 or imp2_j >= 0.80 * atr_m5):
+                    i_mss = j
+                    break
+
+            if i_mss is not None:
+                bars_since_mss = t_idx - i_mss
+                if bars_since_mss > 5:
+                    latest_expired_seen = True
+                elif 1 <= bars_since_mss <= 5:
+                    # Sweep wick must never be violated after MSS
+                    if min(lows[i_mss + 1 : t_idx + 1]) > sweep_wick:
+                        latest_stage_state = "MSS_CONFIRMED_AWAITING_RETEST"
+                        fvg_zone = None
+                        fvg_formed_idx = i_mss
+                        for k in range(max(2, i_sfp + 1), min(t_idx, i_mss + 2)):
+                            if lows[k] > highs[k - 2] and closes[k - 1] > opens[k - 1]:
+                                fvg_zone = (highs[k - 2], lows[k], "BULLISH_FVG")
+                                fvg_formed_idx = k
+                        ob_zone = None
+                        for k_ob in range(i_mss - 1, i_sfp - 1, -1):
+                            if closes[k_ob] <= opens[k_ob]:
+                                ob_top = min(opens[k_ob], closes[i_mss] - 0.05 * atr_m5)
+                                if ob_top > lows[k_ob]:
+                                    ob_zone = (lows[k_ob], ob_top, "BULLISH_OB")
+                                break
+                        if ob_zone is None:
+                            ob_top = min(max(opens[i_sfp], closes[i_sfp]), closes[i_mss] - 0.05 * atr_m5)
+                            if ob_top > sweep_wick:
+                                ob_zone = (sweep_wick, ob_top, "BULLISH_SWEEP_OB")
+
+                        chosen_zone = fvg_zone if fvg_zone is not None else ob_zone
+                        zone_formed_idx = fvg_formed_idx if fvg_zone is not None else i_mss
+                        if fvg_zone is not None and ob_zone is not None:
+                            chosen_zone = (
+                                min(fvg_zone[0], ob_zone[0]),
+                                max(fvg_zone[1], ob_zone[1]),
+                                "BULLISH_OB_FVG_CONFLUENCE",
+                            )
+                            zone_formed_idx = max(i_mss, fvg_formed_idx)
+
+                        if chosen_zone is not None:
+                            z_low, z_high, z_kind = chosen_zone
+                            already_retested = False
+                            for prev_r in range(zone_formed_idx + 1, t_idx):
+                                if lows[prev_r] <= z_high and closes[prev_r] > (z_high + 0.35 * atr_m5):
+                                    already_retested = True
+                                    break
+                            bar_span = max(1e-9, highs[t_idx] - lows[t_idx])
+                            bull_reject = (closes[t_idx] >= opens[t_idx]) or ((closes[t_idx] - lows[t_idx]) >= 0.35 * bar_span)
+                            if (
+                                not already_retested
+                                and lows[t_idx] <= (z_high + 0.05 * atr_m5)
+                                and closes[t_idx] >= z_low
+                                and closes[t_idx] > sweep_wick
+                                and bull_reject
+                            ):
+                                best_candidate = {
+                                    "side": "BUY",
+                                    "sweepWick": sweep_wick,
+                                    "mssLevel": internal_swing_h,
+                                    "barsSinceMss": bars_since_mss,
+                                    "zoneLow": z_low,
+                                    "zoneHigh": z_high,
+                                    "zoneKind": z_kind,
+                                }
+                                break
+
+        # ------------------------------------------------------------------
+        # PATH 2: BEARISH MOTIF (BSL Sweep -> Bearish MSS -> <=5-bar OB/FVG Retest)
+        # ------------------------------------------------------------------
+        is_bear_sfp = highs[i_sfp] > macro_high and closes[i_sfp] < macro_high
+        if is_bear_sfp:
+            latest_stage_state = "SFP_DETECTED"
+            sweep_wick = highs[i_sfp]
+            internal_swing_l = min(lows[max(0, i_sfp - 5) : i_sfp + 1])
+            i_mss = None
+            for j in range(i_sfp + 1, min(t_idx, i_sfp + 8)):
+                if highs[j] > sweep_wick:
+                    sweep_wick = highs[j]
+                body_j = opens[j] - closes[j]
+                imp2_j = opens[max(i_sfp, j - 1)] - closes[j]
+                if closes[j] < internal_swing_l and body_j > 0 and (body_j >= 0.50 * atr_m5 or imp2_j >= 0.80 * atr_m5):
+                    i_mss = j
+                    break
+
+            if i_mss is not None:
+                bars_since_mss = t_idx - i_mss
+                if bars_since_mss > 5:
+                    latest_expired_seen = True
+                elif 1 <= bars_since_mss <= 5:
+                    if max(highs[i_mss + 1 : t_idx + 1]) < sweep_wick:
+                        latest_stage_state = "MSS_CONFIRMED_AWAITING_RETEST"
+                        fvg_zone = None
+                        fvg_formed_idx = i_mss
+                        for k in range(max(2, i_sfp + 1), min(t_idx, i_mss + 2)):
+                            if highs[k] < lows[k - 2] and closes[k - 1] < opens[k - 1]:
+                                fvg_zone = (highs[k], lows[k - 2], "BEARISH_FVG")
+                                fvg_formed_idx = k
+                        ob_zone = None
+                        for k_ob in range(i_mss - 1, i_sfp - 1, -1):
+                            if closes[k_ob] >= opens[k_ob]:
+                                ob_bot = max(opens[k_ob], closes[i_mss] + 0.05 * atr_m5)
+                                if highs[k_ob] > ob_bot:
+                                    ob_zone = (ob_bot, highs[k_ob], "BEARISH_OB")
+                                break
+                        if ob_zone is None:
+                            ob_bot = max(min(opens[i_sfp], closes[i_sfp]), closes[i_mss] + 0.05 * atr_m5)
+                            if sweep_wick > ob_bot:
+                                ob_zone = (ob_bot, sweep_wick, "BEARISH_SWEEP_OB")
+
+                        chosen_zone = fvg_zone if fvg_zone is not None else ob_zone
+                        zone_formed_idx = fvg_formed_idx if fvg_zone is not None else i_mss
+                        if fvg_zone is not None and ob_zone is not None:
+                            chosen_zone = (
+                                min(fvg_zone[0], ob_zone[0]),
+                                max(fvg_zone[1], ob_zone[1]),
+                                "BEARISH_OB_FVG_CONFLUENCE",
+                            )
+                            zone_formed_idx = max(i_mss, fvg_formed_idx)
+
+                        if chosen_zone is not None:
+                            z_low, z_high, z_kind = chosen_zone
+                            already_retested = False
+                            for prev_r in range(zone_formed_idx + 1, t_idx):
+                                if highs[prev_r] >= z_low and closes[prev_r] < (z_low - 0.35 * atr_m5):
+                                    already_retested = True
+                                    break
+                            bar_span = max(1e-9, highs[t_idx] - lows[t_idx])
+                            bear_reject = (closes[t_idx] <= opens[t_idx]) or ((highs[t_idx] - closes[t_idx]) >= 0.35 * bar_span)
+                            if (
+                                not already_retested
+                                and highs[t_idx] >= (z_low - 0.05 * atr_m5)
+                                and closes[t_idx] <= z_high
+                                and closes[t_idx] < sweep_wick
+                                and bear_reject
+                            ):
+                                best_candidate = {
+                                    "side": "SELL",
+                                    "sweepWick": sweep_wick,
+                                    "mssLevel": internal_swing_l,
+                                    "barsSinceMss": bars_since_mss,
+                                    "zoneLow": z_low,
+                                    "zoneHigh": z_high,
+                                    "zoneKind": z_kind,
+                                }
+                                break
+
+    if best_candidate is None:
+        idle_state = "EXPIRED_5BAR_WINDOW" if (latest_expired_seen and latest_stage_state == "SCANNING_SFP") else latest_stage_state
+        return {
+            "signal": "WAIT",
+            "strategyId": "DESTROYER_ANGEL_MOTIF",
+            "state": idle_state,
+            "convictionScore": 42.0 if latest_stage_state != "SCANNING_SFP" else 35.0,
+            "reason": f"⚔️ Destroyer Angel Motif ({symbol}): {idle_state} — awaiting M5 SFP → MSS → ≤5-bar OB/FVG retest",
+        }
+
+    cand_side = best_candidate["side"]
+    sweep_wick = float(best_candidate["sweepWick"])
+    wick_buffer = max(entry_ref * 0.00015, atr_m5 * 0.12)
+    stop_px = (sweep_wick - wick_buffer) if cand_side == "BUY" else (sweep_wick + wick_buffer)
+    sl_dist = (entry_ref - stop_px) if cand_side == "BUY" else (stop_px - entry_ref)
+    sl_frac = sl_dist / max(1e-9, entry_ref)
+    if sl_dist <= 0 or sl_frac < 0.0003 or sl_frac > 0.035:
+        return {
+            "signal": "WAIT",
+            "strategyId": "DESTROYER_ANGEL_MOTIF",
+            "state": "INVALID_SWEEP_RISK_GEOMETRY",
+            "convictionScore": 40.0,
+            "sweepWickPrice": format_price(sweep_wick),
+            "reason": f"⚔️ Destroyer Angel Motif ({symbol}): rejected invalid sweep-wick SL distance ({sl_frac * 100.0:.3f}%)",
+        }
+
+    # Gate (d): Institutional DXY Correlation Confirmation
+    dxy_gate = evaluate_dxy_correlation_gate(
+        cand_side,
+        symbol=symbol,
+        dxy_closes=dxy_closes,
+        eurusd_closes=eurusd_closes,
+    )
+    if not dxy_gate["confirmed"]:
+        return {
+            "signal": "WAIT",
+            "strategyId": "DESTROYER_ANGEL_MOTIF",
+            "state": "DXY_CORRELATION_VETO",
+            "proposedSide": cand_side,
+            "dxyGate": dxy_gate,
+            "barsSinceMss": best_candidate["barsSinceMss"],
+            "sweepWickPrice": format_price(sweep_wick),
+            "convictionScore": 50.0,
+            "reason": f"⚔️ Destroyer Angel Motif ({symbol}): {dxy_gate['reason']}",
+        }
+
+    # Gate (e): Universal Chop Gate + Exact Sweep-Wick SL & 1:2 R:R (2.0R) TP
+    if chop_enabled and allow_chop_gate:
+        chop_eval = evaluate_universal_chop_gate(
+            symbol,
+            mid_price=entry_ref,
+            m5_closes=closes,
+            m15_closes=m15_closes,
+            h1_closes=h1_closes,
+            proposed_side=cand_side,
+        )
+        if chop_eval.get("chopBlocked"):
+            return {
+                "signal": "WAIT",
+                "strategyId": "DESTROYER_ANGEL_MOTIF",
+                "state": "CHOP_FILTER_BLOCKED",
+                "chopBlocked": True,
+                "dxyGate": dxy_gate,
+                "barsSinceMss": best_candidate["barsSinceMss"],
+                "sweepWickPrice": format_price(sweep_wick),
+                "convictionScore": 48.0,
+                "reason": chop_eval.get("reason") or f"⚔️ Destroyer Angel Motif ({symbol}): blocked by Universal Chop Filter",
+            }
+
+    tp_dist = 2.0 * sl_dist
+    target_px = (entry_ref + tp_dist) if cand_side == "BUY" else max(1e-8, entry_ref - tp_dist)
+    conv_score = round(min(94.0, 74.0 + (6 - best_candidate["barsSinceMss"]) * 2.0 + (4.0 if "CONFLUENCE" in best_candidate["zoneKind"] else 0.0)), 1)
+    return {
+        "signal": cand_side,
+        "strategyId": "DESTROYER_ANGEL_MOTIF",
+        "state": "RETEST_TRIGGERED",
+        "convictionScore": conv_score,
+        "barsSinceMss": best_candidate["barsSinceMss"],
+        "zoneKind": best_candidate["zoneKind"],
+        "zoneLow": format_price(best_candidate["zoneLow"]),
+        "zoneHigh": format_price(best_candidate["zoneHigh"]),
+        "mssLevel": format_price(best_candidate["mssLevel"]),
+        "sweepWickPrice": format_price(sweep_wick),
+        "wickBuffer": wick_buffer,
+        "stopPrice": format_price(stop_px),
+        "targetPrice": format_price(target_px),
+        "stopLossPct": round(sl_frac * 100.0, 4),
+        "takeProfitPct": round(sl_frac * 200.0, 4),
+        "rrRatio": 2.0,
+        "dxyGate": dxy_gate,
+        "chopBlocked": False,
+        "reason": (
+            f"⚔️ Destroyer Angel Motif ({symbol} M5): SFP@{format_price(sweep_wick)} → MSS@{format_price(best_candidate['mssLevel'])} → "
+            f"Bar+{best_candidate['barsSinceMss']} {best_candidate['zoneKind']} Retest | {dxy_gate['reason']} → "
+            f"{cand_side} (SL {format_price(stop_px)} / 2.0R TP {format_price(target_px)})"
+        ),
+    }
+
+
 def _evaluate_smc_stochastic_markov_strategy(
     symbol, preset, mid_price, m5_tuple, min_conv_gate=60.0, m15_tuple=None, h1_tuple=None
 ):
-    """Execute STOCHASTIC_SMC (Preset 3) or MARKOV_SMC_VOTING (Preset 4) multi-timeframe engine."""
+    """Execute Unified MARKOV_SMC_VOTING (with STOCHASTIC_SMC backward-compatible alias) multi-timeframe engine."""
+    canonical_preset = resolve_canonical_strategy_preset(preset, default="MARKOV_SMC_VOTING")
     m5_o, m5_h, m5_l, m5_c, _ = m5_tuple
     if len(m5_c) < 25:
         m5_o, m5_h, m5_l, m5_c, _ = _get_klines_by_interval(symbol, "5m", mid_price=mid_price)
@@ -9107,7 +9742,7 @@ def _evaluate_smc_stochastic_markov_strategy(
             "logReason": f"🔲 Market Regime: SIDEWAYS — waiting for a trend (Stoch K:{stoch_k} | Votes B:{buy_votes} S:{sell_votes})",
         }
 
-    if preset == "MARKOV_SMC_VOTING" and markov_state == "mean_reverting":
+    if canonical_preset == "MARKOV_SMC_VOTING" and markov_state == "mean_reverting":
         return {
             "signal": "WAIT",
             "confidencePct": 40.0,
@@ -9117,6 +9752,7 @@ def _evaluate_smc_stochastic_markov_strategy(
             "stochD": stoch_d,
             "marketRegime": market_regime,
             "markovState": markov_state,
+            "resolvedPreset": canonical_preset,
             "logReason": f"🔀 Markov: MEAN-REVERTING (ER:{er_m15} Vol:{vol_ratio}x) — chaotic market, waiting",
         }
 
@@ -9139,8 +9775,8 @@ def _evaluate_smc_stochastic_markov_strategy(
     elif winning_side == "SELL" and market_regime != "trending_bear":
         winning_side = "WAIT"
 
-    # In MARKOV_SMC_VOTING, also enforce Level 1 Filter #3 (SMA20 M5) and Filter #4 (Last 3 M5 Candles)
-    if preset == "MARKOV_SMC_VOTING" and winning_side in ("BUY", "SELL"):
+    # Unified MARKOV_SMC_VOTING (and STOCHASTIC_SMC alias) enforces Level 1 Filter #3 (SMA20 M5) and Filter #4 (Last 3 M5 Candles)
+    if canonical_preset == "MARKOV_SMC_VOTING" and winning_side in ("BUY", "SELL"):
         sma20_m5 = sum(m5_c[-20:]) / 20.0
         red_count_3 = sum(1 for i in range(-3, 0) if m5_c[i] < m5_o[i])
         green_count_3 = sum(1 for i in range(-3, 0) if m5_c[i] > m5_o[i])
@@ -9154,7 +9790,7 @@ def _evaluate_smc_stochastic_markov_strategy(
     if winning_votes < 6 or confidence_pct < min_conv_gate:
         winning_side = "WAIT"
 
-    markov_tag = f" | Markov:{markov_state}" if preset == "MARKOV_SMC_VOTING" else ""
+    markov_tag = f" | Markov:{markov_state}"
     log_reason = (
         f"📡 Regime:{market_regime}{markov_tag} | EMA_H1:{ema_h1_label} | "
         f"Stoch:K:{stoch_k} | Votes B:{buy_votes} S:{sell_votes} → {winning_side} {int(round(confidence_pct))}%"
@@ -9168,6 +9804,7 @@ def _evaluate_smc_stochastic_markov_strategy(
         "stochD": stoch_d,
         "marketRegime": market_regime,
         "markovState": markov_state,
+        "resolvedPreset": canonical_preset,
         "logReason": log_reason,
     }
 
@@ -9386,6 +10023,7 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
 
     active_preset = str(pine_cfg.get("strategyPreset") or "QUANT_V4_1H_15M").strip().upper()
     is_custom_manual = active_preset == "CUSTOM_MANUAL"
+    is_destroyer_motif = active_preset == "DESTROYER_ANGEL_MOTIF"
     is_5m_hybrid = active_preset == "APEX_5M_HYBRID"
     is_smc_stoch_or_markov = active_preset in ("STOCHASTIC_SMC", "MARKOV_SMC_VOTING")
 
@@ -9394,18 +10032,18 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
         rsi_buy_ceiling = float(pine_cfg.get("rsiBuyMax") or 64.0)
         rsi_sell_floor = float(pine_cfg.get("rsiSellMin") or 38.0)
         min_conv_gate = float(pine_cfg.get("minConviction") or 60.0)
+    elif is_destroyer_motif:
+        rsi_buy_ceiling = 68.0
+        rsi_sell_floor = 32.0
+        min_conv_gate = 62.0
     elif is_5m_hybrid:
         rsi_buy_ceiling = 66.0
         rsi_sell_floor = 38.0
         min_conv_gate = 60.0
-    elif active_preset == "MARKOV_SMC_VOTING":
+    elif active_preset in ("MARKOV_SMC_VOTING", "STOCHASTIC_SMC"):
         rsi_buy_ceiling = 65.0
         rsi_sell_floor = 38.0
         min_conv_gate = 62.0
-    elif active_preset == "STOCHASTIC_SMC":
-        rsi_buy_ceiling = 65.0
-        rsi_sell_floor = 38.0
-        min_conv_gate = 60.0
     else:
         rsi_buy_ceiling = 62.0
         rsi_sell_floor = 38.0
@@ -9483,10 +10121,32 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
             unified_conviction = max(unified_conviction, min_conv_gate)
         base_l2["reason"] = custom_eval["reason"]
         base_l2["customManualEval"] = custom_eval
-    elif is_smc_stoch_or_markov and "unittest" not in sys.modules:
+    elif is_destroyer_motif:
+        motif_eval = evaluate_destroyer_angel_motif(
+            symbol=symbol,
+            m5_tuple=(opens, highs, lows, closes, volumes),
+            mid_price=mid_px,
+            allow_chop_gate=False,
+            chop_enabled=bool(pine_cfg.get("chopFilter", True)),
+        )
+        current_sig = motif_eval["signal"]
+        unified_conviction = float(motif_eval.get("convictionScore") or 40.0)
+        base_l2["reason"] = motif_eval["reason"]
+        base_l2["destroyerMotif"] = motif_eval
+        if current_sig in ("BUY", "SELL"):
+            base_l2["motifBrackets"] = {
+                "stopPrice": motif_eval["stopPrice"],
+                "targetPrice": motif_eval["targetPrice"],
+                "sweepWickPrice": motif_eval["sweepWickPrice"],
+                "wickBuffer": motif_eval["wickBuffer"],
+                "slPct": motif_eval["stopLossPct"] / 100.0,
+                "tpPct": motif_eval["takeProfitPct"] / 100.0,
+                "rrRatio": 2.0,
+            }
+    elif is_smc_stoch_or_markov and ("unittest" not in sys.modules or pine_cfg.get("_allowInUnittest")):
         smc_eval = _evaluate_smc_stochastic_markov_strategy(
             symbol=symbol,
-            preset=active_preset,
+            preset="MARKOV_SMC_VOTING",
             mid_price=mid_px,
             m5_tuple=(opens, highs, lows, closes, volumes),
             min_conv_gate=min_conv_gate,
@@ -9571,6 +10231,25 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
             ):
                 current_sig = "WAIT"
                 unified_conviction = min(unified_conviction, 55.0)
+
+        # Phase 2.1: Deterministic SMC 15m/1H OB/FVG Opposition Shield on Preset 2 (APEX_5M_HYBRID)
+        if (
+            current_sig in ("BUY", "SELL")
+            and pine_cfg.get("oppositionShield", True) is not False
+            and ("unittest" not in sys.modules or pine_cfg.get("_allowInUnittest"))
+        ):
+            opp_prof = get_broker_execution_profile(os.environ.get("ARGUS_BROKER", "ROBOFOREX_MT5"), symbol)
+            opp_eval = evaluate_smc_opposition_shield(
+                symbol=symbol,
+                proposed_side=current_sig,
+                entry_price=mid_px,
+                target_distance_pct=float(opp_prof.get("takeProfitPct") or 0.015),
+            )
+            base_l2["oppositionShield"] = opp_eval
+            if opp_eval["blocked"]:
+                current_sig = "WAIT"
+                unified_conviction = min(unified_conviction, 52.0)
+                base_l2["reason"] = opp_eval["reason"]
     else:
         alt_blocked = bool(alt_gate_eval and not alt_gate_eval.get("allowed"))
         if current_sig == "BUY":
@@ -10073,7 +10752,7 @@ def evaluate_and_update_positions(state, current_symbol, current_price, current_
 
 
 _MT5_SUFFIXES = (
-    ".NYSE", ".NAS", ".PRO", ".ECN", ".RAW", ".STD", "-STD", "-ECN",
+    ".CASH", ".NYSE", ".NAS", ".PRO", ".ECN", ".RAW", ".STD", "-STD", "-ECN",
     ".US", "_I", ".I", ".E", ".M", ".R", ".A", ".S", ".C",
     "+", "#", "M", "C",
 )
@@ -10091,13 +10770,18 @@ _MT5_COMMODITY_ALIASES = {
     "SILVER": "XAG/USD",
     "XAG": "XAG/USD",
     "XAUUSD": "XAU/USD",
+    "PAXGUSD": "XAU/USD",
+    "PAXGUSDT": "XAU/USD",
     "GOLD": "XAU/USD",
 }
 
 
 def _canonicalize_mt5_symbol(mt5_symbol):
     """Normalize a broker MT5 symbol (e.g. 'EURUSD+', 'XTIUSD+', 'USOIL.pro', 'SILVER.pro', 'XAGUSD_i') to ARGUS canonical."""
-    cleaned = str(mt5_symbol or "").strip().upper()
+    import re as _re_sym
+    cleaned = _re_sym.sub(r"\([^)]*\)", "", str(mt5_symbol or "")).strip().upper()
+    if ":" in cleaned:
+        cleaned = cleaned.split(":")[-1].strip()
     for sfx in _MT5_SUFFIXES:
         if cleaned.endswith(sfx) and len(cleaned) > len(sfx):
             candidate_base = cleaned[: -len(sfx)]
@@ -10114,9 +10798,30 @@ def _canonicalize_mt5_symbol(mt5_symbol):
             break
     if cleaned in _MT5_COMMODITY_ALIASES:
         return _MT5_COMMODITY_ALIASES[cleaned]
+    if "_" in cleaned or "-" in cleaned:
+        sep_cand = cleaned.replace("_", "/").replace("-", "/")
+        parts = [p for p in sep_cand.split("/") if p]
+        if len(parts) == 2 and 2 <= len(parts[0]) <= 6 and 3 <= len(parts[1]) <= 4:
+            cleaned = f"{parts[0]}/{parts[1]}"
     if cleaned.endswith("USDT") and len(cleaned) > 4:
         cleaned = cleaned[:-4] + "USD"
     return _argus_auto_canonical_symbol(cleaned)
+
+
+def _canonicalize_backtest_symbol(raw_symbol):
+    """Strictly canonicalize a user/IPC backtest symbol without silently substituting BTC/USD on non-BTC inputs."""
+    if raw_symbol is None:
+        return ""
+    raw_text = str(raw_symbol).strip()
+    if not raw_text:
+        return ""
+    canon = _canonicalize_mt5_symbol(raw_text)
+    if not canon:
+        return ""
+    for ch in canon:
+        if not (ch.isalnum() or ch in ("/", ".", "_", "-")):
+            return ""
+    return canon
 
 
 def _resolve_mt5_symbol(mt5_mod, argus_symbol):
@@ -11789,7 +12494,17 @@ def run_kraken_spot_autopilot_step(
     )
 
     newly_opened_live = []
-    if (not liquidate_all) and (force_trade_side == "BUY" or autopilot_enabled) and not guard_rep.get("entriesBlocked"):
+    wf_blocked_kr, wf_reason_kr = is_strategy_blocked_for_live_mode(
+        active_strategy_id, account_mode="REAL", pine_cfg=pine_cfg
+    )
+    if wf_blocked_kr and (force_trade_side == "BUY" or autopilot_enabled):
+        action_notes.append(wf_reason_kr)
+    if (
+        (not liquidate_all)
+        and (not wf_blocked_kr)
+        and (force_trade_side == "BUY" or autopilot_enabled)
+        and not guard_rep.get("entriesBlocked")
+    ):
         open_syms = set(tracked_open.keys())
         open_alts = sum(1 for s in open_syms if _is_altcoin_symbol(s))
         btc_bearish, _ = _argus_auto_btc_macro_is_bearish(signals)
@@ -13249,13 +13964,29 @@ def mt5_execute_market_order(
             tp_pct = float(tp_pct_override) if (tp_pct_override and float(tp_pct_override) > 0) else float(cand_prof.get("takeProfitPct") or ARGUS_MT5_TAKE_PROFIT_PCT)
 
             # Audit #1: Always compute SL/TP directly from MT5's live executable price (tick.ask / tick.bid),
-            # never from an external Coinbase/Binance/Yahoo reference price.
-            computed_sl = (
-                exec_price * (1.0 - sl_pct) if side_upper == "BUY" else exec_price * (1.0 + sl_pct)
+            # or anchor strictly beyond the sweep wick with exact 1:2 (2.0R) TP when explicit sl_price is supplied.
+            explicit_sl = float(sl_price or 0.0)
+            explicit_tp = float(tp_price or 0.0)
+            using_explicit_sweep_sl = (
+                explicit_sl > 0.0
+                and ((side_upper == "BUY" and explicit_sl < exec_price) or (side_upper == "SELL" and explicit_sl > exec_price))
             )
-            computed_tp = (
-                exec_price * (1.0 + tp_pct) if side_upper == "BUY" else exec_price * (1.0 - tp_pct)
-            )
+            if using_explicit_sweep_sl:
+                computed_sl = explicit_sl
+                sl_dist_exec = abs(exec_price - computed_sl)
+                if explicit_tp > 0.0 and ((side_upper == "BUY" and explicit_tp > exec_price) or (side_upper == "SELL" and explicit_tp < exec_price)):
+                    computed_tp = (exec_price + 2.0 * sl_dist_exec) if get_active_strategy_id(_get_active_pine_config()) == "DESTROYER_ANGEL_MOTIF" else explicit_tp
+                else:
+                    computed_tp = (exec_price + 2.0 * sl_dist_exec) if side_upper == "BUY" else max(1e-8, exec_price - 2.0 * sl_dist_exec)
+                sl_pct = sl_dist_exec / exec_price
+                tp_pct = abs(computed_tp - exec_price) / exec_price
+            else:
+                computed_sl = (
+                    exec_price * (1.0 - sl_pct) if side_upper == "BUY" else exec_price * (1.0 + sl_pct)
+                )
+                computed_tp = (
+                    exec_price * (1.0 + tp_pct) if side_upper == "BUY" else exec_price * (1.0 - tp_pct)
+                )
 
             # Enforce MT5 broker trade_stops_level / trade_freeze_level minimum distance
             if sym_info is not None:
@@ -13387,14 +14118,22 @@ def mt5_execute_market_order(
 
             # Post-fill SL/TP re-anchoring if fill price slipped from pre-fill quote
             if fill_px > 0 and abs(fill_px - exec_price) > 1e-7:
-                re_sl = _mt5_round_price(
-                    sym_info,
-                    fill_px * (1.0 - sl_pct) if side_upper == "BUY" else fill_px * (1.0 + sl_pct),
-                )
-                re_tp_full = _mt5_round_price(
-                    sym_info,
-                    fill_px * (1.0 + tp_pct) if side_upper == "BUY" else fill_px * (1.0 - tp_pct),
-                )
+                if using_explicit_sweep_sl and ((side_upper == "BUY" and norm_sl < fill_px) or (side_upper == "SELL" and norm_sl > fill_px)):
+                    re_sl = norm_sl
+                    re_dist = abs(fill_px - re_sl)
+                    re_tp_full = _mt5_round_price(
+                        sym_info,
+                        (fill_px + 2.0 * re_dist) if side_upper == "BUY" else max(1e-8, fill_px - 2.0 * re_dist),
+                    )
+                else:
+                    re_sl = _mt5_round_price(
+                        sym_info,
+                        fill_px * (1.0 - sl_pct) if side_upper == "BUY" else fill_px * (1.0 + sl_pct),
+                    )
+                    re_tp_full = _mt5_round_price(
+                        sym_info,
+                        fill_px * (1.0 + tp_pct) if side_upper == "BUY" else fill_px * (1.0 - tp_pct),
+                    )
                 re_tp_send = 0.0 if defer_tp_for_min_hold else re_tp_full
                 if abs(re_sl - norm_sl) > 1e-7 or (not defer_tp_for_min_hold and abs(re_tp_send - norm_tp) > 1e-7):
                     try:
@@ -13638,31 +14377,67 @@ def mt5_manage_open_positions(
                 open_ts = float(getattr(pos, "time", 0) or 0)
                 hold_seconds = max(0.0, now_epoch - open_ts) if open_ts > 0 else 120.0
 
-                # Audit #9: Intra-cycle M1 candle high/low tracking so intrabar spikes are never missed
-                m1_high_extremum = None
-                m1_low_extremum = None
-                try:
-                    if open_ts > 0 and hasattr(mt5, "copy_rates_range") and hasattr(mt5, "TIMEFRAME_M1"):
-                        open_dt = datetime.fromtimestamp(max(0.0, open_ts - 60.0), timezone.utc)
-                        now_dt = datetime.now(timezone.utc) + timedelta(minutes=2)
-                        m1_bars = mt5.copy_rates_range(mt5_sym, mt5.TIMEFRAME_M1, open_dt, now_dt)
-                        if m1_bars is not None and len(m1_bars) > 0:
-                            m1_high_extremum = max(float(b["high"]) for b in m1_bars if float(b["high"]) > 0)
-                            m1_low_extremum = min(float(b["low"]) for b in m1_bars if float(b["low"]) > 0)
-                except Exception:
-                    pass
-
+                ticket_meta_pre = open_tickets.get(ticket_key) or {}
+                pos_sid_manage = _extract_strategy_id(
+                    ticket_meta_pre.get("strategyId") or getattr(pos, "comment", "") or _get_active_strategy_preset(),
+                    default="QUANT_V4_1H_15M",
+                )
+                use_closed_m15_trail = (pos_sid_manage == "QUANT_V4_1H_15M")
+                m15_trail_bar_closed = False
+                m15_closed_px = exec_exit_px
                 stored_best = float(ticket_peaks.get(ticket_key, 0.0) or 0.0)
-                if side_str == "BUY":
-                    best_px = max(
-                        entry_p,
-                        stored_best,
-                        exec_exit_px,
-                        float(m1_high_extremum or 0.0),
-                    )
+
+                if use_closed_m15_trail:
+                    # Parity with PF 1.26 backtest: update peak & trail strictly on closed M15 bars (skip M1 wicks)
+                    best_px = stored_best if stored_best > 0 else entry_p
+                    try:
+                        if hasattr(mt5, "copy_rates_from_pos") and hasattr(mt5, "TIMEFRAME_M15"):
+                            closed_m15 = mt5.copy_rates_from_pos(mt5_sym, mt5.TIMEFRAME_M15, 1, 1)
+                            if closed_m15 is not None and len(closed_m15) > 0:
+                                bar_t = int(closed_m15[0]["time"])
+                                last_trail_t = int(ticket_meta_pre.get("lastTrailBarTs") or 0)
+                                # Bar must have closed after position opened and not been processed yet
+                                if bar_t > last_trail_t and (bar_t + 900) > open_ts:
+                                    m15_trail_bar_closed = True
+                                    m15_h = float(closed_m15[0]["high"])
+                                    m15_l = float(closed_m15[0]["low"])
+                                    m15_c = float(closed_m15[0]["close"])
+                                    spread_est = max(0.0, float(tick.ask) - float(tick.bid))
+                                    m15_closed_px = m15_c if side_str == "BUY" else (m15_c + spread_est)
+                                    if side_str == "BUY":
+                                        best_px = max(entry_p, best_px, m15_h)
+                                    else:
+                                        best_px = min(entry_p, best_px, m15_l + spread_est)
+                                    ticket_meta_pre["lastTrailBarTs"] = bar_t
+                                    open_tickets[ticket_key] = ticket_meta_pre
+                                    meta_dirty = True
+                    except Exception:
+                        pass
                 else:
-                    candidates_low = [p_val for p_val in (entry_p, stored_best, exec_exit_px, m1_low_extremum) if p_val and float(p_val) > 0]
-                    best_px = min(candidates_low) if candidates_low else exec_exit_px
+                    # Audit #9: Intra-cycle M1 candle high/low tracking so intrabar spikes are never missed
+                    m1_high_extremum = None
+                    m1_low_extremum = None
+                    try:
+                        if open_ts > 0 and hasattr(mt5, "copy_rates_range") and hasattr(mt5, "TIMEFRAME_M1"):
+                            open_dt = datetime.fromtimestamp(max(0.0, open_ts - 60.0), timezone.utc)
+                            now_dt = datetime.now(timezone.utc) + timedelta(minutes=2)
+                            m1_bars = mt5.copy_rates_range(mt5_sym, mt5.TIMEFRAME_M1, open_dt, now_dt)
+                            if m1_bars is not None and len(m1_bars) > 0:
+                                m1_high_extremum = max(float(b["high"]) for b in m1_bars if float(b["high"]) > 0)
+                                m1_low_extremum = min(float(b["low"]) for b in m1_bars if float(b["low"]) > 0)
+                    except Exception:
+                        pass
+
+                    if side_str == "BUY":
+                        best_px = max(
+                            entry_p,
+                            stored_best,
+                            exec_exit_px,
+                            float(m1_high_extremum or 0.0),
+                        )
+                    else:
+                        candidates_low = [p_val for p_val in (entry_p, stored_best, exec_exit_px, m1_low_extremum) if p_val and float(p_val) > 0]
+                        best_px = min(candidates_low) if candidates_low else exec_exit_px
 
                 if best_px != stored_best:
                     ticket_peaks[ticket_key] = best_px
@@ -13775,9 +14550,11 @@ def mt5_manage_open_positions(
                     continue
 
                 # Dynamically raise hardware SL & TP for BUY, or lower hardware SL & TP for SELL
+                allow_sl_ratchet = (not use_closed_m15_trail) or m15_trail_bar_closed
+                eval_px_for_dyn = m15_closed_px if (use_closed_m15_trail and m15_trail_bar_closed) else exec_exit_px
                 dyn_brackets = _compute_dynamic_trailing_brackets(
                     entry_p,
-                    exec_exit_px,
+                    eval_px_for_dyn,
                     best_px,
                     broker=broker_upper,
                     symbol=canon_sym,
@@ -13794,7 +14571,7 @@ def mt5_manage_open_positions(
                 desired_tp = curr_tp
 
                 if side_str == "BUY":
-                    if desired_sl <= 0 or (cand_sl > desired_sl and cand_sl < exec_exit_px):
+                    if desired_sl <= 0 or (allow_sl_ratchet and cand_sl > desired_sl and cand_sl < exec_exit_px):
                         desired_sl = cand_sl
                     if in_min_hold_window:
                         desired_tp = 0.0
@@ -14071,6 +14848,14 @@ def run_mt5_autopilot_step(
             guard_report.get("blockReason") or "Compliance & Prop Guard paused new entries.",
         )
 
+    wf_blocked_mt5, wf_reason_mt5 = is_strategy_blocked_for_live_mode(
+        active_strategy_id, account_mode=account_mode, pine_cfg=mt5_pine_cfg
+    )
+    if wf_blocked_mt5:
+        snap["walkForwardLiveGated"] = True
+        snap["forceDisarmAutopilot"] = True
+        return _finalize_mt5_snap(snap, wf_reason_mt5)
+
     open_canon_list = [
         _canonicalize_mt5_symbol(p.get("symbol"))
         for p in (snap.get("activePositions") or [])
@@ -14172,7 +14957,13 @@ def run_mt5_autopilot_step(
         cand_profile = get_broker_execution_profile(broker_upper, cand_sym)
         sl_pct = float(cand_profile["stopLossPct"])
         tp_pct = float(cand_profile["takeProfitPct"])
-        if is_alt_cand and active_strategy_id != "CUSTOM_MANUAL":
+        motif_b = cand.get("motifBrackets") if (active_strategy_id == "DESTROYER_ANGEL_MOTIF" and isinstance(cand.get("motifBrackets"), dict)) else None
+        explicit_mt5_sl = float(motif_b.get("stopPrice") or 0.0) if motif_b else 0.0
+        explicit_mt5_tp = float(motif_b.get("targetPrice") or 0.0) if motif_b else 0.0
+        if motif_b:
+            sl_pct = float(motif_b.get("slPct") or sl_pct)
+            tp_pct = float(motif_b.get("tpPct") or tp_pct)
+        elif is_alt_cand and active_strategy_id != "CUSTOM_MANUAL":
             cand_reg_d = cand.get("quantRegime") if isinstance(cand.get("quantRegime"), dict) else {}
             atr_b = compute_altcoin_atr_brackets(
                 float(cand.get("midPrice") or 100.0),
@@ -14187,8 +14978,8 @@ def run_mt5_autopilot_step(
             mt5_creds,
             cand_sym,
             cand_side,
-            0.0,
-            0.0,
+            explicit_mt5_sl,
+            explicit_mt5_tp,
             lot_size=mt5_lot_size,
             sl_pct_override=sl_pct,
             tp_pct_override=tp_pct,
@@ -14266,7 +15057,16 @@ def execute_trade_entry(state, l2_data, force_side=None, mt5_creds=None, manual_
     entry_price = float(l2_data["midPrice"])
     pine_entry_cfg = _get_active_pine_config()
     active_strategy_id = get_active_strategy_id(pine_entry_cfg)
-    if active_strategy_id == "CUSTOM_MANUAL":
+    motif_sim = l2_data.get("motifBrackets") if (active_strategy_id == "DESTROYER_ANGEL_MOTIF" and isinstance(l2_data.get("motifBrackets"), dict)) else None
+    if motif_sim and float(motif_sim.get("stopPrice") or 0.0) > 0:
+        stop_cand_m = float(motif_sim["stopPrice"])
+        sl_dist_m = abs(entry_price - stop_cand_m)
+        risk_pct = max(0.0004, sl_dist_m / max(1e-9, entry_price))
+        reward_pct = risk_pct * 2.0
+        eq_sim = max(100.0, float(state.get("balance_usd") or 10000.0))
+        r_pct_cfg = max(0.25, min(3.0, float(pine_entry_cfg.get("riskPctPerTrade") or 1.0))) / 100.0
+        sim_notional = round(min(eq_sim * 0.92, (eq_sim * r_pct_cfg) / risk_pct), 2)
+    elif active_strategy_id == "CUSTOM_MANUAL":
         risk_pct = max(0.0015, float(pine_entry_cfg.get("stopLossPct") or 0.70) / 100.0)
         reward_pct = max(0.0025, float(pine_entry_cfg.get("takeProfitPct") or 1.50) / 100.0)
         sim_sz = _resolve_custom_sizing_config(pine_cfg=pine_entry_cfg)
@@ -14543,12 +15343,102 @@ def _default_bt_symbol_specs(symbol, ref_price=100.0, broker="ROBOFOREX_MT5"):
     }
 
 
+def _kraken_paginate_official_fx_trades_to_ohlc(symbol, interval="15m", target_start_ms=0, default_sp_pts=12):
+    """Reconstruct multi-month OHLCV bars from Official Kraken Public Spot FX /0/public/Trades?pair=...&since=..."""
+    if "unittest" in sys.modules:
+        return {}
+    k_pair = KRAKEN_FX_METAL_MAP.get(str(symbol or "").strip().upper())
+    if not k_pair:
+        return {}
+    tf_lower = str(interval or "15m").strip().lower()
+    bucket_sec = 3600 if tf_lower in ("1h", "60m") else (900 if tf_lower == "15m" else 300)
+    bucket_ms = bucket_sec * 1000
+    start_sec = max(0.0, float(target_start_ms) / 1000.0)
+    cursor_ns = int(start_sec * 1_000_000_000)
+    now_cut_sec = time.time() - 1800.0
+    buckets = {}
+
+    for _ in range(30):
+        url = f"https://api.kraken.com/0/public/Trades?pair={k_pair}&since={cursor_ns}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.3.1"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            res_obj = payload.get("result") if isinstance(payload, dict) else None
+            if not isinstance(res_obj, dict):
+                break
+            last_ns = int(res_obj.get("last") or 0)
+            rows = next((v for k, v in res_obj.items() if k != "last" and isinstance(v, list)), [])
+            if not rows:
+                break
+            max_row_ts = 0.0
+            for tr in rows:
+                if not isinstance(tr, (list, tuple)) or len(tr) < 3:
+                    continue
+                px = float(tr[0])
+                vol = max(0.0, float(tr[1]))
+                ts_f = float(tr[2])
+                if px <= 0 or ts_f <= 0:
+                    continue
+                if ts_f > max_row_ts:
+                    max_row_ts = ts_f
+                b_ts_ms = (int(ts_f) // bucket_sec) * bucket_ms
+                cur = buckets.get(b_ts_ms)
+                if cur is None:
+                    buckets[b_ts_ms] = [px, px, px, px, vol]
+                else:
+                    if px > cur[1]:
+                        cur[1] = px
+                    if px < cur[2]:
+                        cur[2] = px
+                    cur[3] = px
+                    cur[4] += vol
+            if last_ns <= cursor_ns or max_row_ts >= now_cut_sec:
+                break
+            cursor_ns = last_ns
+            time.sleep(0.18)
+        except Exception:
+            break
+
+    out_by_ts = {}
+    sorted_bucket_keys = sorted(buckets.keys())
+    if sorted_bucket_keys:
+        prev_close = buckets[sorted_bucket_keys[0]][3]
+        first_b = sorted_bucket_keys[0]
+        last_b = sorted_bucket_keys[-1]
+        cur_b = first_b
+        while cur_b <= last_b:
+            vals = buckets.get(cur_b)
+            if vals is not None:
+                o_v, h_v, l_v, c_v, v_v = vals
+                prev_close = c_v
+                out_by_ts[cur_b] = [
+                    cur_b,
+                    str(round(o_v, 6)),
+                    str(round(h_v, 6)),
+                    str(round(l_v, 6)),
+                    str(round(c_v, 6)),
+                    str(round(v_v, 4)),
+                    default_sp_pts,
+                ]
+            else:
+                dt_b = datetime.fromtimestamp(cur_b / 1000.0, timezone.utc)
+                wd = dt_b.weekday()
+                in_fx_session = (wd < 4) or (wd == 4 and dt_b.hour < 22) or (wd == 6 and dt_b.hour >= 22)
+                if in_fx_session and prev_close > 0:
+                    px_s = str(round(prev_close, 6))
+                    out_by_ts[cur_b] = [cur_b, px_s, px_s, px_s, px_s, "0.0", default_sp_pts]
+            cur_b += bucket_ms
+    return out_by_ts
+
+
 def _load_backtest_history(
     symbol="BTC/USD",
     timeframe="5m",
     months=6,
     broker="ROBOFOREX_MT5",
     credentials=None,
+    account_currency=None,
 ):
     """Multi-month historical rate loader with rolling 30-day MT5 chunks and local CSV disk caching."""
     try:
@@ -14557,7 +15447,7 @@ def _load_backtest_history(
         months_clamped = 6
 
     broker_upper = str(broker or os.environ.get("ARGUS_BROKER") or "ROBOFOREX_MT5").strip().upper()
-    canon_sym = _argus_auto_canonical_symbol(symbol)
+    canon_sym = _canonicalize_backtest_symbol(symbol) or _argus_auto_canonical_symbol(symbol)
     sym_slug = "".join(ch if ch.isalnum() else "_" for ch in canon_sym)
     tf_clean = str(timeframe or "5m").strip().lower()
     cache_dir = os.path.join(os.path.dirname(os.path.abspath(STATE_FILE)), "argus_bt_cache")
@@ -14600,13 +15490,17 @@ def _load_backtest_history(
     target_start_dt = now_dt - timedelta(days=30 * months_clamped)
     target_start_ms = int(target_start_dt.timestamp() * 1000)
 
-    specs = _default_bt_symbol_specs(canon_sym, 100.0, broker_upper)
-    specs.update({k: v for k, v in cached_meta.items() if v is not None})
-    acct_ccy = str(cached_meta.get("accountCurrency") or "USD")
-    acct_equity = float(cached_meta.get("accountEquity") or 10000.0)
+    prelim_px = float(by_ts[max(by_ts.keys())][4]) if by_ts else 100.0
+    specs = _default_bt_symbol_specs(canon_sym, prelim_px, broker_upper)
     raw_cached_src = str(cached_meta.get("source") or "").strip()
+    if raw_cached_src == f"{broker_upper}_MT5_HISTORY":
+        specs.update({k: v for k, v in cached_meta.items() if v is not None})
+    default_ccy = str(account_currency or os.environ.get("ARGUS_BACKTEST_CURRENCY") or cached_meta.get("accountCurrency") or "USD").strip().upper()
+    acct_ccy = default_ccy if default_ccy in ("USD", "EUR", "GBP") else "USD"
+    acct_equity = float(cached_meta.get("accountEquity") or 10000.0)
     source_label = raw_cached_src if raw_cached_src and raw_cached_src != "CACHE" else ""
     from_cache = bool(by_ts and source_label)
+    mt5_loaded = False
 
     if "unittest" not in sys.modules and _is_mt5_broker(broker_upper):
         creds = credentials if isinstance(credentials, dict) and credentials else _ACTIVE_MT5_SESSION_CREDS
@@ -14632,7 +15526,7 @@ def _load_backtest_history(
                         mt5_sym = _resolve_mt5_symbol(mt5, canon_sym)
                         s_info = mt5.symbol_info(mt5_sym)
                         a_info = mt5.account_info()
-                        if a_info is not None:
+                        if a_info is not None and not account_currency:
                             acct_ccy = str(getattr(a_info, "currency", "USD") or "USD").upper()
                             eq_live = float(getattr(a_info, "equity", 0.0) or getattr(a_info, "balance", 0.0) or 10000.0)
                             if eq_live > 0:
@@ -14678,7 +15572,6 @@ def _load_backtest_history(
                             chunk_end = min(now_dt + timedelta(minutes=15), chunk_start + timedelta(days=30))
                             c_start_ms = int(chunk_start.timestamp() * 1000)
                             c_end_ms = int(chunk_end.timestamp() * 1000)
-                            # Skip intermediate chunk if already cached on disk
                             if (
                                 min_cached_ms is not None
                                 and max_cached_ms is not None
@@ -14691,6 +15584,7 @@ def _load_backtest_history(
                             rates = mt5.copy_rates_range(mt5_sym, tf_const, chunk_start, chunk_end)
                             if rates is not None and len(rates) > 0:
                                 source_label = f"{broker_upper}_MT5_HISTORY"
+                                mt5_loaded = True
                                 from_cache = False
                                 for r in rates:
                                     ts_ms = int(r["time"]) * 1000
@@ -14719,16 +15613,43 @@ def _load_backtest_history(
         except Exception:
             pass
 
-    # Fallback / supplement for Crypto (Binance paginated) or Yahoo when MT5 history is empty
-    if "unittest" not in sys.modules and len(by_ts) < 65:
-        if canon_sym in SYMBOL_MAP_BINANCE:
-            b_sym = SYMBOL_MAP_BINANCE[canon_sym]
-            b_int = "1h" if tf_clean in ("1h", "60m") else ("15m" if tf_clean == "15m" else "5m")
-            end_cursor = int(now_dt.timestamp() * 1000)
-            max_pages = 8 if b_int == "5m" else 4
+    min_existing_ms = min(by_ts.keys()) if by_ts else None
+    max_existing_ms = max(by_ts.keys()) if by_ts else None
+    now_ms = int(now_dt.timestamp() * 1000)
+    needs_backfill = (
+        len(by_ts) < 65
+        or min_existing_ms is None
+        or min_existing_ms > (target_start_ms + 5 * 86400 * 1000)
+        or max_existing_ms is None
+        or max_existing_ms < (now_ms - 3 * 86400 * 1000)
+    )
+
+    # Official Exchange / Public Institutional Archives when MT5 history is offline or incomplete
+    if "unittest" not in sys.modules and not mt5_loaded and needs_backfill:
+        b_int = "1h" if tf_clean in ("1h", "60m") else ("15m" if tf_clean == "15m" else "5m")
+        if b_int == "5m":
+            max_pages = min(60, max(10, months_clamped * 9 + 2))
+        elif b_int == "15m":
+            max_pages = min(24, max(4, months_clamped * 3 + 2))
+        else:
+            max_pages = min(12, max(2, months_clamped + 1))
+
+        if canon_sym in SYMBOL_MAP_BINANCE or canon_sym == "XAU/USD":
+            b_sym = "PAXGUSDT" if canon_sym == "XAU/USD" else SYMBOL_MAP_BINANCE[canon_sym]
+            arc_label = "BINANCE_PAXG_GOLD_ARCHIVE" if canon_sym == "XAU/USD" else "BINANCE_HISTORICAL_ARCHIVE"
+            end_cursor = now_ms
             for _ in range(max_pages):
                 if end_cursor <= target_start_ms:
                     break
+                if (
+                    min_existing_ms is not None
+                    and max_existing_ms is not None
+                    and min_existing_ms <= target_start_ms + 2 * 86400 * 1000
+                    and end_cursor < max_existing_ms - 3600 * 1000
+                ):
+                    end_cursor = min_existing_ms - 1
+                    if end_cursor <= target_start_ms:
+                        break
                 url = (
                     f"https://api.binance.com/api/v3/klines?symbol={b_sym}"
                     f"&interval={b_int}&limit=1000&endTime={end_cursor}"
@@ -14739,7 +15660,7 @@ def _load_backtest_history(
                         page_rows = json.loads(resp.read().decode("utf-8"))
                     if not isinstance(page_rows, list) or not page_rows:
                         break
-                    source_label = "BINANCE_HISTORICAL_ARCHIVE"
+                    source_label = arc_label
                     from_cache = False
                     earliest_in_page = None
                     for r in page_rows:
@@ -14753,45 +15674,7 @@ def _load_backtest_history(
                             str(float(r[3])),
                             str(float(r[4])),
                             str(float(r[5])),
-                            specs["defaultSpreadPoints"],
-                        ]
-                    if earliest_in_page is None or earliest_in_page >= end_cursor:
-                        break
-                    end_cursor = earliest_in_page - 1
-                except Exception:
-                    break
-        elif canon_sym == "XAU/USD":
-            b_int = "1h" if tf_clean in ("1h", "60m") else ("15m" if tf_clean == "15m" else "5m")
-            end_cursor = int(now_dt.timestamp() * 1000)
-            max_pages = 8 if b_int == "5m" else 4
-            for _ in range(max_pages):
-                if end_cursor <= target_start_ms:
-                    break
-                url = (
-                    f"https://api.binance.com/api/v3/klines?symbol=PAXGUSDT"
-                    f"&interval={b_int}&limit=1000&endTime={end_cursor}"
-                )
-                try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.3.1"})
-                    with urllib.request.urlopen(req, timeout=8) as resp:
-                        page_rows = json.loads(resp.read().decode("utf-8"))
-                    if not isinstance(page_rows, list) or not page_rows:
-                        break
-                    source_label = "BINANCE_PAXG_GOLD_ARCHIVE"
-                    from_cache = False
-                    earliest_in_page = None
-                    for r in page_rows:
-                        ts_ms = int(r[0])
-                        if earliest_in_page is None or ts_ms < earliest_in_page:
-                            earliest_in_page = ts_ms
-                        by_ts[ts_ms] = [
-                            ts_ms,
-                            str(float(r[1])),
-                            str(float(r[2])),
-                            str(float(r[3])),
-                            str(float(r[4])),
-                            str(float(r[5])),
-                            specs["defaultSpreadPoints"],
+                            0,
                         ]
                     if earliest_in_page is None or earliest_in_page >= end_cursor:
                         break
@@ -14799,9 +15682,107 @@ def _load_backtest_history(
                 except Exception:
                     break
         elif canon_sym in KRAKEN_FX_METAL_MAP:
+            if canon_sym == "EUR/USD":
+                end_cursor = now_ms
+                for _ in range(max_pages):
+                    if end_cursor <= target_start_ms:
+                        break
+                    url = (
+                        f"https://api.binance.com/api/v3/klines?symbol=EURUSDT"
+                        f"&interval={b_int}&limit=1000&endTime={end_cursor}"
+                    )
+                    try:
+                        req = urllib.request.Request(url, headers={"User-Agent": "ArgusTradingPlatform/1.3.1"})
+                        with urllib.request.urlopen(req, timeout=8) as resp:
+                            page_rows = json.loads(resp.read().decode("utf-8"))
+                        if not isinstance(page_rows, list) or not page_rows:
+                            break
+                        source_label = "KRAKEN_AND_BINANCE_EUR_FX_ARCHIVE"
+                        from_cache = False
+                        earliest_in_page = None
+                        for r in page_rows:
+                            ts_ms = int(r[0])
+                            if earliest_in_page is None or ts_ms < earliest_in_page:
+                                earliest_in_page = ts_ms
+                            by_ts[ts_ms] = [
+                                ts_ms,
+                                str(float(r[1])),
+                                str(float(r[2])),
+                                str(float(r[3])),
+                                str(float(r[4])),
+                                str(float(r[5])),
+                                specs["defaultSpreadPoints"],
+                            ]
+                        if earliest_in_page is None or earliest_in_page >= end_cursor:
+                            break
+                        end_cursor = earliest_in_page - 1
+                    except Exception:
+                        break
+            elif canon_sym == "USD/JPY":
+                # Triangulate institutional 24/7 USD/JPY candles from Official Binance Public BTCJPY / BTCUSDT klines
+                end_cursor = now_ms
+                for _ in range(max_pages):
+                    if end_cursor <= target_start_ms:
+                        break
+                    url_jpy = f"https://api.binance.com/api/v3/klines?symbol=BTCJPY&interval={b_int}&limit=1000&endTime={end_cursor}"
+                    url_usd = f"https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval={b_int}&limit=1000&endTime={end_cursor}"
+                    try:
+                        req_j = urllib.request.Request(url_jpy, headers={"User-Agent": "ArgusTradingPlatform/1.3.1"})
+                        req_u = urllib.request.Request(url_usd, headers={"User-Agent": "ArgusTradingPlatform/1.3.1"})
+                        with urllib.request.urlopen(req_j, timeout=8) as rj:
+                            jpy_rows = json.loads(rj.read().decode("utf-8"))
+                        with urllib.request.urlopen(req_u, timeout=8) as ru:
+                            usd_rows = json.loads(ru.read().decode("utf-8"))
+                        if not isinstance(jpy_rows, list) or not jpy_rows or not isinstance(usd_rows, list) or not usd_rows:
+                            break
+                        usd_map = {int(u[0]): u for u in usd_rows if isinstance(u, list) and len(u) >= 6 and float(u[4]) > 0}
+                        source_label = "KRAKEN_AND_BINANCE_JPY_FX_ARCHIVE"
+                        from_cache = False
+                        earliest_in_page = None
+                        for r in jpy_rows:
+                            ts_ms = int(r[0])
+                            if earliest_in_page is None or ts_ms < earliest_in_page:
+                                earliest_in_page = ts_ms
+                            u = usd_map.get(ts_ms)
+                            if not u:
+                                continue
+                            u_o, u_h, u_l, u_c = float(u[1]), float(u[2]), float(u[3]), float(u[4])
+                            if min(u_o, u_h, u_l, u_c) <= 0:
+                                continue
+                            fx_o = round(float(r[1]) / u_o, 3)
+                            fx_c = round(float(r[4]) / u_c, 3)
+                            fx_h = round(max(fx_o, fx_c, float(r[2]) / u_h), 3)
+                            fx_l = round(min(fx_o, fx_c, float(r[3]) / u_l), 3)
+                            by_ts[ts_ms] = [
+                                ts_ms,
+                                str(fx_o),
+                                str(fx_h),
+                                str(fx_l),
+                                str(fx_c),
+                                str(round(float(r[5]), 4)),
+                                specs["defaultSpreadPoints"],
+                            ]
+                        if earliest_in_page is None or earliest_in_page >= end_cursor:
+                            break
+                        end_cursor = earliest_in_page - 1
+                    except Exception:
+                        break
+            else:
+                hist_fx = _kraken_paginate_official_fx_trades_to_ohlc(
+                    canon_sym,
+                    interval=tf_clean,
+                    target_start_ms=target_start_ms,
+                    default_sp_pts=specs["defaultSpreadPoints"],
+                )
+                if hist_fx:
+                    source_label = "KRAKEN_OFFICIAL_FX_ARCHIVE"
+                    from_cache = False
+                    by_ts.update(hist_fx)
+
             kr_kl, _, _, _ = _kraken_fetch_official_ohlc(canon_sym, interval=tf_clean, count=720)
             if kr_kl:
-                source_label = "KRAKEN_OFFICIAL_ARCHIVE"
+                if not source_label:
+                    source_label = "KRAKEN_OFFICIAL_ARCHIVE"
                 from_cache = False
                 for r in kr_kl:
                     ts_ms = int(float(r[0]))
@@ -14831,8 +15812,19 @@ def _load_backtest_history(
                         specs["defaultSpreadPoints"],
                     ]
 
-    # Persist deduplicated sorted bars & metadata to disk cache
+    # Recompute non-MT5 symbol specs from real market price BEFORE persisting disk metadata
     all_sorted_ts = sorted(by_ts.keys())
+    if all_sorted_ts:
+        latest_ref_px = float(by_ts[all_sorted_ts[-1]][4])
+        if source_label != f"{broker_upper}_MT5_HISTORY":
+            specs = _default_bt_symbol_specs(canon_sym, latest_ref_px, broker_upper)
+            def_sp = specs["defaultSpreadPoints"]
+            for k in all_sorted_ts:
+                if len(by_ts[k]) > 6 and int(by_ts[k][6] or 0) <= 6 and _is_crypto_symbol(canon_sym) and latest_ref_px >= 1500.0:
+                    by_ts[k][6] = def_sp
+                elif len(by_ts[k]) > 6 and int(by_ts[k][6] or 0) == 0:
+                    by_ts[k][6] = def_sp
+
     if "unittest" not in sys.modules and len(all_sorted_ts) >= 60:
         try:
             os.makedirs(cache_dir, exist_ok=True)
@@ -14858,9 +15850,6 @@ def _load_backtest_history(
         if not source_label:
             source_label = "LOCAL_BT_CSV_CACHE"
             from_cache = True
-        ref_px = float(filtered_bars[-1][4])
-        if cached_meta.get("point") is None and source_label != f"{broker_upper}_MT5_HISTORY":
-            specs = _default_bt_symbol_specs(canon_sym, ref_px, broker_upper)
         first_sec = _bar_ts_seconds(filtered_bars[0][0])
         last_sec = _bar_ts_seconds(filtered_bars[-1][0])
         data_from_iso = datetime.fromtimestamp(first_sec, timezone.utc).strftime("%Y-%m-%d")
@@ -14975,6 +15964,7 @@ def run_strategy_backtest(
     klines_override=None,
     months=6,
     pine_config_override=None,
+    account_currency=None,
 ):
     """Run a multi-month walk-forward backtest with bisect timestamp alignment, next-bar open execution,
     symbol-aware spread + slippage + commission modeling, unified sizing, 4-bucket exit accounting, and CSV export.
@@ -14985,6 +15975,17 @@ def run_strategy_backtest(
         else _get_active_pine_config()
     )
     preset = str(strategy_preset or pine_cfg.get("strategyPreset") or "QUANT_V4_1H_15M").strip().upper()
+    requested_symbol_raw = str(symbol if symbol is not None else "")
+    canon_sym = _canonicalize_backtest_symbol(symbol)
+    if not canon_sym:
+        return {
+            "success": False,
+            "symbol": requested_symbol_raw.strip(),
+            "requestedSymbol": requested_symbol_raw.strip(),
+            "strategyPreset": preset,
+            "error": f"Invalid or empty backtest symbol: {requested_symbol_raw!r}",
+        }
+    symbol = canon_sym
     chop_enabled = pine_cfg.get("chopFilter", True) is not False
     sizing_cfg = _resolve_custom_sizing_config(
         pine_cfg=pine_cfg,
@@ -14999,7 +16000,11 @@ def run_strategy_backtest(
     fixed_risk_ccy_used = sizing_cfg["fixedRiskCurrency"] if sizing_mode_used == "FIXED_CURRENCY_RISK" else None
     fixed_lot_used = sizing_cfg["fixedLotSize"]
 
-    trailing_enabled = bool(pine_cfg.get("trailingEnabled", False)) if preset == "CUSTOM_MANUAL" else True
+    trailing_enabled = (
+        bool(pine_cfg.get("trailingEnabled", False))
+        if preset in ("CUSTOM_MANUAL", "DESTROYER_ANGEL_MOTIF")
+        else True
+    )
     try:
         trailing_act_r = max(0.25, min(5.0, float(pine_cfg.get("trailingActivationR") or 1.0)))
     except Exception:
@@ -15015,7 +16020,13 @@ def run_strategy_backtest(
         months_req = 6
 
     broker_upper = str(broker or "ROBOFOREX_MT5").strip().upper()
-    use_5m = preset in ("APEX_5M_HYBRID", "STOCHASTIC_SMC", "MARKOV_SMC_VOTING", "CUSTOM_MANUAL")
+    use_5m = preset in (
+        "APEX_5M_HYBRID",
+        "STOCHASTIC_SMC",
+        "MARKOV_SMC_VOTING",
+        "DESTROYER_ANGEL_MOTIF",
+        "CUSTOM_MANUAL",
+    )
     interval_code = "5m" if use_5m else "15m"
     base_dur_sec = 300 if use_5m else 900
 
@@ -15031,9 +16042,10 @@ def run_strategy_backtest(
             sp_v = int(float(r[6])) if len(r) > 6 else 0
             bars.append([ts_v, str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]) if len(r) > 5 else "1000", sp_v])
         ref_px = float(bars[-1][4]) if bars else 100.0
+        req_ccy = str(account_currency or os.environ.get("ARGUS_BACKTEST_CURRENCY") or "USD").strip().upper()
         history_meta = {
             **_default_bt_symbol_specs(symbol, ref_px, broker_upper),
-            "accountCurrency": "USD",
+            "accountCurrency": req_ccy if req_ccy in ("USD", "EUR", "GBP") else "USD",
             "accountEquity": 10000.0,
             "source": "SYNTHETIC_TEST_OVERRIDE (NOT LIVE MARKET DATA)",
             "fromCache": False,
@@ -15055,6 +16067,7 @@ def run_strategy_backtest(
             months=months_req,
             broker=broker_upper,
             credentials=mt5_creds,
+            account_currency=account_currency,
         )
         bars = hist_pkg["bars"]
         history_meta = hist_pkg["meta"]
@@ -15144,14 +16157,42 @@ def run_strategy_backtest(
     pre_ema_slow = _compute_ema_series(all_closes_base, slow_period)
     large_sweep_mode = len(bars) > 1500
 
+    # Pre-load timestamp-aligned DXY / EURUSD inverse correlation series for DESTROYER_ANGEL_MOTIF (zero look-ahead)
+    dxy_override_closes = pine_cfg.get("_dxyClosesOverride") if isinstance(pine_cfg.get("_dxyClosesOverride"), list) else None
+    eurusd_override_closes = pine_cfg.get("_eurusdClosesOverride") if isinstance(pine_cfg.get("_eurusdClosesOverride"), list) else None
+    eur_proxy_close_secs = []
+    eur_proxy_closes = []
+    if preset == "DESTROYER_ANGEL_MOTIF" and dxy_override_closes is None and eurusd_override_closes is None:
+        if isinstance(klines_override, list) and symbol == "EUR/USD":
+            eur_proxy_close_secs = [t + 900 for t in m15_open_secs]
+            eur_proxy_closes = list(m15_all_c)
+        elif "unittest" not in sys.modules:
+            if symbol == "EUR/USD":
+                eur_proxy_close_secs = [t + 900 for t in m15_open_secs]
+                eur_proxy_closes = list(m15_all_c)
+            else:
+                eur_pkg = _load_backtest_history(
+                    symbol="EUR/USD",
+                    timeframe="5m",
+                    months=months_req,
+                    broker=broker_upper,
+                    credentials=mt5_creds,
+                )
+                eur_bars = sorted((eur_pkg.get("bars") or []), key=lambda r: _bar_ts_seconds(r[0]))
+                eur_proxy_close_secs = [_bar_ts_seconds(r[0]) + 300 for r in eur_bars]
+                eur_proxy_closes = [float(r[4]) for r in eur_bars]
+
     trades = []
     monthly_map = {}
     active = None
     pending_signal = None
+    pending_motif = None
     cooldown_bars = 0
     skipped_by_spread = 0
     skipped_by_risk = 0
     skipped_by_chop = 0
+    skipped_by_opposition_shield = 0
+    opposition_shield_enabled = pine_cfg.get("oppositionShield", True) is not False
     spread_pts_samples = []
     spread_px_samples = []
     spread_bps_samples = []
@@ -15186,11 +16227,24 @@ def run_strategy_backtest(
         # ------------------------------------------------------------------
         if pending_signal in ("BUY", "SELL") and active is None:
             cand_side = pending_signal
+            queued_motif = pending_motif
             pending_signal = None
+            pending_motif = None
             entry_px = (bar_open + spread_px + slippage_px) if cand_side == "BUY" else max(point_val, bar_open - slippage_px)
-            init_sl = entry_px * (1.0 - sl_pct) if cand_side == "BUY" else entry_px * (1.0 + sl_pct)
-            init_tp = entry_px * (1.0 + tp_pct) if cand_side == "BUY" else entry_px * (1.0 - tp_pct)
-            sl_dist = abs(entry_px - init_sl)
+            if preset == "DESTROYER_ANGEL_MOTIF" and isinstance(queued_motif, dict):
+                sw_px = float(queued_motif.get("sweepWickPrice") or 0.0)
+                w_buf = float(queued_motif.get("wickBuffer") or max(entry_px * 0.00015, point_val * 2.0))
+                init_sl = (sw_px - w_buf) if cand_side == "BUY" else (sw_px + w_buf)
+                sl_valid = (cand_side == "BUY" and 0 < init_sl < entry_px) or (cand_side == "SELL" and init_sl > entry_px)
+                sl_dist = abs(entry_px - init_sl) if sl_valid else 0.0
+                if (not sl_valid) or sl_dist < (entry_px * 0.0003) or sl_dist > (entry_px * 0.035):
+                    skipped_by_risk += 1
+                    continue
+                init_tp = (entry_px + 2.0 * sl_dist) if cand_side == "BUY" else max(point_val, entry_px - 2.0 * sl_dist)
+            else:
+                init_sl = entry_px * (1.0 - sl_pct) if cand_side == "BUY" else entry_px * (1.0 + sl_pct)
+                init_tp = entry_px * (1.0 + tp_pct) if cand_side == "BUY" else entry_px * (1.0 - tp_pct)
+                sl_dist = abs(entry_px - init_sl)
             live_spread_pct = (spread_px / entry_px) * 100.0 if entry_px > 0 else 0.0
 
             # Live Spread Gate parity
@@ -15254,7 +16308,7 @@ def run_strategy_backtest(
         if (
             active is None
             and large_sweep_mode
-            and preset not in ("STOCHASTIC_SMC", "MARKOV_SMC_VOTING", "CUSTOM_MANUAL")
+            and preset not in ("STOCHASTIC_SMC", "MARKOV_SMC_VOTING", "DESTROYER_ANGEL_MOTIF", "CUSTOM_MANUAL")
         ):
             ef = pre_ema_fast[idx]
             es = pre_ema_slow[idx]
@@ -15321,10 +16375,10 @@ def run_strategy_backtest(
         if preset in ("STOCHASTIC_SMC", "MARKOV_SMC_VOTING"):
             smc_eval = _evaluate_smc_stochastic_markov_strategy(
                 symbol,
-                preset,
+                "MARKOV_SMC_VOTING",
                 bar_close,
                 m5_window_tuple,
-                min_conv_gate=float(pine_cfg.get("minConviction") or 60.0),
+                min_conv_gate=float(pine_cfg.get("minConviction") or 62.0),
                 m15_tuple=m15_window_tuple,
                 h1_tuple=h1_window_tuple,
             )
@@ -15358,6 +16412,27 @@ def run_strategy_backtest(
             sig = raw_sig if raw_sig in ("BUY", "SELL") else "HOLD"
             bull_trend = sig == "BUY"
             bear_trend = sig == "SELL"
+        elif preset == "DESTROYER_ANGEL_MOTIF":
+            motif_eur_slice = eurusd_override_closes
+            if motif_eur_slice is None and eur_proxy_close_secs:
+                eur_end = bisect.bisect_right(eur_proxy_close_secs, bar_close_time)
+                if eur_end >= 15:
+                    motif_eur_slice = eur_proxy_closes[max(0, eur_end - 45) : eur_end]
+            motif_bt = evaluate_destroyer_angel_motif(
+                symbol=symbol,
+                m5_tuple=m5_window_tuple,
+                mid_price=bar_close,
+                dxy_closes=dxy_override_closes,
+                eurusd_closes=motif_eur_slice,
+                m15_closes=m15_window_tuple[3],
+                h1_closes=h1_window_tuple[3],
+                allow_chop_gate=False,
+                chop_enabled=chop_enabled,
+            )
+            raw_sig = str(motif_bt.get("signal") or "WAIT").upper()
+            sig = raw_sig if raw_sig in ("BUY", "SELL") else "HOLD"
+            bull_trend = sig == "BUY"
+            bear_trend = sig == "SELL"
         elif preset == "APEX_5M_HYBRID":
             reg = _compute_structural_quant_regime(
                 window, klines_1h=h1_window, mid_price=bar_close, timeframe_label="5m Apex"
@@ -15365,6 +16440,18 @@ def run_strategy_backtest(
             bull_trend = bool(reg.get("bullishTrend"))
             bear_trend = bool(reg.get("bearishTrend"))
             sig = "BUY" if bull_trend else ("SELL" if bear_trend else "HOLD")
+            if opposition_shield_enabled and sig in ("BUY", "SELL"):
+                opp_bt = evaluate_smc_opposition_shield(
+                    symbol=symbol,
+                    proposed_side=sig,
+                    entry_price=bar_close,
+                    m15_tuple=m15_window_tuple,
+                    h1_tuple=h1_window_tuple,
+                    target_distance_pct=tp_pct,
+                )
+                if opp_bt["blocked"]:
+                    skipped_by_opposition_shield += 1
+                    sig = "HOLD"
         else:
             reg = _compute_structural_quant_regime(
                 window, klines_1h=h1_window, mid_price=bar_close, timeframe_label="1H/15m"
@@ -15442,7 +16529,7 @@ def run_strategy_backtest(
                 elif tp_hit:
                     exit_px = active["targetPrice"]
                     exit_reason = "TAKE_PROFIT_TARGET"
-                elif preset == "CUSTOM_MANUAL":
+                elif preset in ("CUSTOM_MANUAL", "DESTROYER_ANGEL_MOTIF"):
                     if trailing_enabled:
                         excursion = (
                             (active["bestPrice"] - entry_p)
@@ -15568,6 +16655,7 @@ def run_strategy_backtest(
                     "entryPrice": format_price(entry_p),
                     "exitPrice": format_price(exit_px),
                     "initialSl": format_price(init_sl),
+                    "initialTp": format_price(active["targetPrice"]),
                     "riskAmount": round(one_r_ccy, 2),
                     "risk_amount": round(one_r_ccy, 2),
                     "pnlR": pnl_r,
@@ -15593,6 +16681,7 @@ def run_strategy_backtest(
                 continue
             # Queue entry for next candle's open (bar_open of idx + 1)
             pending_signal = sig
+            pending_motif = motif_bt if preset == "DESTROYER_ANGEL_MOTIF" else None
 
     tp_wins_list = [t for t in trades if t["exitCategory"] == "TP"]
     trail_wins_list = [t for t in trades if t["exitCategory"] == "TRAIL"]
@@ -15629,6 +16718,7 @@ def run_strategy_backtest(
     return {
         "success": True,
         "symbol": symbol,
+        "requestedSymbol": requested_symbol_raw.strip() or symbol,
         "timeframe": interval_code,
         "barsEvaluated": len(bars),
         "monthsRequested": months_req,
@@ -15647,6 +16737,8 @@ def run_strategy_backtest(
         "totalCommissionCurrency": total_commission_ccy,
         "accountCurrency": acct_ccy,
         "strategyPreset": preset,
+        "resolvedStrategyId": resolve_canonical_strategy_preset(preset),
+        "oppositionShieldEnabled": opposition_shield_enabled if preset == "APEX_5M_HYBRID" else False,
         "tradeDirection": str(pine_cfg.get("tradeDirection") or "BOTH").upper(),
         "chopFilterEnabled": chop_enabled,
         "sizingModeUsed": sizing_mode_used,
@@ -15676,6 +16768,7 @@ def run_strategy_backtest(
         "skippedBySpreadGate": skipped_by_spread,
         "skippedByRiskGate": skipped_by_risk,
         "skippedByChopGate": skipped_by_chop,
+        "skippedByOppositionShield": skipped_by_opposition_shield,
         "monthlyBreakdown": monthly_breakdown,
         "recentTrades": trades[-15:],
         "allTrades": trades[-1000:],
@@ -15720,11 +16813,6 @@ def main():
         "GET_L2"
     )
 
-    symbol = os.environ.get(
-        "ARGUS_SYMBOL",
-        "BTC/USD"
-    )
-
     autopilot = (
         os.environ.get(
             "ARGUS_AUTOPILOT",
@@ -15738,6 +16826,13 @@ def main():
     )
 
     runtime = read_engine_runtime()
+
+    raw_symbol = (
+        runtime.get("symbol")
+        if runtime.get("symbol") is not None and str(runtime.get("symbol")).strip()
+        else os.environ.get("ARGUS_SYMBOL", "BTC/USD")
+    )
+    symbol = _canonicalize_backtest_symbol(raw_symbol) or "BTC/USD"
 
     broker = str(
         runtime.get("broker")
@@ -15808,7 +16903,7 @@ def main():
     if action == "RUN_STRATEGY_BACKTEST":
         try:
             bt_res = run_strategy_backtest(
-                symbol=symbol,
+                symbol=raw_symbol,
                 risk_pct=os.environ.get("ARGUS_RISK_PCT", "1.0"),
                 broker=broker,
                 mt5_creds=mt5_creds,
@@ -15818,7 +16913,7 @@ def main():
         except Exception as exc:
             print(json.dumps({
                 "success": False,
-                "symbol": symbol,
+                "symbol": str(raw_symbol or symbol),
                 "action": "RUN_STRATEGY_BACKTEST",
                 "error": str(exc),
             }))

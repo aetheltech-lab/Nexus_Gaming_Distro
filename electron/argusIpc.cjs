@@ -287,6 +287,87 @@ function isValidEmail(email) {
   return /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(trimmed);
 }
 
+const CANONICAL_IPC_PAIR_ALIASES = Object.freeze({
+  XAUUSD: 'XAU/USD',
+  GOLD: 'XAU/USD',
+  PAXGUSD: 'XAU/USD',
+  PAXGUSDT: 'XAU/USD',
+  XAGUSD: 'XAG/USD',
+  SILVER: 'XAG/USD',
+  WTIUSD: 'WTI/USD',
+  XTIUSD: 'WTI/USD',
+  USOIL: 'WTI/USD',
+  USOUSD: 'WTI/USD',
+  WTI: 'WTI/USD',
+  EURUSD: 'EUR/USD',
+  GBPUSD: 'GBP/USD',
+  USDJPY: 'USD/JPY',
+  USDCHF: 'USD/CHF',
+  AUDUSD: 'AUD/USD',
+  NZDUSD: 'NZD/USD',
+  BTCUSD: 'BTC/USD',
+  XBTUSD: 'BTC/USD',
+  BTCUSDT: 'BTC/USD',
+  ETHUSD: 'ETH/USD',
+  ETHUSDT: 'ETH/USD',
+  SOLUSD: 'SOL/USD',
+  SOLUSDT: 'SOL/USD',
+  BNBUSD: 'BNB/USD',
+  BNBUSDT: 'BNB/USD',
+  XRPUSD: 'XRP/USD',
+  XRPUSDT: 'XRP/USD',
+  DOGEUSD: 'DOGE/USD',
+  DOGEUSDT: 'DOGE/USD',
+  AVAXUSD: 'AVAX/USD',
+  AVAXUSDT: 'AVAX/USD',
+  LINKUSD: 'LINK/USD',
+  LINKUSDT: 'LINK/USD',
+  SUIUSD: 'SUI/USD',
+  SUIUSDT: 'SUI/USD',
+  ADAUSD: 'ADA/USD',
+  ADAUSDT: 'ADA/USD',
+  AAVEUSD: 'AAVE/USD',
+  AAVEUSDT: 'AAVE/USD',
+  NEARUSD: 'NEAR/USD',
+  NEARUSDT: 'NEAR/USD',
+  TONUSD: 'TON/USD',
+  TONUSDT: 'TON/USD'
+});
+
+function normalizeIpcArgusSymbol(rawSymbol) {
+  if (typeof rawSymbol !== 'string') return '';
+  let cleaned = rawSymbol
+    .replace(/\([^)]*\)/g, '')
+    .trim()
+    .toUpperCase()
+    .slice(0, 40);
+  if (!cleaned) return '';
+  if (cleaned.includes(':')) {
+    cleaned = cleaned.split(':').pop().trim();
+  }
+  cleaned = cleaned
+    .replace(/(\.CASH|\.PRO|\.ECN|\.RAW|\.STD|-STD|-ECN|\.NYSE|\.NAS|\.US|_I|\.I|\.E|\.M|\.R|\.A|\.S|\.C|[+#])+$/g, '')
+    .trim();
+  if (/^[A-Z0-9]{2,6}[_-][A-Z0-9]{3,4}$/.test(cleaned)) {
+    cleaned = cleaned.replace(/[_-]/, '/');
+  }
+  const compact = cleaned.replace(/[^A-Z0-9]/g, '');
+  if (CANONICAL_IPC_PAIR_ALIASES[compact]) {
+    return CANONICAL_IPC_PAIR_ALIASES[compact];
+  }
+  if (
+    (compact.endsWith('USD') || compact.endsWith('EUR')) &&
+    compact.length >= 6 &&
+    compact.length <= 7 &&
+    !cleaned.includes('/')
+  ) {
+    cleaned = `${compact.slice(0, -3)}/${compact.slice(-3)}`;
+  }
+  return /^[A-Z0-9][A-Z0-9._-]{0,14}(\/[A-Z0-9]{1,10})?$/.test(cleaned)
+    ? cleaned
+    : '';
+}
+
 function buildSanitizedEngineEnv(overrides = {}) {
   const allowedHostKeys = [
     'SYSTEMROOT',
@@ -2417,18 +2498,23 @@ function registerArgusIpcHandlers() {
         };
       }
 
-      const requestedSymbol =
-        typeof requestPayload?.symbol === 'string' &&
-        requestPayload.symbol.trim()
-          ? requestPayload.symbol.trim().toUpperCase()
-          : 'BTC/USD';
+      const rawSymbolField =
+        typeof requestPayload?.symbol === 'string'
+          ? requestPayload.symbol.trim()
+          : '';
+
+      const requestedSymbol = rawSymbolField
+        ? normalizeIpcArgusSymbol(rawSymbolField)
+        : 'BTC/USD';
 
       if (
+        !requestedSymbol ||
         !/^[A-Z0-9][A-Z0-9._-]{0,14}(\/[A-Z0-9]{1,10})?$/
           .test(requestedSymbol)
       ) {
         return {
           success: false,
+          symbol: rawSymbolField,
           error: 'Invalid market-data symbol.'
         };
       }
@@ -2459,9 +2545,30 @@ function registerArgusIpcHandlers() {
               credentials: {}
             };
           }
+          if (requestedAction === 'RUN_STRATEGY_BACKTEST' && runtimeProfile.broker !== 'ALPACA') {
+            try {
+              const vaultSnap = readBrokerVault();
+              const alpacaSlot =
+                vaultSnap.profiles?.ALPACA_PAPER ||
+                vaultSnap.profiles?.ALPACA_REAL ||
+                vaultSnap.profiles?.ALPACA;
+              if (alpacaSlot) {
+                const dataProf = await loadBrokerRuntimeProfile(
+                  'ALPACA',
+                  alpacaSlot.accountMode === 'REAL' ? 'REAL' : 'PAPER'
+                );
+                if (dataProf?.credentials?.apiKey && dataProf?.credentials?.secretKey) {
+                  runtimeProfile.marketDataCredentials = dataProf.credentials;
+                }
+              }
+            } catch {
+              // Optional read-only market-data credentials for stock/ETF backtests
+            }
+          }
         } else {
           runtimeProfile = await loadBrokerRuntimeProfile(requestedBroker, requestedMode);
         }
+        runtimeProfile.symbol = requestedSymbol;
 
         const enginePath = resolveArgusEnginePath();
 
@@ -2592,11 +2699,12 @@ function registerArgusIpcHandlers() {
                 });
 
                 const runtimeTimeoutMs =
-                  requestedAction === 'RUN_ALPACA_PAPER_AUTOPILOT_STEP' ||
-                  requestedAction === 'RUN_MT5_AUTOPILOT_STEP' ||
                   requestedAction === 'RUN_STRATEGY_BACKTEST'
-                    ? 45000
-                    : 25000;
+                    ? 120000
+                    : requestedAction === 'RUN_ALPACA_PAPER_AUTOPILOT_STEP' ||
+                        requestedAction === 'RUN_MT5_AUTOPILOT_STEP'
+                      ? 45000
+                      : 25000;
 
                 activeEngineChildren.add(child);
                 child.once('exit', () => {
@@ -3162,8 +3270,9 @@ function registerArgusIpcHandlers() {
 
     const symbol =
       typeof payload.symbol === 'string' && payload.symbol.trim()
-        ? payload.symbol.trim().toUpperCase().slice(0, 32)
+        ? normalizeIpcArgusSymbol(payload.symbol) || 'BTC/USD'
         : 'BTC/USD';
+    runtimeProfile.symbol = symbol;
 
     const isBackgroundTelemetry = action === 'GET_L2';
     if (isBackgroundTelemetry && priorityTaskPendingCount > 0) {

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronsUp, Power, RefreshCw, XCircle, Mail, Eye, Calendar, Play, Pause, Globe, Wifi, Bluetooth, Lock, ShieldAlert, Database, Trash2, Sliders, Monitor, Moon, Zap, Book, Settings, PenTool, Terminal, HelpCircle, Folder, Heart, Code, Map, Grid, Send, Box, Target, Shield, Briefcase, Crown, TrendingUp } from 'lucide-react';
+import { ChevronsUp, Power, RefreshCw, XCircle, Mail, Eye, Calendar, Globe, Wifi, Bluetooth, Lock, Database, Trash2, Moon, Book, Settings, MessageCircle, HelpCircle, Folder, Heart, Code, Map, Send, Box, Target, Shield, Briefcase, Crown, TrendingUp } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNexus } from '../context/NexusContext';
 import { useTranslation } from 'react-i18next';
+import DailyBriefingCard from './DailyBriefingCard';
 
 const NexusHUD = ({ onCommand, onReplayTour }) => { 
   const nexus = useNexus();
@@ -21,7 +22,8 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
     toggleMicMute,
     connectLiveBridge,
     disconnectLiveBridge,
-    userProfile
+    userProfile,
+    geminiKey
   } = nexus || {};
 
   const isAdmin = userProfile?.authority === 'Admin';
@@ -90,19 +92,19 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
   // ⚡ THE UPDATED RADIAL MENU: DYNAMICALLY TRANSLATED
   const SECTORS = [
     { id: 'SYSTEM', label: 'SYSTEM', subItems: [
-      { label: 'REBOOT', icon: RefreshCw, action: 'SYS_REBOOT' }, 
+      { label: 'RESTART', icon: RefreshCw, action: 'SYS_REBOOT' }, 
       { label: 'OFF PC', icon: Power, action: 'SYS_OFF' },
       { label: 'SLEEP', icon: Moon, action: 'SYS_SLEEP' },
-      { label: 'EXIT APP', icon: XCircle, action: 'SYS_KILL_APP' } // ⚡ THE NEW KILL SWITCH
+      { label: 'EXIT APP', icon: XCircle, action: 'SYS_KILL_APP' }
     ]},    
     { id: 'ENGINE', label: 'ENGINE', subItems: [
-      { label: 'APP FORGE', icon: Code, action: 'OPEN_APP_BUILDER', isOrangeBg: true }, 
+      { label: 'APP BUILDER', icon: Code, action: 'OPEN_APP_BUILDER', isOrangeBg: true }, 
       { label: t('hud.designer'), icon: Box, action: 'OPEN_DESIGNER', isOrangeBg: true },
       { label: 'BOUNTIES', icon: Briefcase, action: 'OPEN_BOUNTY_HUNTER', isOrangeBg: true }
     ]},   
     { id: 'COMMS', label: 'COMMS', subItems: [
       { label: 'EMAIL', icon: Mail, action: 'OPEN_EMAIL' }, 
-      { label: 'AIRLOCK', icon: Send, action: 'OPEN_APPROVAL_AIRLOCK' }
+      { label: 'POSTS', icon: Send, action: 'OPEN_APPROVAL_AIRLOCK' }
     ]},      
     { id: 'NETWORK', label: 'NETWORK', subItems: [
       { label: 'WIFI', icon: Wifi, action: 'TOGGLE_WIFI' }, 
@@ -111,12 +113,12 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
     ]},    
     { id: 'SECURITY', label: 'SECURITY', subItems: [
       { label: 'LOCK', icon: Lock, action: 'SYS_LOCK' }, 
-      { label: 'VISION', icon: Eye, action: 'OPEN_VISION' }
+      { label: 'CAMERA', icon: Eye, action: 'OPEN_VISION' }
     ]},    
     { id: 'DATABASE', label: 'DATABASE', subItems: [
         { label: t('hud.vault'), icon: Folder, action: 'OPEN_VAULT' }, 
         { label: t('hud.logs'), icon: Database, action: 'OPEN_LOGS' },
-        { label: 'TERM', icon: Terminal, action: 'OPEN_TERMINAL' }, 
+        { label: 'CHAT', icon: MessageCircle, action: 'OPEN_TERMINAL' }, 
         { label: 'CLEAN', icon: Trash2, action: 'SYS_CLEAN' }
     ]},    
     { id: 'CIVIC', label: 'CIVIC', subItems: [
@@ -381,7 +383,7 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                                  <foreignObject x={pos.x - 30} y={pos.y - 20} width="60" height="40" className="pointer-events-none">
                                      <div className="flex flex-col items-center justify-center w-full h-full" style={{ transform: `rotate(${dirMidAngle + 90}deg)` }}>
                                          <Crown size={12} className="text-amber-500 group-hover:text-amber-300 mb-[2px] drop-shadow-[0_0_5px_rgba(245,158,11,0.8)] animate-pulse" />
-                                         <span className="text-[7px] font-black text-amber-500 group-hover:text-amber-300 tracking-widest uppercase drop-shadow-[0_0_2px_rgba(245,158,11,0.8)]">DIRECTOR</span>
+                                         <span className="text-[7px] font-black text-amber-500 group-hover:text-amber-300 tracking-widest uppercase drop-shadow-[0_0_2px_rgba(245,158,11,0.8)]">ADMIN</span>
                                      </div>
                                  </foreignObject>
                              );
@@ -571,7 +573,7 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
                     ? 'bg-cyan-400/20 text-cyan-200 border-cyan-300/80 shadow-[0_0_15px_cyan] hover:bg-cyan-400/40' 
                     : 'bg-cyan-900/40 text-cyan-400 border-cyan-500/50 shadow-[0_0_10px_cyan] hover:bg-cyan-500/20'}`}
             >
-                {isLiveConnected ? 'LIVE: ON' : 'LIVE: OFF'}
+                {isLiveConnected ? 'VOICE: ON' : 'VOICE: OFF'}
             </button>
         </div>
 
@@ -585,7 +587,7 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
             >
               <div className="flex items-center space-x-2 text-cyan-300 font-black text-[11px] tracking-widest uppercase drop-shadow-[0_0_8px_cyan]">
                 <span className="w-2.5 h-2.5 bg-cyan-300 rounded-full animate-pulse shadow-[0_0_10px_cyan]" />
-                <span>Neural Link Active</span>
+                <span>Voice Assistant Active</span>
               </div>
               <div className="text-cyan-100/90 text-[10px] mt-1 tracking-wider font-bold drop-shadow-[0_0_5px_rgba(6,182,212,0.5)]">
                 BANDWIDTH: {networkStats?.bandwidth || '0.0'} MB/S | LATENCY: {networkStats?.latency || '---'}MS
@@ -606,8 +608,8 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
           >
             <div className="bg-cyan-950/70 border-b-2 border-cyan-500/50 p-4 flex justify-between items-start">
               <div>
-                <h2 className="text-cyan-100 font-black tracking-widest uppercase text-xs drop-shadow-[0_0_5px_cyan]">Nexus Command Protocol</h2>
-                <p className="text-cyan-400/90 text-[10px] uppercase tracking-tighter mt-1 font-bold">Acoustic Trigger Registry</p>
+                <h2 className="text-cyan-100 font-black tracking-widest uppercase text-xs drop-shadow-[0_0_5px_cyan]">Voice Commands</h2>
+                <p className="text-cyan-400/90 text-[10px] uppercase tracking-tighter mt-1 font-bold">Quick Command Guide</p>
               </div>
               <button 
                 onClick={(e) => { 
@@ -624,12 +626,12 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
             
             <div className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar">
               <div>
-                <h3 className="text-[11px] font-black text-cyan-300 border-b-2 border-cyan-400/40 pb-1 mb-2 tracking-widest uppercase drop-shadow-[0_0_5px_cyan]">System & Bridge</h3>
+                <h3 className="text-[11px] font-black text-cyan-300 border-b-2 border-cyan-400/40 pb-1 mb-2 tracking-widest uppercase drop-shadow-[0_0_5px_cyan]">System &amp; Voice Assistant</h3>
                 <ul className="space-y-3">
                   {dictionary?.shell?.map((cmd, i) => (
                     <li key={i} className="flex flex-col">
                       <span className="text-white text-xs font-black capitalize drop-shadow-[0_0_3px_cyan]">"{cmd.command}"</span>
-                      <span className="text-cyan-400 text-[10px] italic uppercase tracking-tighter font-bold">{cmd.action || 'Execute local protocol'}</span>
+                      <span className="text-cyan-400 text-[10px] italic uppercase tracking-tighter font-bold">{(cmd.action || 'Run command').replace('Execute Command: ', '')}</span>
                     </li>
                   ))}
                 </ul>
@@ -650,11 +652,13 @@ const NexusHUD = ({ onCommand, onReplayTour }) => {
             </div>
 
             <div className="bg-cyan-950/50 border-t-2 border-cyan-500/40 p-3 text-center">
-              <span className="text-cyan-300 text-[9px] uppercase tracking-widest font-bold">Say "Open Dictionary" to edit.</span>
+              <span className="text-cyan-300 text-[9px] uppercase tracking-widest font-bold">Say "Open Dictionary" or click Commands to edit.</span>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
+      <DailyBriefingCard geminiKey={geminiKey} speak={speak} playSound={playSound} />
 
     </div>
   );

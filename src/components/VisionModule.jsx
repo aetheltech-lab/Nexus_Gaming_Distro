@@ -7,7 +7,7 @@ const VisionModule = () => {
   const canvasRef = useRef(null);
   
   const [isInitializing, setIsInitializing] = useState(true);
-  const [statusText, setStatusText] = useState("LOADING NEURAL WEIGHTS...");
+  const [statusText, setStatusText] = useState("STARTING CAMERA...");
   const [currentFaceCount, setCurrentFaceCount] = useState(0);
   
   const [availableCameras, setAvailableCameras] = useState([]);
@@ -25,7 +25,7 @@ const VisionModule = () => {
   };
 
   const loadBiometrics = async () => {
-      setStatusText("COMPILING BIOMETRIC DATABASE...");
+      setStatusText("LOADING FACE PROFILES...");
       const dbString = localStorage.getItem('nexus_personnel_db');
       if (!dbString) return;
 
@@ -42,9 +42,9 @@ const VisionModule = () => {
 
       if (labeledDescriptors.length > 0) {
           faceMatcherRef.current = new faceapi.FaceMatcher(labeledDescriptors, 0.55);
-          setStatusText("BIOMETRICS COMPILED. AWAITING UPLINK.");
+          setStatusText("FACE PROFILES READY. STARTING VIDEO...");
       } else {
-          setStatusText("NO BIO-HASHES FOUND IN DATABASE.");
+          setStatusText("NO SAVED FACE PROFILES FOUND.");
       }
   };
 
@@ -66,7 +66,7 @@ const VisionModule = () => {
           }
       } catch (error) {
           console.error("Optical System Failure:", error);
-          setStatusText("UPLINK FAILED. CHECK LOGS.");
+          setStatusText("CAMERA UNAVAILABLE. CHECK PERMISSIONS.");
       }
   };
 
@@ -90,7 +90,7 @@ const VisionModule = () => {
         
         await loadBiometrics(); 
 
-        setStatusText("SECURING OPTICAL UPLINK...");
+        setStatusText("CONNECTING TO CAMERA...");
 
         const devices = await navigator.mediaDevices.enumerateDevices();
         const videoDevices = devices.filter(d => d.kind === 'videoinput');
@@ -122,7 +122,7 @@ const VisionModule = () => {
   const cycleCameraFeed = () => {
       if (availableCameras.length <= 1) return;
       
-      setStatusText("SWAPPING OPTICAL FEED...");
+      setStatusText("SWITCHING CAMERA...");
       setIsInitializing(true);
       
       const nextIndex = (activeCameraIndex + 1) % availableCameras.length;
@@ -152,8 +152,8 @@ const VisionModule = () => {
 
       setIsInitializing(false);
       
-      const camName = availableCameras[activeCameraIndex]?.label || "DEFAULT OPTIC";
-      setStatusText(`UPLINK STABLE: ${camName.toUpperCase()}`);
+      const camName = availableCameras[activeCameraIndex]?.label || "DEFAULT CAMERA";
+      setStatusText(`CAMERA ACTIVE: ${camName.toUpperCase()}`);
 
       const camWidth = videoRef.current.videoWidth;
       const camHeight = videoRef.current.videoHeight;
@@ -186,7 +186,7 @@ const VisionModule = () => {
 
         results.forEach((result, i) => {
             const box = resizedDetections[i].detection.box;
-            const displayName = result.label === 'unknown' ? 'Unknown Entity' : result.label.split('::')[0];
+            const displayName = result.label === 'unknown' ? 'Unknown Person' : result.label.split('::')[0];
             const drawBox = new faceapi.draw.DrawBox(box, { 
                 label: displayName,
                 boxColor: result.label === 'unknown' ? 'red' : '#3b82f6', // Civic Blue
@@ -241,7 +241,7 @@ const VisionModule = () => {
         <div className="flex items-center gap-2">
           <Zap size={16} className={isInitializing ? "text-zinc-500 animate-pulse" : "text-blue-500"} />
           <span className="text-[12px] font-bold uppercase tracking-wider text-zinc-100">
-            Sentinel Optical Grid
+            Sentinel Camera
           </span>
         </div>
         
@@ -252,7 +252,7 @@ const VisionModule = () => {
                 className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider uppercase text-blue-500 hover:text-white hover:bg-blue-600 px-3 py-1.5 rounded-md transition-colors border border-blue-500 hover:border-transparent"
               >
                 <Camera size={14} />
-                <span>Swap Feed</span>
+                <span>Switch Camera</span>
               </button>
           )}
 
@@ -279,7 +279,7 @@ const VisionModule = () => {
         <span className={isInitializing ? "animate-pulse" : ""}>{statusText}</span>
         <div className="flex items-center gap-2">
             <Activity size={14} className="text-blue-500" />
-            <span className="text-zinc-300">Entities Detected: {currentFaceCount}</span>
+            <span className="text-zinc-300">People Detected: {currentFaceCount}</span>
         </div>
       </div>
     </div>

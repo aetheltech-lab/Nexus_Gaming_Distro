@@ -3324,5 +3324,386 @@ class ArgusMt5NetPnlCommissionAndSwapTests(unittest.TestCase):
         self.assertEqual(engine.compute_client_account_hash("LOCAL_SIMULATION", "SIM1", account_mode="REAL", is_demo=False), "")
 
 
+class ArgusV850Phase1AndPhase2StrategyTests(unittest.TestCase):
+    """Phase 1 & Phase 2 v8.5.0 regression suite:
+    1. Backtester symbol pass-through & canonicalization (XAU/USD and EUR/USD never default to BTC/USD).
+    2. Preset 2 (APEX_5M_HYBRID) deterministic 15m/1H SMC OB/FVG Opposition Shield.
+    3. Unified Preset 3/4 (MARKOV_SMC_VOTING) + STOCHASTIC_SMC backward-compatibility alias.
+    4. Preset DESTROYER_ANGEL_MOTIF M5 state machine (SFP -> MSS -> <=5-bar OB/FVG retest -> DXY gate -> 2.0R) + Walk-Forward Live Gate.
+    """
+
+    @staticmethod
+    def _build_trending_bars(start_px, step_up, step_pullback, count=180, step_ms=300000):
+        bars = []
+        px = float(start_px)
+        base_ts = 1775000000000
+        for idx in range(count):
+            pct = step_pullback if (idx % 6 == 2) else step_up
+            o_p = px
+            c_p = round(o_p * (1.0 + pct), 5)
+            hi = round(max(o_p, c_p) * 1.0008, 5)
+            lo = round(min(o_p, c_p) * 0.9992, 5)
+            bars.append([base_ts + idx * step_ms, str(o_p), str(hi), str(lo), str(c_p), "2500"])
+            px = c_p
+        return bars
+
+    def test_v8_5_0_backtester_symbol_passthrough_xau_and_eur_never_fallback_to_btc(self):
+        import io
+
+        xau_bars = self._build_trending_bars(start_px=2650.0, step_up=0.0022, step_pullback=-0.0018, count=180)
+        eur_bars = self._build_trending_bars(start_px=1.0820, step_up=0.0014, step_pullback=-0.0011, count=180)
+
+        for xau_alias in ("XAU/USD", "xau/usd", "XAUUSD+", "XAU_USD", "OANDA:XAUUSD.cash", "XAU/USD (Gold)"):
+            res_xau = engine.run_strategy_backtest(
+                symbol=xau_alias,
+                strategy_preset="CUSTOM_MANUAL",
+                risk_pct=2.0,
+                broker="FTMO_MT5",
+                klines_override=xau_bars,
+                pine_config_override={
+                    "enabled": True,
+                    "strategyPreset": "CUSTOM_MANUAL",
+                    "chopFilter": False,
+                    "rsiBuyMax": 85.0,
+                    "minConviction": 45.0,
+                    "riskPctPerTrade": 2.0,
+                    "stopLossPct": 0.60,
+                    "takeProfitPct": 1.20,
+                },
+            )
+            self.assertTrue(res_xau["success"], f"XAU backtest failed for alias {xau_alias}")
+            self.assertEqual(res_xau["symbol"], "XAU/USD")
+            self.assertNotEqual(res_xau["symbol"], "BTC/USD")
+            self.assertGreater(res_xau["totalTrades"], 0)
+            for tr in res_xau["allTrades"]:
+                self.assertEqual(tr["symbol"], "XAU/USD")
+                self.assertTrue(2400.0 <= float(tr["entryPrice"]) <= 3500.0)
+                self.assertIn("initialTp", tr)
+
+        for eur_alias in ("EUR/USD", "EURUSD.pro", "EUR_USD", "FX:EURUSD#"):
+            res_eur = engine.run_strategy_backtest(
+                symbol=eur_alias,
+                strategy_preset="CUSTOM_MANUAL",
+                risk_pct=2.0,
+                broker="FTMO_MT5",
+                klines_override=eur_bars,
+                pine_config_override={
+                    "enabled": True,
+                    "strategyPreset": "CUSTOM_MANUAL",
+                    "chopFilter": False,
+                    "rsiBuyMax": 85.0,
+                    "minConviction": 45.0,
+                    "riskPctPerTrade": 2.0,
+                    "stopLossPct": 0.35,
+                    "takeProfitPct": 0.70,
+                },
+            )
+            self.assertTrue(res_eur["success"], f"EUR backtest failed for alias {eur_alias}")
+            self.assertEqual(res_eur["symbol"], "EUR/USD")
+            self.assertNotEqual(res_eur["symbol"], "BTC/USD")
+            self.assertGreater(res_eur["totalTrades"], 0)
+            for tr in res_eur["allTrades"]:
+                self.assertEqual(tr["symbol"], "EUR/USD")
+                self.assertTrue(1.00 <= float(tr["entryPrice"]) <= 1.35)
+
+        # Confirm XAU/USD and EUR/USD use distinct symbol specs & never share BTC/USD prices
+        self.assertNotEqual(res_xau["avgSpreadPoints"], res_eur["avgSpreadPoints"])
+        self.assertNotEqual(res_xau["allTrades"][0]["entryPrice"], res_eur["allTrades"][0]["entryPrice"])
+
+        # Empty or whitespace symbol must fail explicitly rather than silently simulating BTC/USD
+        res_empty = engine.run_strategy_backtest(symbol="   ", strategy_preset="QUANT_V4_1H_15M", klines_override=xau_bars)
+        self.assertFalse(res_empty["success"])
+        self.assertNotEqual(res_empty.get("symbol"), "BTC/USD")
+
+        # Verify main() reads runtime['symbol'] from stdin JSON (including UTF-8 BOM tolerance) and passes it to run_strategy_backtest
+        captured_calls = []
+
+        def _fake_bt(**kwargs):
+            captured_calls.append(kwargs)
+            return {"success": True, "symbol": engine._canonicalize_backtest_symbol(kwargs["symbol"]), "totalTrades": 1}
+
+        fake_stdin = io.StringIO('\ufeff{"broker":"FTMO_MT5","accountMode":"PAPER","symbol":"EUR/USD","credentials":{}}')
+        fake_stdout = io.StringIO()
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"ARGUS_ACTION": "RUN_STRATEGY_BACKTEST", "ARGUS_SYMBOL": "BTC/USD", "ARGUS_BROKER": "FTMO_MT5"},
+            ),
+            mock.patch.object(sys, "stdin", fake_stdin),
+            mock.patch.object(sys, "stdout", fake_stdout),
+            mock.patch.object(engine, "run_strategy_backtest", side_effect=_fake_bt),
+        ):
+            engine.main()
+        self.assertEqual(len(captured_calls), 1)
+        self.assertEqual(captured_calls[0]["symbol"], "EUR/USD")
+        parsed_out = json.loads(fake_stdout.getvalue().strip())
+        self.assertEqual(parsed_out["symbol"], "EUR/USD")
+
+    def test_v8_5_0_preset2_apex_smc_opposition_shield_blocks_opposing_ob_fvg_and_allows_clear_path(self):
+        # 1. Construct 15m series with an unmitigated Bearish Supply FVG directly overhead [2662.0 - 2668.0]
+        opens_sup, highs_sup, lows_sup, closes_sup, vols_sup = [], [], [], [], []
+        for _ in range(15):
+            opens_sup.append(2670.0)
+            highs_sup.append(2672.0)
+            lows_sup.append(2668.0)
+            closes_sup.append(2669.0)
+            vols_sup.append(1000.0)
+        # Strong bearish displacement candle creating Bearish FVG between lows[-3]=2668.0 and highs[-1]=2658.0
+        opens_sup.append(2668.5)
+        highs_sup.append(2669.0)
+        lows_sup.append(2656.0)
+        closes_sup.append(2657.0)
+        vols_sup.append(3500.0)
+        for _ in range(4):
+            opens_sup.append(2656.5)
+            highs_sup.append(2658.0)
+            lows_sup.append(2654.0)
+            closes_sup.append(2657.5)
+            vols_sup.append(1200.0)
+
+        m15_supply_tuple = (opens_sup, highs_sup, lows_sup, closes_sup, vols_sup)
+        buy_blocked = engine.evaluate_smc_opposition_shield(
+            symbol="XAU/USD",
+            proposed_side="BUY",
+            entry_price=2657.5,
+            m15_tuple=m15_supply_tuple,
+            h1_tuple=None,
+            target_distance_pct=0.0085,
+        )
+        self.assertTrue(buy_blocked["blocked"])
+        self.assertEqual(buy_blocked["blockingZone"]["side"], "SUPPLY")
+        self.assertIn("SMC Opposition Shield", buy_blocked["reason"])
+
+        # SELL in the direction of overhead supply (no underlying demand) must NOT be blocked
+        sell_clear = engine.evaluate_smc_opposition_shield(
+            symbol="XAU/USD",
+            proposed_side="SELL",
+            entry_price=2657.5,
+            m15_tuple=m15_supply_tuple,
+            h1_tuple=None,
+            target_distance_pct=0.0085,
+        )
+        self.assertFalse(sell_clear["blocked"])
+
+        # 2. Construct 15m series with an unmitigated Bullish Demand FVG directly underfoot [1.0810 - 1.0835]
+        opens_dem, highs_dem, lows_dem, closes_dem, vols_dem = [], [], [], [], []
+        for _ in range(15):
+            opens_dem.append(1.0800)
+            highs_dem.append(1.0810)
+            lows_dem.append(1.0792)
+            closes_dem.append(1.0805)
+            vols_dem.append(1000.0)
+        # Strong bullish displacement creating Bullish FVG between 1.0810 and 1.0838
+        opens_dem.append(1.0806)
+        highs_dem.append(1.0848)
+        lows_dem.append(1.0805)
+        closes_dem.append(1.0845)
+        vols_dem.append(3500.0)
+        for _ in range(4):
+            opens_dem.append(1.0842)
+            highs_dem.append(1.0850)
+            lows_dem.append(1.0838)
+            closes_dem.append(1.0840)
+            vols_dem.append(1100.0)
+
+        m15_demand_tuple = (opens_dem, highs_dem, lows_dem, closes_dem, vols_dem)
+        sell_blocked = engine.evaluate_smc_opposition_shield(
+            symbol="EUR/USD",
+            proposed_side="SELL",
+            entry_price=1.0840,
+            m15_tuple=m15_demand_tuple,
+            h1_tuple=None,
+            target_distance_pct=0.0050,
+        )
+        self.assertTrue(sell_blocked["blocked"])
+        self.assertEqual(sell_blocked["blockingZone"]["side"], "DEMAND")
+
+    def test_v8_5_0_unified_preset_markov_smc_voting_and_stochastic_smc_backward_compat_alias(self):
+        self.assertIn("MARKOV_SMC_VOTING", engine.ALLOWED_STRATEGY_IDS)
+        self.assertIn("STOCHASTIC_SMC", engine.ALLOWED_STRATEGY_IDS)
+        self.assertEqual(engine.resolve_canonical_strategy_preset("STOCHASTIC_SMC"), "MARKOV_SMC_VOTING")
+        self.assertEqual(engine.resolve_canonical_strategy_preset("MARKOV_SMC_VOTING"), "MARKOV_SMC_VOTING")
+
+        bars = self._build_trending_bars(start_px=2600.0, step_up=0.0014, step_pullback=-0.0005, count=160)
+        o_l = [float(r[1]) for r in bars[-60:]]
+        h_l = [float(r[2]) for r in bars[-60:]]
+        l_l = [float(r[3]) for r in bars[-60:]]
+        c_l = [float(r[4]) for r in bars[-60:]]
+        v_l = [float(r[5]) for r in bars[-60:]]
+        tup = (o_l, h_l, l_l, c_l, v_l)
+
+        eval_markov = engine._evaluate_smc_stochastic_markov_strategy(
+            "XAU/USD", "MARKOV_SMC_VOTING", c_l[-1], tup, min_conv_gate=62.0, m15_tuple=tup, h1_tuple=tup
+        )
+        eval_alias = engine._evaluate_smc_stochastic_markov_strategy(
+            "XAU/USD", "STOCHASTIC_SMC", c_l[-1], tup, min_conv_gate=62.0, m15_tuple=tup, h1_tuple=tup
+        )
+        self.assertEqual(eval_markov["signal"], eval_alias["signal"])
+        self.assertEqual(eval_markov["confidencePct"], eval_alias["confidencePct"])
+        self.assertEqual(eval_markov["buyVotes"], eval_alias["buyVotes"])
+        self.assertEqual(eval_markov["sellVotes"], eval_alias["sellVotes"])
+        self.assertEqual(eval_alias["resolvedPreset"], "MARKOV_SMC_VOTING")
+
+        bt_markov = engine.run_strategy_backtest(
+            symbol="XAU/USD",
+            strategy_preset="MARKOV_SMC_VOTING",
+            broker="FTMO_MT5",
+            klines_override=bars,
+            pine_config_override={"enabled": True, "strategyPreset": "MARKOV_SMC_VOTING", "minConviction": 62.0},
+        )
+        bt_alias = engine.run_strategy_backtest(
+            symbol="XAU/USD",
+            strategy_preset="STOCHASTIC_SMC",
+            broker="FTMO_MT5",
+            klines_override=bars,
+            pine_config_override={"enabled": True, "strategyPreset": "STOCHASTIC_SMC", "minConviction": 62.0},
+        )
+        self.assertTrue(bt_markov["success"])
+        self.assertTrue(bt_alias["success"])
+        self.assertEqual(bt_alias["strategyPreset"], "STOCHASTIC_SMC")
+        self.assertEqual(bt_alias["resolvedStrategyId"], "MARKOV_SMC_VOTING")
+        self.assertEqual(bt_markov["totalTrades"], bt_alias["totalTrades"])
+        self.assertEqual(bt_markov["netReturnR"], bt_alias["netReturnR"])
+
+    def test_v8_5_0_destroyer_angel_motif_m5_state_machine_dxy_gate_5bar_expiry_and_live_gate(self):
+        # Build deterministic M5 Bullish Destroyer Angel Motif:
+        # Bars 0..19: range [1998.0 .. 2003.0] (macro_low = 1998.0, internal_swing_h = 2003.0)
+        # Bar 20 (SFP): sweeps below 1998.0 down to sweep_wick = 1995.0, closes back above at 1999.2
+        # Bar 21: down-candle OB [1997.5 .. 1999.5]
+        # Bar 22 (MSS): strong bullish displacement [1998.8 -> 2006.5] breaking > 2003.0 & leaving Bullish FVG
+        # Bar 23: continuation [2006.5 -> 2007.2] (low 2005.5 > Bar 21 high 2000.0 -> Bullish FVG [2000.0 .. 2005.5])
+        # Bar 24 (Bar +2 after MSS <= 5): pullback retest dipping to 2002.0 inside FVG/OB and closing green at 2003.8
+        opens, highs, lows, closes, vols = [], [], [], [], []
+        for i in range(20):
+            base = 2000.0 + (0.4 if i % 2 == 0 else -0.4)
+            opens.append(base)
+            highs.append(2003.0 if i == 17 else base + 1.2)
+            lows.append(1998.0 if i == 12 else base - 1.2)
+            closes.append(base + 0.2)
+            vols.append(1000.0)
+        # Bar 20: Macro SSL Sweep (SFP)
+        opens.append(1999.0)
+        highs.append(2000.2)
+        lows.append(1995.0)
+        closes.append(1999.2)
+        vols.append(2200.0)
+        # Bar 21: Bearish Order Block origin candle before displacement
+        opens.append(1999.4)
+        highs.append(2000.0)
+        lows.append(1997.6)
+        closes.append(1998.5)
+        vols.append(1500.0)
+        # Bar 22: Bullish MSS with strong displacement (> 2003.0)
+        opens.append(1998.6)
+        highs.append(2007.0)
+        lows.append(1998.4)
+        closes.append(2006.5)
+        vols.append(4000.0)
+        # Bar 23: Post-MSS impulse completing 3-bar Bullish FVG [2000.0 .. 2005.2]
+        opens.append(2006.4)
+        highs.append(2007.8)
+        lows.append(2005.2)
+        closes.append(2007.0)
+        vols.append(2400.0)
+        # Bar 24 (bars_since_mss = 2 <= 5): Pullback / retest into newly formed FVG & bullish rejection
+        opens.append(2003.2)
+        highs.append(2004.5)
+        lows.append(2001.8)
+        closes.append(2004.0)
+        vols.append(1800.0)
+
+        bearish_dxy = [105.0 - i * 0.08 for i in range(25)]
+        bullish_dxy = [103.0 + i * 0.08 for i in range(25)]
+        bullish_eurusd = [1.0700 + i * 0.0006 for i in range(25)]
+
+        # 1. Valid Bullish Motif + Bearish DXY -> BUY with SL strictly below 1995.0 sweep wick & exact 1:2 (2.0R) TP
+        res_long = engine.evaluate_destroyer_angel_motif(
+            symbol="XAU/USD",
+            m5_tuple=(opens, highs, lows, closes, vols),
+            mid_price=2004.0,
+            dxy_closes=bearish_dxy,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(res_long["signal"], "BUY")
+        self.assertEqual(res_long["strategyId"], "DESTROYER_ANGEL_MOTIF")
+        self.assertEqual(res_long["state"], "RETEST_TRIGGERED")
+        self.assertLessEqual(res_long["barsSinceMss"], 5)
+        self.assertLess(res_long["stopPrice"], 1995.0)
+        sl_dist = 2004.0 - float(res_long["stopPrice"])
+        tp_dist = float(res_long["targetPrice"]) - 2004.0
+        self.assertAlmostEqual(tp_dist / sl_dist, 2.0, places=3)
+
+        # 2. Validated EUR/USD inverse proxy (Bullish EUR/USD == Bearish DXY) confirms Long identically
+        res_proxy = engine.evaluate_destroyer_angel_motif(
+            symbol="XAU/USD",
+            m5_tuple=(opens, highs, lows, closes, vols),
+            mid_price=2004.0,
+            eurusd_closes=bullish_eurusd,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(res_proxy["signal"], "BUY")
+        self.assertEqual(res_proxy["dxyGate"]["source"], "EURUSD_INVERSE_PROXY")
+        self.assertEqual(res_proxy["dxyGate"]["dxyTrend"], "BEARISH")
+
+        # 3. Opposing Bullish DXY must VETO the Long setup
+        res_veto = engine.evaluate_destroyer_angel_motif(
+            symbol="XAU/USD",
+            m5_tuple=(opens, highs, lows, closes, vols),
+            mid_price=2004.0,
+            dxy_closes=bullish_dxy,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(res_veto["signal"], "WAIT")
+        self.assertEqual(res_veto["state"], "DXY_CORRELATION_VETO")
+
+        # 4. Pullback occurring > 5 bars after MSS (e.g., Bar +7) must EXPIRE and return WAIT
+        exp_o, exp_h, exp_l, exp_c, exp_v = list(opens[:-1]), list(highs[:-1]), list(lows[:-1]), list(closes[:-1]), list(vols[:-1])
+        for _ in range(5):
+            exp_o.append(2007.0)
+            exp_h.append(2008.0)
+            exp_l.append(2006.5)
+            exp_c.append(2007.4)
+            exp_v.append(1200.0)
+        # Retest arrives on bar +7 after MSS (expired!)
+        exp_o.append(2003.2)
+        exp_h.append(2004.5)
+        exp_l.append(2001.8)
+        exp_c.append(2004.0)
+        exp_v.append(1800.0)
+        res_expired = engine.evaluate_destroyer_angel_motif(
+            symbol="XAU/USD",
+            m5_tuple=(exp_o, exp_h, exp_l, exp_c, exp_v),
+            mid_price=2004.0,
+            dxy_closes=bearish_dxy,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(res_expired["signal"], "WAIT")
+
+        # 5. Symmetric Bearish Motif + Bullish DXY -> SELL with SL strictly above sweep wick & exact 2.0R TP
+        s_opens = [4000.0 - x for x in opens]
+        s_closes = [4000.0 - x for x in closes]
+        s_highs = [4000.0 - x for x in lows]
+        s_lows = [4000.0 - x for x in highs]
+        res_short = engine.evaluate_destroyer_angel_motif(
+            symbol="XAU/USD",
+            m5_tuple=(s_opens, s_highs, s_lows, s_closes, vols),
+            mid_price=s_closes[-1],
+            dxy_closes=bullish_dxy,
+            allow_chop_gate=False,
+        )
+        self.assertEqual(res_short["signal"], "SELL")
+        self.assertGreater(res_short["stopPrice"], 4000.0 - 1995.0)
+        s_sl_dist = float(res_short["stopPrice"]) - s_closes[-1]
+        s_tp_dist = s_closes[-1] - float(res_short["targetPrice"])
+        self.assertAlmostEqual(s_tp_dist / s_sl_dist, 2.0, places=3)
+
+        # 6. Mandatory Walk-Forward Live Gate blocks REAL mode auto-execution while keeping PAPER & Backtester unlocked
+        blocked_real, reason_real = engine.is_strategy_blocked_for_live_mode("DESTROYER_ANGEL_MOTIF", "REAL")
+        blocked_paper, _ = engine.is_strategy_blocked_for_live_mode("DESTROYER_ANGEL_MOTIF", "PAPER")
+        self.assertTrue(blocked_real)
+        self.assertIn("WALK-FORWARD LIVE GATE", reason_real)
+        self.assertFalse(blocked_paper)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

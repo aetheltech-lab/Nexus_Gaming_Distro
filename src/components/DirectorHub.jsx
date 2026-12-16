@@ -545,8 +545,8 @@ useEffect(() => {
           <div className="flex h-full w-full items-center justify-center bg-zinc-950 text-zinc-100 font-sans p-8">
               <div className="max-w-sm w-full bg-zinc-900 border border-red-500/40 rounded-xl p-8 text-center space-y-4">
                   <ShieldAlert className="mx-auto text-red-500" size={40} />
-                  <h2 className="text-lg font-bold uppercase tracking-widest text-zinc-100">Restricted Sector</h2>
-                  <p className="text-xs text-zinc-400 leading-relaxed">Director Root clearance is required to access this command module.</p>
+                  <h2 className="text-lg font-bold uppercase tracking-widest text-zinc-100">Admin Access Required</h2>
+                  <p className="text-xs text-zinc-400 leading-relaxed">Administrator permissions are required to open this control center.</p>
                   <button onClick={onClose} className="w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 py-2.5 rounded text-xs font-bold uppercase tracking-widest transition-colors">
                       Close Window
                   </button>
@@ -570,8 +570,8 @@ useEffect(() => {
                   <ShieldAlert className="text-red-500" size={18} />
               </div>
               <div>
-                  <h1 className="text-[12px] font-black tracking-widest uppercase text-red-500">Root Command</h1>
-                  <div className="text-[9px] text-zinc-500 font-bold uppercase tracking-widest">Director Access</div>
+                  <h1 className="text-[12px] font-black tracking-widest uppercase text-red-500">Admin Center</h1>
+                  <div className="text-[9px] text-zinc-500 font-bold uppercase tracking-widest">Administrator</div>
               </div>
           </div>
 
@@ -584,7 +584,7 @@ useEffect(() => {
                       : 'bg-transparent border border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900'
                   }`}
               >
-                  <Server size={14} /> Nexus OS
+                  <Server size={14} /> App Overview
               </button>
               
               <button 
@@ -607,7 +607,7 @@ useEffect(() => {
                       : 'bg-transparent border border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900'
                   }`}
               >
-                  <Rocket size={14} /> Nexus Forge
+                  <Rocket size={14} /> App Builder Studio
               </button>
 
               {/* ⚡ AUTONOMOUS DEBUGGER SIDEBAR BUTTON (ADMIN ONLY) */}
@@ -620,7 +620,7 @@ useEffect(() => {
                           : 'bg-transparent border border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900'
                       }`}
                   >
-                      <Bug size={14} /> Debugger Agent
+                      <Bug size={14} /> Code Fixer
                   </button>
               )}
           </div>
@@ -634,7 +634,7 @@ useEffect(() => {
               <div className="p-10 animate-in fade-in slide-in-from-bottom-4 duration-500">
                   <div className="flex items-center gap-3 mb-8 border-b border-zinc-800 pb-4">
                       <Database className="text-blue-500" size={24} />
-                      <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">Global Software Roster</h2>
+                      <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">Users & Subscriptions</h2>
                   </div>
 
                   <div className="grid grid-cols-3 gap-6 mb-8">
@@ -647,7 +647,7 @@ useEffect(() => {
                       </div>
                       <div className="bg-blue-900/10 border border-blue-900/30 p-6 rounded-xl">
                           <div className="flex items-center justify-between mb-4">
-                              <span className="text-[11px] font-bold uppercase tracking-widest text-blue-500">Active Pro Uplinks</span>
+                              <span className="text-[11px] font-bold uppercase tracking-widest text-blue-500">Active Pro Users</span>
                               <Crown className="text-blue-500" size={16} />
                           </div>
                           <div className="text-3xl font-bold text-blue-400">{activeProUsers}</div>
@@ -872,7 +872,7 @@ useEffect(() => {
               <div className="p-10 animate-in fade-in slide-in-from-bottom-4 duration-500">
                   <div className="flex items-center gap-3 mb-8 border-b border-zinc-800 pb-4">
                       <Rocket className="text-purple-500" size={24} />
-                      <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">Nexus Forge: Autonomous Co-Founder</h2>
+                      <h2 className="text-2xl font-bold uppercase tracking-widest text-zinc-100">App Builder Studio: Startup Ideas</h2>
                   </div>
 
                   {/* HIGH-LEVEL METRICS */}
@@ -968,7 +968,7 @@ useEffect(() => {
                                                         }}
                                                         className="w-full bg-blue-600 hover:bg-blue-500 text-white py-2.5 rounded text-[11px] font-bold uppercase tracking-widest flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(37,99,235,0.3)]"
                                                     >
-                                                        <Rocket size={14}/> Promote in Airlock
+                                                        <Rocket size={14}/> Review in Post Queue
                                                     </button>
                                                 </div>
                                             ) : (
@@ -994,7 +994,7 @@ useEffect(() => {
 
                       {/* COLUMN 2: Visual Forge Canvas */}
                       <div className="w-1/3 flex flex-col bg-zinc-950 rounded-xl border border-zinc-800 overflow-hidden relative">
-                          {!hasForgeAccess && <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center p-8 text-center space-y-4"><Zap className="text-purple-500 animate-pulse" size={48}/><h4 className="text-xl font-bold uppercase tracking-widest text-white">Forge Canvas Locked</h4><p className="text-zinc-400 text-xs leading-relaxed max-w-xs mx-auto">Visual rendering requires the Nexus Pro Matrix.</p></div>}
+                          {!hasForgeAccess && <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center p-8 text-center space-y-4"><Zap className="text-purple-500 animate-pulse" size={48}/><h4 className="text-xl font-bold uppercase tracking-widest text-white">App Builder Locked</h4><p className="text-zinc-400 text-xs leading-relaxed max-w-xs mx-auto">Live visual rendering requires Nexus Pro.</p></div>}
                           
                           <div className="h-14 border-b border-zinc-800 bg-black flex items-center justify-between px-5">
                               <div className="flex border border-zinc-800 rounded bg-zinc-900 overflow-hidden">
@@ -1004,7 +1004,7 @@ useEffect(() => {
                           </div>
                           
                           <div className="flex-1 flex items-center justify-center p-6 bg-zinc-900 relative">
-                              {isThinking && <div className="absolute inset-0 z-40 bg-black/80 flex flex-col items-center justify-center text-purple-500 text-xs uppercase font-bold tracking-widest gap-2"><Loader2 className="animate-spin" size={24}/> Forging App Architecture...</div>}
+                              {isThinking && <div className="absolute inset-0 z-40 bg-black/80 flex flex-col items-center justify-center text-purple-500 text-xs uppercase font-bold tracking-widest gap-2"><Loader2 className="animate-spin" size={24}/> Building App Preview...</div>}
                               <div className={`relative bg-black overflow-hidden shadow-[0_0_30px_rgba(168,85,247,0.1)] ${previewMode === 'PC' ? 'w-full h-full rounded-md border border-zinc-800' : 'w-[320px] h-[640px] rounded-[2.5rem] border-[8px] border-zinc-800 shadow-[0_0_40px_rgba(0,0,0,0.5)]'}`}><iframe title="Forge Canvas" srcDoc={previewHtml} sandbox="allow-scripts allow-forms allow-modals" className="w-full h-full border-0 bg-zinc-950"/></div>
                           </div>
                       </div>

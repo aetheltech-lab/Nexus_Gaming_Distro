@@ -284,26 +284,26 @@ const NexusAVModule = ({ onClose }) => {
               <div className="flex items-center justify-between mb-6 border-b border-zinc-800 pb-4">
                 <div className="flex items-center gap-3">
                     <Radar size={20} className="text-blue-500" />
-                    <h3 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">Active Cyber-Surveillance</h3>
+                    <h3 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">Threat Check</h3>
                 </div>
                 <button onClick={engageThreatHunt} disabled={isHunting} className="px-6 py-2 bg-blue-600 text-white font-bold tracking-wider uppercase text-[11px] rounded hover:bg-blue-500 disabled:opacity-50 flex items-center gap-2">
-                    <Eye size={14} /> {isHunting ? 'Sweeping...' : 'Engage Threat Hunt'}
+                    <Eye size={14} /> {isHunting ? 'Checking...' : 'Run Threat Check'}
                 </button>
               </div>
 
               {isHunting ? (
                   <div className="flex flex-col items-center justify-center py-16 text-blue-500 space-y-4">
                       <Radar size={48} className="animate-spin duration-3000" />
-                      <div className="text-[12px] font-bold tracking-widest uppercase animate-pulse">Monitoring Active Memory & Outbound Packets...</div>
+                      <div className="text-[12px] font-bold tracking-widest uppercase animate-pulse">Checking Active Processes & Network Connections...</div>
                   </div>
               ) : huntReport ? (
                   <div className="bg-zinc-950 border border-blue-500/30 p-6 rounded-lg">
-                      <h4 className="text-[11px] text-blue-400 font-bold uppercase tracking-widest mb-3">AI Intelligence Briefing</h4>
+                      <h4 className="text-[11px] text-blue-400 font-bold uppercase tracking-widest mb-3">Security Summary</h4>
                       <p className="text-[13px] text-zinc-300 leading-relaxed font-mono">{huntReport}</p>
                   </div>
               ) : (
                   <div className="text-center py-12 text-zinc-600">
-                      <p className="text-[12px] font-bold tracking-widest uppercase">Surveillance engines standby. Click Engage to rip system memory.</p>
+                      <p className="text-[12px] font-bold tracking-widest uppercase">Ready. Click Run Threat Check to inspect active background processes.</p>
                   </div>
               )}
             </div>
@@ -335,7 +335,7 @@ const NexusAVModule = ({ onClose }) => {
             <div className="max-w-4xl bg-zinc-900 border border-zinc-800 rounded-xl p-8 shadow-sm animate-in fade-in">
               <div className="flex items-center gap-3 mb-6 border-b border-zinc-800 pb-4">
                 <ShieldAlert size={20} className="text-red-500" />
-                <h3 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">Defender Threat Vault</h3>
+                <h3 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">Quarantined Threats</h3>
               </div>
               
               {threats.length === 0 ? (
@@ -367,7 +367,7 @@ const NexusAVModule = ({ onClose }) => {
             <div className="max-w-4xl bg-zinc-900 border border-zinc-800 rounded-xl p-8 shadow-sm animate-in fade-in">
               <div className="flex items-center gap-3 mb-6 border-b border-zinc-800 pb-4">
                 <Settings2 size={20} className="text-blue-500" />
-                <h3 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">Defense Matrix Parameters</h3>
+                <h3 className="text-[14px] font-bold tracking-widest text-zinc-100 uppercase">Security Settings</h3>
               </div>
               
               <div className="space-y-4">
