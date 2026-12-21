@@ -10045,9 +10045,16 @@ def _enrich_with_5node_council_and_ml(symbol, base_l2):
         rsi_sell_floor = 38.0
         min_conv_gate = 62.0
     else:
-        rsi_buy_ceiling = 62.0
-        rsi_sell_floor = 38.0
-        min_conv_gate = 65.0
+        # Preset 1 defaults, overridable via pineConfig for backtest tuning.
+        def _ov(key, default, lo, hi):
+            try:
+                v = float(pine_cfg.get(key))
+            except (TypeError, ValueError):
+                return default
+            return max(lo, min(hi, v)) if v == v else default
+        rsi_buy_ceiling = _ov("rsiBuyMax", 66.0, 10.0, 95.0)
+        rsi_sell_floor = _ov("rsiSellMin", 34.0, 5.0, 90.0)
+        min_conv_gate = _ov("minConviction", 65.0, 30.0, 99.0)
 
     rsi_15m = float(regime.get("rsi14") or 55.0)
     range_pos_24h = float(regime.get("rangePos24h") or 0.50)
@@ -16459,6 +16466,25 @@ def run_strategy_backtest(
             bull_trend = bool(reg.get("bullishTrend"))
             bear_trend = bool(reg.get("bearishTrend"))
             sig = "BUY" if bull_trend else ("SELL" if bear_trend else "HOLD")
+            # Preset 1 tuning gate (backtest parity): defaults = live 65 / RSI 66/34.
+            if sig in ("BUY", "SELL"):
+                def _bt_ov(key, default, lo, hi):
+                    try:
+                        v = float(pine_cfg.get(key))
+                    except (TypeError, ValueError):
+                        return default
+                    return max(lo, min(hi, v)) if v == v else default
+                _min_conv = _bt_ov("minConviction", 65.0, 30.0, 99.0)
+                _rsi_buy = _bt_ov("rsiBuyMax", 66.0, 10.0, 95.0)
+                _rsi_sell = _bt_ov("rsiSellMin", 34.0, 5.0, 90.0)
+                _rsi = float(reg.get("rsi14") or 55.0)
+                _score = 34.0 + (12.0 if ((sig == "BUY" and 52.0 <= _rsi <= 66.0) or (sig == "SELL" and 34.0 <= _rsi <= 48.0)) else 0.0) + min(24.0, float(reg.get("breakoutVelocityScore") or 0.0) * 0.8) + 10.0
+                if _score < _min_conv:
+                    sig = "HOLD"
+                elif sig == "BUY" and _rsi > _rsi_buy:
+                    sig = "HOLD"
+                elif sig == "SELL" and _rsi < _rsi_sell:
+                    sig = "HOLD"
 
         if chop_enabled and sig in ("BUY", "SELL"):
             chop_eval = evaluate_universal_chop_gate(

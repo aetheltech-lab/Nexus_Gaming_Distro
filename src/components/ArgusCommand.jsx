@@ -14,6 +14,10 @@ import {
 } from '../utils/argusBridge';
 import { useArgusCloudSync } from '../hooks/useArgusCloudSync';
 import {
+  getArgusAssetTestStatus,
+  ARGUS_ASSET_TEST_DOT_CLASS
+} from '../utils/argusAssetTestStatus';
+import {
   announceArgusGuardLockViaJarvis,
   announceArgusPositionsViaJarvis,
   announceArgusProfitMilestoneViaJarvis,
@@ -4358,6 +4362,7 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                     assetSignalsMap[sym]?.signal ||
                     'WAIT';
                   const isSelected = argusSymbol === sym;
+                  const testStatus = getArgusAssetTestStatus(sym);
                   const isCustomFilter = pineConfig.assetFilterMode === 'CUSTOM';
                   const isAssetEnabled =
                     !isBrokerLocked &&
@@ -4428,13 +4433,13 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                       className={`py-1 rounded text-[8px] font-mono font-black border transition-all text-center truncate px-0.5 flex items-center justify-center gap-0.5 ${colorClasses} ${
                         isSelected && !isBrokerLocked ? 'ring-2 ring-cyan-300 scale-[1.03] z-10' : 'opacity-90 hover:opacity-100'
                       }`}
-                      title={
+                      title={`${
                         isBrokerLocked
                           ? lockInfo.reason
                           : isCustomFilter
                             ? `${sym} · Click to toggle trading ON/OFF (${isAssetEnabled ? 'ENABLED' : 'SKIPPED'})`
                             : `${sym} · Signal: ${symSignal}`
-                      }
+                      } | Test status: ${testStatus.label} — ${testStatus.detail}. Not locked: trading choice is yours.`}
                     >
                       {isBrokerLocked ? (
                         <span className="text-red-400">🔒</span>
@@ -4454,9 +4459,21 @@ const ArgusCommand = ({ onClose, isHidden = false, nexus = null, embedded = fals
                         />
                       )}
                       <span>{formatShortSymbol(sym)}</span>
+                      <span
+                        aria-label={`Test status: ${testStatus.label}`}
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ring-1 ring-black/60 ${ARGUS_ASSET_TEST_DOT_CLASS[testStatus.level] || ARGUS_ASSET_TEST_DOT_CLASS.grey}`}
+                      />
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="mb-2 px-1 text-[8px] text-zinc-400 flex flex-wrap gap-x-2 gap-y-0.5">
+                <span><span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 align-middle" /> Tested/passed</span>
+                <span><span className="inline-block w-1.5 h-1.5 rounded-full bg-yellow-400 align-middle" /> Thin edge</span>
+                <span><span className="inline-block w-1.5 h-1.5 rounded-full bg-red-500 align-middle" /> Tested/failed</span>
+                <span><span className="inline-block w-1.5 h-1.5 rounded-full bg-zinc-500 align-middle" /> Not tested</span>
+                <span className="text-zinc-500">Dots inform only — no asset is locked by them.</span>
               </div>
 
               {/* SIGNAL LIGHTS */}
