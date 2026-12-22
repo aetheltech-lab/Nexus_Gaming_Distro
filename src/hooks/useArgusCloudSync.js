@@ -233,7 +233,7 @@ export const buildRedactedOpsStatus = (livePayload = {}, nowMs = Date.now(), pcO
   return {
     schemaVersion: 1,
     generatedAt: new Date(nowMs).toISOString(),
-    appVersion: String(livePayload.appVersion || '8.5.0'),
+    appVersion: String(livePayload.appVersion || '8.5.2'),
     argusVersion: String(livePayload.argusVersion || '1.3.1'),
     pcOnline: Boolean(pcOnline),
     forwardTest: {
@@ -400,7 +400,7 @@ export const useArgusCloudSync = ({
     return {
       pcOnline: true,
       lastHeartbeatMs: Date.now(),
-      appVersion: String(packageInfo?.version || '8.5.0'),
+      appVersion: String(packageInfo?.version || '8.5.2'),
       argusVersion: String(s.argusVersion || '1.3.1'),
       activeBroker: String(s.brokerProvider || 'ROBOFOREX_MT5'),
       brokerLabel: String(s.brokerLabel || s.brokerProvider || 'MT5 ECN'),

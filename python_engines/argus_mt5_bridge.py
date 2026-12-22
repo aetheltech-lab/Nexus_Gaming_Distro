@@ -5538,6 +5538,7 @@ def _compute_dynamic_trailing_brackets(
     signal=None,
     imbalance_pct=None,
     initial_sl_price=None,
+    strategy_preset=None,
 ):
     """Compute dynamic rising Take-Profit & breathing Trailing Stop-Loss for BUY and SELL positions."""
     entry = _argus_auto_decimal(entry_price)
@@ -5642,6 +5643,8 @@ def _compute_dynamic_trailing_brackets(
     # Protects full designed 1.76R-1.89R Take-Profit; never chokes winners on micro-pullbacks.
     one_r_pct = base_sl_pct if base_sl_pct > Decimal("0") else Decimal("0.0065")
     peak_r = peak_pnl_pct / one_r_pct
+    closed_r = pnl_pct / one_r_pct
+    preset_u = str(strategy_preset or "").strip().upper()
     be_lock_pct = fee_pct + Decimal("0.0006")
     breath_normal = (one_r_pct * Decimal("0.55")).quantize(Decimal("0.00001"))
     breath_rev = (one_r_pct * Decimal("0.40")).quantize(Decimal("0.00001"))
@@ -5659,6 +5662,10 @@ def _compute_dynamic_trailing_brackets(
         # Stage 1 (+1.00R): Move stop to Breakeven + fee/spread buffer and let runner reach TP
         trailing_armed = True
         dynamic_sl_pct = be_lock_pct
+    elif preset_u == "QUANT_V4_1H_15M" and closed_r >= Decimal("0.50"):
+        # Stage 0 (Preset 1 BE +0.5R CLOSED): Move stop to exact entry (0.0R, no fee offset)
+        trailing_armed = True
+        dynamic_sl_pct = Decimal("0")
 
     if side_upper == "SELL":
         # For SELL (Short): positive dynamic_sl_pct means SL is lowered BELOW entry_price (locking profit!)
@@ -14569,27 +14576,36 @@ def mt5_manage_open_positions(
                     signal=sym_sig,
                     imbalance_pct=sym_imb,
                     initial_sl_price=stored_init_sl,
+                    strategy_preset=pos_sid_manage,
                 )
                 cand_sl = _mt5_round_price(sym_info, dyn_brackets["stopPrice"])
                 cand_tp = _mt5_round_price(sym_info, dyn_brackets["targetPrice"])
                 stored_init_tp = _mt5_round_price(sym_info, float(ticket_meta_rec.get("initialTp") or 0.0))
 
+                sym_point = float(getattr(sym_info, "point", 0.0) or 0.0)
+                min_stop_dist = max(0, int(getattr(sym_info, "trade_stops_level", 0) or 0)) * sym_point
+                freeze_dist = max(0, int(getattr(sym_info, "trade_freeze_level", 0) or 0)) * sym_point
+
                 desired_sl = curr_sl
                 desired_tp = curr_tp
 
                 if side_str == "BUY":
-                    if desired_sl <= 0 or (allow_sl_ratchet and cand_sl > desired_sl and cand_sl < exec_exit_px):
+                    if (desired_sl <= 0 and cand_sl > 0 and cand_sl < (exec_exit_px - min_stop_dist)) or (
+                        desired_sl > 0 and allow_sl_ratchet and cand_sl > desired_sl and cand_sl < (exec_exit_px - min_stop_dist)
+                    ):
                         desired_sl = cand_sl
                     if in_min_hold_window:
                         desired_tp = 0.0
                     else:
                         tp_candidate = max(cand_tp, stored_init_tp) if stored_init_tp > 0 else cand_tp
-                        if (desired_tp <= 0 and tp_candidate > exec_exit_px) or (
-                            tp_candidate > desired_tp and tp_candidate > exec_exit_px
+                        if (desired_tp <= 0 and tp_candidate > (exec_exit_px + min_stop_dist)) or (
+                            tp_candidate > desired_tp and tp_candidate > (exec_exit_px + min_stop_dist)
                         ):
                             desired_tp = tp_candidate
                 else:
-                    if desired_sl <= 0 or (cand_sl < desired_sl and cand_sl > exec_exit_px):
+                    if (desired_sl <= 0 and cand_sl > (exec_exit_px + min_stop_dist)) or (
+                        desired_sl > 0 and allow_sl_ratchet and cand_sl < desired_sl and cand_sl > (exec_exit_px + min_stop_dist)
+                    ):
                         desired_sl = cand_sl
                     if in_min_hold_window:
                         desired_tp = 0.0
@@ -14599,8 +14615,8 @@ def mt5_manage_open_positions(
                             if (stored_init_tp > 0 and cand_tp > 0)
                             else (cand_tp or stored_init_tp)
                         )
-                        if (desired_tp <= 0 and 0 < tp_candidate < exec_exit_px) or (
-                            0 < tp_candidate < desired_tp and tp_candidate < exec_exit_px
+                        if (desired_tp <= 0 and 0 < tp_candidate < (exec_exit_px - min_stop_dist)) or (
+                            0 < tp_candidate < desired_tp and tp_candidate < (exec_exit_px - min_stop_dist)
                         ):
                             desired_tp = tp_candidate
 
@@ -14610,7 +14626,11 @@ def mt5_manage_open_positions(
                         int(max_daily_requests or 0) > 0
                         and _mt5_get_daily_request_count() >= int(max_daily_requests)
                     )
-                    if (not req_cap_hit) or curr_sl <= 0:
+                    sltp_frozen = freeze_dist > 0 and (
+                        (curr_sl > 0 and abs(exec_exit_px - curr_sl) <= freeze_dist)
+                        or (curr_tp > 0 and abs(exec_exit_px - curr_tp) <= freeze_dist)
+                    )
+                    if (not sltp_frozen) and ((not req_cap_hit) or curr_sl <= 0):
                         sltp_req = {
                             "action": mt5.TRADE_ACTION_SLTP,
                             "position": ticket_id,
@@ -16601,6 +16621,7 @@ def run_strategy_backtest(
                             signal=sig,
                             imbalance_pct=15.0 if sig == "BUY" else (-15.0 if sig == "SELL" else 0.0),
                             initial_sl_price=init_sl,
+                            strategy_preset=preset,
                         )
                         if side == "BUY" and dyn["stopPrice"] > active["stopPrice"] and dyn["stopPrice"] < exec_close_px:
                             active["stopPrice"] = dyn["stopPrice"]

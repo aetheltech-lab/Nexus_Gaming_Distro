@@ -3704,6 +3704,79 @@ class ArgusV850Phase1AndPhase2StrategyTests(unittest.TestCase):
         self.assertIn("WALK-FORWARD LIVE GATE", reason_real)
         self.assertFalse(blocked_paper)
 
+    def test_preset1_closed_bar_half_r_breakeven_stage0_parity(self):
+        # 1. Preset 1 BUY: closed_r >= 0.50 moves SL to exact entry (0.0R, no fee offset)
+        buy_be = engine._compute_dynamic_trailing_brackets(
+            100.0,
+            100.50,
+            100.55,
+            broker="FTMO_MT5",
+            symbol="XAU/USD",
+            side="BUY",
+            initial_sl_price=99.0,  # 1R = 1.00
+            strategy_preset="QUANT_V4_1H_15M",
+        )
+        self.assertTrue(buy_be["trailingArmed"])
+        self.assertEqual(buy_be["stopPrice"], 100.0)
+        self.assertEqual(buy_be["dynamicSlPct"], Decimal("0"))
+
+        # 2. Preset 1 SELL: closed_r >= 0.50 moves SL to exact entry (0.0R, no fee offset)
+        sell_be = engine._compute_dynamic_trailing_brackets(
+            100.0,
+            99.50,
+            99.45,
+            broker="FTMO_MT5",
+            symbol="XAU/USD",
+            side="SELL",
+            initial_sl_price=101.0,  # 1R = 1.00
+            strategy_preset="QUANT_V4_1H_15M",
+        )
+        self.assertTrue(sell_be["trailingArmed"])
+        self.assertEqual(sell_be["stopPrice"], 100.0)
+        self.assertEqual(sell_be["dynamicSlPct"], Decimal("0"))
+
+        # 3. Closed-bar parity: peak_r >= 0.50 while closed_r < 0.50 stays at initial SL
+        buy_wick_only = engine._compute_dynamic_trailing_brackets(
+            100.0,
+            100.49,
+            100.80,
+            broker="FTMO_MT5",
+            symbol="XAU/USD",
+            side="BUY",
+            initial_sl_price=99.0,
+            strategy_preset="QUANT_V4_1H_15M",
+        )
+        self.assertFalse(buy_wick_only["trailingArmed"])
+        self.assertEqual(buy_wick_only["stopPrice"], 99.0)
+
+        sell_wick_only = engine._compute_dynamic_trailing_brackets(
+            100.0,
+            99.51,
+            99.20,
+            broker="FTMO_MT5",
+            symbol="XAU/USD",
+            side="SELL",
+            initial_sl_price=101.0,
+            strategy_preset="QUANT_V4_1H_15M",
+        )
+        self.assertFalse(sell_wick_only["trailingArmed"])
+        self.assertEqual(sell_wick_only["stopPrice"], 101.0)
+
+        # 4. Non-Preset-1 calls do NOT trigger Stage 0 at +0.50R
+        for other_preset in ("APEX_5M_HYBRID", None):
+            other_buy = engine._compute_dynamic_trailing_brackets(
+                100.0,
+                100.55,
+                100.60,
+                broker="FTMO_MT5",
+                symbol="XAU/USD",
+                side="BUY",
+                initial_sl_price=99.0,
+                strategy_preset=other_preset,
+            )
+            self.assertFalse(other_buy["trailingArmed"], f"Expected unarmed for preset={other_preset}")
+            self.assertEqual(other_buy["stopPrice"], 99.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
